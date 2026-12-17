@@ -66,84 +66,179 @@ async def main():
     print(await vote_ranking(1, "2 = 1 > 4"))            # re-vote w/ tie + partial
     assert len(e.ballots) == 2, e.ballots
 
-    # ---------- member nomination phase with admin-only identity review
+    # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
     creator.original_response = AsyncMock(return_value=SimpleNamespace(id=501))
-    nomination_id = B.store.next_id
+    submission_election_id = B.store.next_id
     await B.create.callback(
-        creator, "Nomination poll",
+        creator, "Community alternatives",
         B.app_commands.Choice(name="k-Approval", value="kapproval"),
         None, True, 2, None, 10, 10, False)
-    nomination = B.store.get(nomination_id)
-    assert nomination.status == "nominating"
-    assert nomination.options["pending_k"] == 2
-    assert nomination.options["duration_minutes"] == 10
-    assert "Nominations are open" in B.poll_embed(nomination).description
-    for uid in (201, 202):
+    options_election = B.store.get(submission_election_id)
+    assert options_election.status == "submitting"
+    assert options_election.options["pending_k"] == 2
+    assert options_election.options["duration_minutes"] == 10
+    assert "Option submissions are open" in B.poll_embed(options_election).description
+    assert not options_election.candidates
+
+    proposal_descriptions = [
+        "A shared green space for the neighborhood.",
+        "https://example.org/night-market",
+        "",
+    ]
+    for uid, name, desc in [
+        (201, "Community garden", proposal_descriptions[0]),
+        (202, "Night market", proposal_descriptions[1]),
+    ]:
         i = fake_interaction(uid)
-        await B.nominate.callback(i, nomination.id)
-        assert "nominated" in last_text(i)
-    assert nomination.candidates == ["Candidate 201", "Candidate 202"]
-    assert nomination.candidate_users == {"Candidate 201": "201", "Candidate 202": "202"}
-    renamed = fake_interaction(201)
-    renamed.user.display_name = "Different Name"
-    await B.nominate.callback(renamed, nomination.id)
-    assert "already nominated" in last_text(renamed)
+        await B.suggest.callback(i, options_election.id, name, desc or None)
+        assert "submitted for poller review" in last_text(i)
+    assert not options_election.candidates
+    assert all(name not in B.poll_embed(options_election).fields[0].value
+               for name in ("Community garden", "Night market"))
+
+    duplicate = fake_interaction(203)
+    await B.suggest.callback(duplicate, options_election.id, "community garden", None)
+    assert "already on the ballot or awaiting review" in last_text(duplicate)
 
     i = fake_interaction(1)
-    await B.candidates.callback(i, nomination.id)
+    await B.review_options.callback(i, options_election.id)
     assert "Manage Server" in last_text(i)
     i = fake_interaction(99)
-    await B.close.callback(i, nomination.id)
-    assert "Voting has not started" in last_text(i)
-    i = fake_interaction(1)
-    await B.results.callback(i, nomination.id)
-    assert "Nominations are still open" in last_text(i)
-    i = fake_interaction(99)
-    await B.candidates.callback(i, nomination.id)
-    nominee_ids = last_text(i)
-    assert "201" in nominee_ids and "202" in nominee_ids
-    assert "<@" not in nominee_ids
+    await B.review_options.callback(i, options_election.id)
+    pending_text = last_text(i)
+    assert "Community garden" in pending_text and "Night market" in pending_text
+    assert "<@201>" in pending_text and "<@202>" in pending_text
+    assert proposal_descriptions[0] in pending_text
+    mentions = i.response.send_message.call_args.kwargs["allowed_mentions"]
+    assert not mentions.everyone and not mentions.users and not mentions.roles and not mentions.replied_user
+    persisted_submissions = Store(B.store.path).get(options_election.id)
+    assert [item.name for item in persisted_submissions.pending_options] == [
+        "Community garden", "Night market"]
+    assert persisted_submissions.next_option_submission_id == 3
 
     i = fake_interaction(99)
-    await B.start.callback(i, nomination.id)
-    assert nomination.status == "nominating"
+    await B.close.callback(i, options_election.id)
+    assert "Voting has not started" in last_text(i)
+    i = fake_interaction(1)
+    await B.results.callback(i, options_election.id)
+    assert "Option submissions are still open" in last_text(i)
+
+    denied = fake_interaction(201)
+    await B.approve_option.callback(denied, options_election.id, 1)
+    assert "Manage Server" in last_text(denied)
+
+    i = fake_interaction(99)
+    await B.approve_option.callback(i, options_election.id, 1)
+    assert options_election.candidates == ["Community garden"]
+    assert "Community garden" in B.poll_embed(options_election).fields[0].value
+    assert "201" not in str(B.poll_embed(options_election).to_dict())
+    assert options_election.option_submitters == {"Community garden": "201"}
+    assert options_election.option_descriptions["Community garden"] == proposal_descriptions[0]
+
+    i = fake_interaction(99)
+    await B.start.callback(i, options_election.id)
+    assert options_election.status == "submitting"
+    assert "Review or reject all pending options" in last_text(i)
+    i = fake_interaction(203)
+    await B.suggest.callback(i, options_election.id, "Local arts fund", proposal_descriptions[2])
+    i = fake_interaction(99)
+    await B.approve_option.callback(i, options_election.id, 2)
+    i = fake_interaction(99)
+    await B.start.callback(i, options_election.id)
+    assert "Review or reject all pending options" in last_text(i)
+    i = fake_interaction(99)
+    await B.reject_option.callback(i, options_election.id, 3)
+    i = fake_interaction(99)
+    await B.start.callback(i, options_election.id)
     assert "k must be smaller" in last_text(i)
     i = fake_interaction(203)
-    await B.nominate.callback(i, nomination.id)
-    assert "nominated" in last_text(i)
+    await B.suggest.callback(i, options_election.id, "Local arts fund", proposal_descriptions[2])
+    i = fake_interaction(204)
+    await B.suggest.callback(i, options_election.id, "Free transit", None)
+    i = fake_interaction(99)
+    await B.approve_option.callback(i, options_election.id, 4)
+    assert options_election.candidates == ["Community garden", "Night market", "Local arts fund"]
+    assert "Community garden" in B.poll_embed(options_election).fields[0].value
+    assert "201" not in B.poll_embed(options_election).description
+
+    i = fake_interaction(99)
+    await B.candidates.callback(i, options_election.id)
+    private_submitters = last_text(i)
+    assert "201" in private_submitters and "202" in private_submitters and "203" in private_submitters
+
+    i = fake_interaction(205)
+    await B.option_info.callback(i, options_election.id, 1)
+    assert i.response.send_message.call_args.kwargs["embed"].description == proposal_descriptions[0]
+    mentions = i.response.send_message.call_args.kwargs["allowed_mentions"]
+    assert not mentions.everyone and not mentions.users and not mentions.roles and not mentions.replied_user
+    i = fake_interaction(99)
+    await B.describe_option.callback(i, options_election.id, 3, "This fund supports local artists.")
+    assert "Saved public details" in last_text(i)
+    assert options_election.option_descriptions["Local arts fund"] == "This fund supports local artists."
+    i = fake_interaction(205)
+    await B.option_info.callback(i, options_election.id, 3)
+    assert i.response.send_message.call_args.kwargs["embed"].description == "This fund supports local artists."
+    i = fake_interaction(201)
+    await B.describe_option.callback(i, options_election.id, 1, "Unauthorized edit")
+    assert "Manage Server" in last_text(i)
+
+    i = fake_interaction(1)
+    await B.reject_option.callback(i, options_election.id, 5)
+    assert "Manage Server" in last_text(i)
+    i = fake_interaction(99)
+    await B.start.callback(i, options_election.id)
+    assert "Review or reject all pending options" in last_text(i)
+    i = fake_interaction(99)
+    await B.reject_option.callback(i, options_election.id, 5)
+    assert "Rejected" in last_text(i)
+
     i = fake_interaction(99)
     msg = MagicMock(); msg.edit = AsyncMock()
     chan = MagicMock(); chan.fetch_message = AsyncMock(return_value=msg)
     i.client.get_channel.return_value = chan
-    await B.start.callback(i, nomination.id)
-    assert nomination.status == "open"
-    assert nomination.options == {"k": 2}
-    assert nomination.closes_at > time.time()
+    await B.start.callback(i, options_election.id)
+    assert options_election.status == "open"
+    assert options_election.options == {"k": 2}
+    assert options_election.closes_at > time.time()
     assert "started" in i.followup.send.call_args.args[0]
     assert msg.edit.call_args.kwargs["view"] is not None
-    i = fake_interaction(204)
-    await B.nominate.callback(i, nomination.id)
-    assert "not accepting nominations" in last_text(i)
-    assert Store(B.store.path).get(nomination.id).candidate_users == nomination.candidate_users
+    assert "/election option_info" in msg.edit.call_args.kwargs["embed"].description
+    i = fake_interaction(206)
+    await B.suggest.callback(i, options_election.id, "Late option", None)
+    assert "not accepting option submissions" in last_text(i)
+    reloaded_options = Store(B.store.path).get(options_election.id)
+    assert reloaded_options.option_submitters == options_election.option_submitters
+    assert reloaded_options.option_descriptions == options_election.option_descriptions
+    i = fake_interaction(99)
+    await B.describe_option.callback(i, options_election.id, 1, "Changed after voting started")
+    assert "Saved public details" in last_text(i)
+    assert options_election.option_descriptions["Community garden"] == "Changed after voting started"
 
-    long_nominee_names = [
-        f"Nominee {number:02} " + "x" * (60 - len(f"Nominee {number:02} "))
+    # Descriptions cannot be edited once a ballot has been cast.
+    options_election.ballots["207"] = "Community garden"
+    i = fake_interaction(99)
+    await B.describe_option.callback(i, options_election.id, 1, "Too late")
+    assert "cannot be changed after votes have been cast" in last_text(i)
+    options_election.ballots.clear()
+
+    long_option_names = [
+        f"Option {number:02} " + "x" * (60 - len(f"Option {number:02} "))
         for number in range(25)
     ]
-    large_nomination = await B.store.create(
-        guild_id=1, channel_id=10, creator_id=99, title="Large nominations",
-        rule_key="plurality", ballot_kind="single", candidates=long_nominee_names,
-        candidate_users={name: str(10**19 + index)
-                         for index, name in enumerate(long_nominee_names)},
-        options={}, status="nominating")
+    many_options = await B.store.create(
+        guild_id=1, channel_id=10, creator_id=99, title="Many options",
+        rule_key="plurality", ballot_kind="single", candidates=long_option_names,
+        option_submitters={name: str(10**19 + index)
+                           for index, name in enumerate(long_option_names)},
+        options={}, status="open")
     i = fake_interaction(99)
-    await B.candidates.callback(i, large_nomination.id)
-    nominee_messages = [i.response.send_message.call_args.args[0]]
-    nominee_messages.extend(call.args[0] for call in i.followup.send.call_args_list)
-    assert len(nominee_messages) > 1
-    assert all(len(message) <= 1800 for message in nominee_messages)
-    assert all(str(10**19 + index) in "\n".join(nominee_messages) for index in range(25))
+    await B.candidates.callback(i, many_options.id)
+    submitter_messages = [i.response.send_message.call_args.args[0]]
+    submitter_messages.extend(call.args[0] for call in i.followup.send.call_args_list)
+    assert len(submitter_messages) > 1
+    assert all(len(message) <= 1800 for message in submitter_messages)
+    assert all(str(10**19 + index) in "\n".join(submitter_messages) for index in range(25))
 
     # modal is prefilled with the previous ballot on re-vote
     i = fake_interaction(1); await B.VoteButton(e.id).callback(i)
@@ -243,7 +338,8 @@ async def main():
     assert B.bot.tree.get_command("election").get_command("learn") is not None
     election_commands = B.bot.tree.get_command("election")
     assert all(election_commands.get_command(name) is not None
-               for name in ("nominate", "candidates", "start"))
+               for name in ("suggest", "review_options", "approve_option", "reject_option",
+                            "candidates", "option_info", "describe_option", "start"))
     assert B.bot.tree.get_command("settings").get_command("language") is not None
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]

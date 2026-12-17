@@ -14,12 +14,12 @@ Cette politique est un modèle à compléter pour chaque déploiement de DOVE. L
 Pour faire fonctionner les élections, DOVE enregistre dans un fichier JSON (par défaut `elections.json`, configurable par l'exploitant) :
 
 - l'identifiant Discord du serveur, du salon, de l'élection, de son créateur et des votants ;
-- le titre de l'élection, les options, l'identifiant Discord des personnes s'étant présentées, la règle et ses paramètres, les dates, l'état et l'identifiant du message de sondage ;
+- le titre de l'élection, les options, les descriptions facultatives, les identifiants Discord des auteurs de propositions, la règle et ses paramètres, les dates, l'état et l'identifiant du message de sondage ;
 - le bulletin de chaque votant (choix, classement, approbations ou notes) et les paramètres de langue du serveur.
 
 Les identifiants des votants sont conservés avec les bulletins pour empêcher les votes multiples et permettre à chacun de consulter son bulletin. Le bot n'a besoin d'aucun intent privilégié et le code ne met en place ni publicité, ni profilage, ni suivi analytique. Discord et l'hébergeur peuvent toutefois traiter des données selon leurs propres politiques.
 
-Pour les élections avec une phase de candidatures, DOVE conserve l'identifiant Discord de chaque personne candidate avec son nom de candidature. Cet identifiant est visible uniquement dans la liste privée accessible au créateur du sondage et aux membres ayant la permission **Gérer le serveur** ; le sondage public affiche le nom sans l'identifiant.
+Pour les élections avec une phase de propositions, DOVE conserve l'identifiant Discord de l'auteur avec chaque option soumise. Les identifiants des propositions en attente sont visibles uniquement dans la liste privée accessible au créateur du sondage et aux membres ayant la permission **Gérer le serveur** ; après approbation, l'identité reste consultable par ces personnes via `/election candidates`. Le sondage public n'affiche jamais ces identifiants. Les descriptions d'options sont publiques via `/election option_info`.
 
 ### Finalités et base juridique
 
@@ -68,12 +68,12 @@ This is a template to be completed for each DOVE deployment. Whether the operato
 To operate elections, DOVE stores the following in a JSON file (`elections.json` by default; the operator can configure another path):
 
 - Discord server, channel, election, creator, and voter identifiers;
-- election title, choices, the Discord IDs of self-nominated candidates, rule and parameters, timestamps, status, and poll-message identifier;
+- election title, choices, optional descriptions, Discord IDs of option submitters, rule and parameters, timestamps, status, and poll-message identifier;
 - each voter's ballot (choice, ranking, approvals, or grades) and the server language setting.
 
 Voter identifiers are stored with ballots to prevent duplicate voting and let users view their own ballot. The bot does not require privileged Discord intents and the code does not implement advertising, profiling, or analytics tracking. Discord and the hosting provider may process data under their own policies.
 
-For elections with an open nomination phase, DOVE stores each nominee's Discord ID alongside their candidate name. The ID is shown only in the private nominee list available to the poll creator and members with **Manage Server**; the public poll displays candidate names without their IDs.
+For elections with an option-submission phase, DOVE stores each submitter's Discord ID with their proposed option. IDs for pending submissions are visible only in the private review list available to the poll creator and members with **Manage Server**; after approval, those administrators can still look up submitter IDs with `/election candidates`. The public poll never displays submitter IDs. Option descriptions are publicly available through `/election option_info`.
 
 ### Purposes and legal basis
 

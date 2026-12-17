@@ -10,6 +10,14 @@ from dataclasses import asdict, dataclass, field
 
 
 @dataclass
+class OptionSubmission:
+    id: int
+    name: str
+    description: str
+    user_id: str
+
+
+@dataclass
 class Election:
     id: int
     guild_id: int
@@ -20,9 +28,13 @@ class Election:
     ballot_kind: str
     candidates: list[str]
     options: dict = field(default_factory=dict)
-    candidate_users: dict[str, str] = field(default_factory=dict)  # candidate name -> user ID
+    option_descriptions: dict[str, str] = field(default_factory=dict)
+    option_submitters: dict[str, str] = field(default_factory=dict)  # accepted option -> user ID
+    pending_options: list[OptionSubmission] = field(default_factory=list)
+    next_option_submission_id: int = 1
+    candidate_users: dict[str, str] = field(default_factory=dict)  # legacy nominee name -> user ID
     ballots: dict[str, object] = field(default_factory=dict)  # user_id (str) -> ballot data
-    status: str = "open"            # nominating | open | closed | cancelled
+    status: str = "open"            # submitting | nominating (legacy) | open | closed | cancelled
     public_ballots: bool = False
     message_id: int | None = None
     created_at: float = field(default_factory=time.time)
@@ -50,6 +62,10 @@ class Store:
         self.next_id = raw.get("next_id", 1)
         self.guild_settings = raw.get("guild_settings", {})
         for d in raw.get("elections", {}).values():
+            if "pending_options" in d:
+                d["pending_options"] = [
+                    OptionSubmission(**submission) for submission in d["pending_options"]
+                ]
             e = Election(**d)
             self.elections[e.id] = e
 
@@ -77,7 +93,8 @@ class Store:
         return e
 
     def open_elections(self) -> list[Election]:
-        return [e for e in self.elections.values() if e.status in ("nominating", "open")]
+        return [e for e in self.elections.values()
+                if e.status in ("submitting", "nominating", "open")]
 
     def in_guild(self, guild_id: int) -> list[Election]:
         return sorted((e for e in self.elections.values() if e.guild_id == guild_id),
