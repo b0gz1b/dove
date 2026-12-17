@@ -399,18 +399,28 @@ def parse_candidates(text: str) -> list[str]:
     names = [n.strip() for n in text.split(",") if n.strip()]
     if not 2 <= len(names) <= 25:
         raise BallotError("Give between 2 and 25 candidates, separated by commas.")
-    seen = set()
-    for n in names:
-        if len(n) > 60:
-            raise BallotError(f"“{n[:20]}…” is too long (max 60 characters).")
-        if n.isdigit():
-            raise BallotError(f"“{n}”: candidate names can't be purely numeric "
-                              "(numbers are used as shortcuts when voting).")
-        bad = FORBIDDEN_CHARS & set(n)
-        if bad:
-            raise BallotError(f"“{n}” contains a reserved character ({' '.join(sorted(bad))}). "
-                              "Candidates can't contain `> = ~ : ;`.")
-        if n.lower() in seen:
-            raise BallotError(f"Duplicate candidate: {n}.")
-        seen.add(n.lower())
-    return names
+    result, seen = [], set()
+    for raw in names:
+        name = parse_candidate_name(raw)
+        if name.lower() in seen:
+            raise BallotError(f"Duplicate candidate: {name}.")
+        seen.add(name.lower())
+        result.append(name)
+    return result
+
+
+def parse_candidate_name(name: str) -> str:
+    """Validate one candidate name using the same rules as poll creation."""
+    n = name.strip()
+    if not n:
+        raise BallotError("Empty candidate name.")
+    if len(n) > 60:
+        raise BallotError(f"“{n[:20]}…” is too long (max 60 characters).")
+    if n.isdigit():
+        raise BallotError(f"“{n}”: candidate names can't be purely numeric "
+                          "(numbers are used as shortcuts when voting).")
+    bad = FORBIDDEN_CHARS & set(n)
+    if bad:
+        raise BallotError(f"“{n}” contains a reserved character ({' '.join(sorted(bad))}). "
+                          "Candidates can't contain `> = ~ : ; ,`.")
+    return n

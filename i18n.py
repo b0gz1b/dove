@@ -4,6 +4,21 @@ import re
 
 
 _FR = {
+    "Nominations are open. Use `/election nominate` to add yourself; an administrator will start voting when the list is ready.": "Les candidatures sont ouvertes. Utilisez `/election nominate` pour vous présenter ; un administrateur lancera le vote lorsque la liste sera prête.",
+    "No candidates have been nominated yet.": "Aucune candidature pour le moment.",
+    "Provide candidates or enable open nominations.": "Indiquez les options ou ouvrez les candidatures.",
+    "Leave candidates blank when opening nominations.": "Laissez les options vides lorsque vous ouvrez les candidatures.",
+    "This election is not accepting nominations.": "Cette élection n'accepte pas les candidatures.",
+    "Your server display name can't be used as a candidate name: {error}": "Votre nom d'affichage sur le serveur ne peut pas servir de nom de candidature : {error}",
+    "That candidate name is already in use. Ask an administrator to update your nickname.": "Ce nom de candidature est déjà utilisé. Demandez à un administrateur de modifier votre surnom.",
+    "You have already nominated yourself.": "Vous vous êtes déjà présenté à cette élection.",
+    "This election already has the maximum of 25 candidates.": "Cette élection a déjà atteint le maximum de 25 candidatures.",
+    "You are nominated as **{candidate}**.": "Votre candidature sous le nom **{candidate}** est enregistrée.",
+    "No member nominations have been recorded.": "Aucune candidature de membre n'a été enregistrée.",
+    "At least two candidates are required before voting can start.": "Il faut au moins deux options pour lancer le vote.",
+    "Voting has started.": "Le vote a commencé.",
+    "Voting has not started yet; use `/election start` after nominations.": "Le vote n'a pas encore commencé ; utilisez `/election start` après les candidatures.",
+    "Nominations are still open; results are not available yet.": "Les candidatures sont toujours ouvertes ; les résultats ne sont pas encore disponibles.",
     "Candidates": "Options",
     "Candidates (continued)": "Options (suite)",
     "Voting rule": "Règle de vote",
@@ -133,6 +148,9 @@ def ballot_error(error: Exception, language: str) -> str:
         "More point values than candidates.": "Il y a plus de valeurs de points que d'options.",
         "Points must be non-negative and non-increasing, e.g. `5,3,1`.": "Les points doivent être positifs ou nuls et décroissants, par ex. `5,3,1`.",
         "Empty candidate name.": "Le nom de l'option est vide.",
+        "Candidates can't contain `> = ~ : ; ,`.": "Les options ne peuvent pas contenir `> = ~ : ; ,`.",
+        "Provide candidates or enable open nominations.": "Indiquez les options ou ouvrez les candidatures.",
+        "Leave candidates blank when opening nominations.": "Laissez les options vides lorsque vous ouvrez les candidatures.",
     }
     if text in exact:
         return exact[text]
@@ -151,7 +169,7 @@ def ballot_error(error: Exception, language: str) -> str:
         (r"^k must be smaller than the number of candidates \((\d+)\)\.$", r"k doit être inférieur au nombre d'options (\1)."),
         (r"^“(.+?)…” is too long \(max 60 characters\)\.$", r"« \1… » est trop longue (60 caractères maximum)."),
         (r"^“(.+?)”: candidate names can't be purely numeric \(numbers are used as shortcuts when voting\)\.$", r"« \1 » : le nom d'une option ne peut pas être uniquement numérique (les numéros servent de raccourcis pour voter)."),
-        (r"^“(.+?)” contains a reserved character \((.+?)\)\. Candidates can't contain `> = ~ : ;`\.$", r"« \1 » contient un caractère réservé (\2). Les options ne peuvent pas contenir `> = ~ : ;`."),
+        (r"^“(.+?)” contains a reserved character \((.+?)\)\. Candidates can't contain `> = ~ : ; ,`\.$", r"« \1 » contient un caractère réservé (\2). Les options ne peuvent pas contenir `> = ~ : ; ,`."),
         (r"^Duplicate candidate: (.+)\.$", r"Option en double : \1."),
     )
     for pattern, replacement in patterns:

@@ -11,8 +11,9 @@ from store import Store
 
 def fake_interaction(uid, guild=1):
     i = MagicMock()
-    i.user = SimpleNamespace(id=uid)
+    i.user = SimpleNamespace(id=uid, display_name=f"Candidate {uid}")
     i.guild_id = guild
+    i.channel_id = 10
     i.permissions = SimpleNamespace(manage_guild=False)
     i.client = MagicMock()
     i.response.send_message = AsyncMock(); i.response.edit_message = AsyncMock()
@@ -64,6 +65,85 @@ async def main():
     print(await vote_ranking(4, "zzz"))                  # error: unknown
     print(await vote_ranking(1, "2 = 1 > 4"))            # re-vote w/ tie + partial
     assert len(e.ballots) == 2, e.ballots
+
+    # ---------- member nomination phase with admin-only identity review
+    creator = fake_interaction(99)
+    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=501))
+    nomination_id = B.store.next_id
+    await B.create.callback(
+        creator, "Nomination poll",
+        B.app_commands.Choice(name="k-Approval", value="kapproval"),
+        None, True, 2, None, 10, 10, False)
+    nomination = B.store.get(nomination_id)
+    assert nomination.status == "nominating"
+    assert nomination.options["pending_k"] == 2
+    assert nomination.options["duration_minutes"] == 10
+    assert "Nominations are open" in B.poll_embed(nomination).description
+    for uid in (201, 202):
+        i = fake_interaction(uid)
+        await B.nominate.callback(i, nomination.id)
+        assert "nominated" in last_text(i)
+    assert nomination.candidates == ["Candidate 201", "Candidate 202"]
+    assert nomination.candidate_users == {"Candidate 201": "201", "Candidate 202": "202"}
+    renamed = fake_interaction(201)
+    renamed.user.display_name = "Different Name"
+    await B.nominate.callback(renamed, nomination.id)
+    assert "already nominated" in last_text(renamed)
+
+    i = fake_interaction(1)
+    await B.candidates.callback(i, nomination.id)
+    assert "Manage Server" in last_text(i)
+    i = fake_interaction(99)
+    await B.close.callback(i, nomination.id)
+    assert "Voting has not started" in last_text(i)
+    i = fake_interaction(1)
+    await B.results.callback(i, nomination.id)
+    assert "Nominations are still open" in last_text(i)
+    i = fake_interaction(99)
+    await B.candidates.callback(i, nomination.id)
+    nominee_ids = last_text(i)
+    assert "201" in nominee_ids and "202" in nominee_ids
+    assert "<@" not in nominee_ids
+
+    i = fake_interaction(99)
+    await B.start.callback(i, nomination.id)
+    assert nomination.status == "nominating"
+    assert "k must be smaller" in last_text(i)
+    i = fake_interaction(203)
+    await B.nominate.callback(i, nomination.id)
+    assert "nominated" in last_text(i)
+    i = fake_interaction(99)
+    msg = MagicMock(); msg.edit = AsyncMock()
+    chan = MagicMock(); chan.fetch_message = AsyncMock(return_value=msg)
+    i.client.get_channel.return_value = chan
+    await B.start.callback(i, nomination.id)
+    assert nomination.status == "open"
+    assert nomination.options == {"k": 2}
+    assert nomination.closes_at > time.time()
+    assert "started" in i.followup.send.call_args.args[0]
+    assert msg.edit.call_args.kwargs["view"] is not None
+    i = fake_interaction(204)
+    await B.nominate.callback(i, nomination.id)
+    assert "not accepting nominations" in last_text(i)
+    assert Store(B.store.path).get(nomination.id).candidate_users == nomination.candidate_users
+
+    long_nominee_names = [
+        f"Nominee {number:02} " + "x" * (60 - len(f"Nominee {number:02} "))
+        for number in range(25)
+    ]
+    large_nomination = await B.store.create(
+        guild_id=1, channel_id=10, creator_id=99, title="Large nominations",
+        rule_key="plurality", ballot_kind="single", candidates=long_nominee_names,
+        candidate_users={name: str(10**19 + index)
+                         for index, name in enumerate(long_nominee_names)},
+        options={}, status="nominating")
+    i = fake_interaction(99)
+    await B.candidates.callback(i, large_nomination.id)
+    nominee_messages = [i.response.send_message.call_args.args[0]]
+    nominee_messages.extend(call.args[0] for call in i.followup.send.call_args_list)
+    assert len(nominee_messages) > 1
+    assert all(len(message) <= 1800 for message in nominee_messages)
+    assert all(str(10**19 + index) in "\n".join(nominee_messages) for index in range(25))
 
     # modal is prefilled with the previous ballot on re-vote
     i = fake_interaction(1); await B.VoteButton(e.id).callback(i)
@@ -161,6 +241,9 @@ async def main():
 
     i = fake_interaction(1)
     assert B.bot.tree.get_command("election").get_command("learn") is not None
+    election_commands = B.bot.tree.get_command("election")
+    assert all(election_commands.get_command(name) is not None
+               for name in ("nominate", "candidates", "start"))
     assert B.bot.tree.get_command("settings").get_command("language") is not None
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]
