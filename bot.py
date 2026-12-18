@@ -543,9 +543,7 @@ async def create(interaction: discord.Interaction, title: app_commands.Range[str
     spec = v.RULES[rule.value]
     try:
         if open_submissions:
-            if candidates:
-                raise v.BallotError("Leave candidates blank when opening option submissions.")
-            names = []
+            names = v.parse_candidates(candidates) if candidates else []
             options = {"pending_k": k, "pending_points": points,
                        "pending_max_grade": max_grade, "duration_minutes": duration_minutes}
         else:

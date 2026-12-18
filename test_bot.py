@@ -406,4 +406,38 @@ async def main():
     assert reloaded.get(private.id).public_ballots is False
     print("French localization, learn links, and anonymous/identified ballot release OK")
 
+    # ---------- prefilled options and open submissions work together
+    creator = fake_interaction(99)
+    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=777))
+    combined_id = B.store.next_id
+    await B.create.callback(
+        creator, "Prefilled alternatives",
+        B.app_commands.Choice(name="Plurality", value="plurality"),
+        "Keep current policy, Build a park", True, None, None, 10, None, False)
+    combined = B.store.get(combined_id)
+    assert combined.status == "submitting"
+    assert combined.candidates == ["Keep current policy", "Build a park"]
+    assert all(name in B.poll_embed(combined).fields[0].value for name in combined.candidates)
+
+    proposer = fake_interaction(303)
+    await B.suggest.callback(proposer, combined.id, "Community garden", "A shared green space.")
+    assert combined.candidates == ["Keep current policy", "Build a park"]
+    assert "Community garden" not in B.poll_embed(combined).fields[0].value
+    manager = fake_interaction(99)
+    await B.approve_option.callback(manager, combined.id, 1)
+    assert combined.candidates == ["Keep current policy", "Build a park", "Community garden"]
+    assert "Community garden" in B.poll_embed(combined).fields[0].value
+    manager = fake_interaction(99)
+    await B.reject_option.callback(manager, combined.id, 2)
+    assert not combined.pending_options
+    manager = fake_interaction(99)
+    combined_message = MagicMock(); combined_message.edit = AsyncMock()
+    combined_channel = MagicMock()
+    combined_channel.fetch_message = AsyncMock(return_value=combined_message)
+    manager.client.get_channel.return_value = combined_channel
+    await B.start.callback(manager, combined.id)
+    assert combined.status == "open"
+    assert combined.candidates == ["Keep current policy", "Build a park", "Community garden"]
+    print("Prefilled options and open member submissions work together")
+
 asyncio.run(main())
