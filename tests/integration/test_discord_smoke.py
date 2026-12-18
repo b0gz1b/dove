@@ -60,10 +60,12 @@ async def _run_smoke(token, guild_id, database_path):
     import bot as ballot_bot
 
     client = ballot_bot.bot
-    gateway = asyncio.create_task(client.start(token))
+    gateway = None
     channel = None
     messages = []
     try:
+        await client.login(token)
+        gateway = asyncio.create_task(client.connect(reconnect=False))
         await asyncio.wait_for(client.wait_until_ready(), timeout=45)
         guild = client.get_guild(guild_id)
         assert guild is not None, f"Bot is not connected to test guild {guild_id}."
@@ -185,7 +187,8 @@ async def _run_smoke(token, guild_id, database_path):
             try:
                 await client.close()
             finally:
-                await asyncio.gather(gateway, return_exceptions=True)
+                if gateway is not None:
+                    await asyncio.gather(gateway, return_exceptions=True)
 
 
 def test_discord_command_registration_and_api_smoke(tmp_path):
