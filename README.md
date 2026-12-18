@@ -68,14 +68,18 @@ Election data, including voter IDs and ballots, is stored in the JSON file confi
 
 Ballot publication requires the poll creator or a member with **Manage Server**. Anonymous publication omits voter IDs, but a person's choices may still be identifiable from context. Identified publication requires `public_ballots` to be enabled when creating the poll. See [PRIVACY.md](PRIVACY.md) and [TERMS.md](TERMS.md) for the deployment-specific information that must be completed before use.
 
-## Tests and license
+## Development checks and build
 
-Run the test and randomized rule checks with:
+Install the development dependencies and run linting and tests with:
 
 ```bash
-python fuzz.py
-python test_bot.py
+python -m pip install -r requirements-dev.txt
+make check
 ```
+
+Build the production container image locally with `make build` (or set another tag with `make build IMAGE=registry/name:tag`).
+
+## License
 
 DOVE is distributed under the [GNU General Public License v3.0](LICENSE). The whalrus library is distributed separately; its copyright and license terms also apply.
 
@@ -150,13 +154,17 @@ Les données, dont les identifiants Discord et les bulletins, sont enregistrées
 
 La publication des bulletins est réservée au créateur du sondage ou aux membres ayant la permission **Gérer le serveur**. Le mode anonyme omet les identifiants, mais le contexte peut permettre de déduire les choix. La publication nominative nécessite l'activation de `public_ballots` lors de la création. Consultez [PRIVACY.md](PRIVACY.md) et [TERMS.md](TERMS.md) et complétez les informations propres à votre déploiement avant toute utilisation.
 
-### Tests et licence
+### Vérifications et compilation
 
-Lancez les tests et les vérifications aléatoires des méthodes avec :
+Installez les dépendances de développement puis lancez le lint et les tests :
 
 ```bash
-python fuzz.py
-python test_bot.py
+python -m pip install -r requirements-dev.txt
+make check
 ```
+
+Construisez localement l'image de production avec `make build` (ou choisissez un autre tag avec `make build IMAGE=registry/name:tag`).
+
+### Licence
 
 DOVE est distribué sous [licence GNU GPL v3](LICENSE). La bibliothèque whalrus est distribuée séparément ; ses droits d'auteur et conditions de licence s'appliquent également.
