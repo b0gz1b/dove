@@ -21,7 +21,9 @@ Election creation and rule-option validation live in `services.py`. The service 
 
 ## Discord integration smoke test
 
-The integration test starts the bot against Discord, syncs its application commands to the configured test guild, checks the registered command tree and an interaction response callback, then verifies guild/channel/message API access. It creates a uniquely named temporary text channel and message and deletes both in a `finally` cleanup block.
+The integration test starts the bot against Discord, syncs its application commands to the configured test guild, checks the registered command tree, and verifies guild/channel/message API access. It then drives the open-poll workflow through the bot's real command callbacks: create a poll with prefilled options, submit alternatives, reject a duplicate, approve one and reject another, start voting, cast a ballot for the approved option, and close the poll. The test checks the persisted candidates/ballot and the actual Discord poll and results embeds. Interaction objects are mocked because a bot token cannot create genuine user slash-command interactions; command registration and the resulting Discord message operations use the live API.
+
+The test creates a uniquely named temporary text channel and messages and deletes them in a `finally` cleanup block.
 
 1. Create a dedicated Discord application and bot in the Discord Developer Portal. Invite it only to a disposable test server with the `bot` and `applications.commands` scopes. Grant it **Manage Channels**, **Send Messages**, and **Embed Links** permissions.
 2. Set the bot token and test server ID locally:
