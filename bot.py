@@ -646,8 +646,11 @@ async def create(interaction: discord.Interaction, title: app_commands.Range[str
             f"❌ {i18n.ballot_error(err, i18n.language_for(store, interaction.guild_id))}",
             ephemeral=True)
 
-    await interaction.response.send_message(
-        embed=poll_embed(e), view=poll_view(e) if e.is_open else None)
+    embed = poll_embed(e)
+    if e.is_open:
+        await interaction.response.send_message(embed=embed, view=poll_view(e))
+    else:
+        await interaction.response.send_message(embed=embed)
     msg = await interaction.original_response()
     e.message_id = msg.id
     await store.save()

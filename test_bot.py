@@ -127,6 +127,7 @@ async def main():
     )
     options_election = B.store.get(submission_election_id)
     assert options_election.status == "submitting"
+    assert "view" not in creator.response.send_message.call_args.kwargs
     assert options_election.options["pending_k"] == 2
     assert options_election.options["duration_minutes"] == 10
     assert "Option submissions are open" in B.poll_embed(options_election).description
