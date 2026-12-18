@@ -15,6 +15,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import i18n
+import services
 import voting as v
 from store import Election, OptionSubmission, Store
 
@@ -624,50 +625,32 @@ async def create(interaction: discord.Interaction, title: app_commands.Range[str
                  max_grade: app_commands.Range[int, 1, 100] = 10,
                  duration_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
                  public_ballots: bool = False):
-    spec = v.RULES[rule.value]
     try:
-        if open_submissions:
-            names = v.parse_candidates(candidates) if candidates else []
-            options = {"pending_k": k, "pending_points": points,
-                       "pending_max_grade": max_grade, "duration_minutes": duration_minutes}
-        else:
-            if not candidates:
-                raise v.BallotError("Provide candidates or enable open submissions.")
-            names = v.parse_candidates(candidates)
-            options = _rule_options(spec, len(names), k, points, max_grade)
+        e = await services.create_election(
+            store,
+            guild_id=interaction.guild_id,
+            channel_id=interaction.channel_id,
+            creator_id=interaction.user.id,
+            title=title,
+            rule_key=rule.value,
+            candidates=candidates,
+            open_submissions=open_submissions,
+            k=k,
+            points=points,
+            max_grade=max_grade,
+            duration_minutes=duration_minutes,
+            public_ballots=public_ballots,
+        )
     except v.BallotError as err:
         return await interaction.response.send_message(
             f"❌ {i18n.ballot_error(err, i18n.language_for(store, interaction.guild_id))}",
             ephemeral=True)
 
-    e = await store.create(
-        guild_id=interaction.guild_id, channel_id=interaction.channel_id,
-        creator_id=interaction.user.id, title=title, rule_key=spec.key, ballot_kind=spec.ballot,
-        candidates=names, options=options, public_ballots=public_ballots,
-        status="submitting" if open_submissions else "open",
-        closes_at=time.time() + duration_minutes * 60 if duration_minutes and not open_submissions else None)
     await interaction.response.send_message(
         embed=poll_embed(e), view=poll_view(e) if e.is_open else None)
     msg = await interaction.original_response()
     e.message_id = msg.id
     await store.save()
-
-
-def _rule_options(spec: v.RuleSpec, count: int, k: int | None,
-                  points: str | None, max_grade: int) -> dict:
-    options: dict = {}
-    if "k" in spec.needs:
-        kk = k or 1
-        if kk >= count:
-            raise v.BallotError(f"k must be smaller than the number of candidates ({count}).")
-        options["k"] = kk
-    if "points" in spec.needs:
-        if not points:
-            raise v.BallotError("This rule needs the `points` option, e.g. `5,3,1`.")
-        options["points"] = v.parse_points(points, count)
-    if "max_grade" in spec.needs:
-        options["max_grade"] = max_grade
-    return options
 
 
 @election.command(name="suggest", description="Suggest an option for an open election / Proposer une option")
@@ -903,7 +886,7 @@ async def start(interaction: discord.Interaction, election_id: int):
             _t(e.guild_id, "At least two candidates are required before voting can start."), ephemeral=True)
     try:
         duration = e.options.get("duration_minutes")
-        options = _rule_options(
+        options = services.build_rule_options(
             v.RULES[e.rule_key], len(e.candidates), e.options.get("pending_k"),
             e.options.get("pending_points"), e.options.get("pending_max_grade", 10))
     except v.BallotError as err:

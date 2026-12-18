@@ -8,6 +8,7 @@ lint:
 
 test:
 	$(PYTHON) fuzz.py
+	$(PYTHON) -m pytest -m "not integration"
 	$(PYTHON) test_bot.py
 
 check: lint test
