@@ -1,5 +1,9 @@
 """Drives the real UI classes with mock interactions (no network)."""
-import asyncio, os, tempfile, time
+import asyncio
+import os
+import tempfile
+import time
+from fractions import Fraction
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -16,39 +20,72 @@ def fake_interaction(uid, guild=1):
     i.channel_id = 10
     i.permissions = SimpleNamespace(manage_guild=False)
     i.client = MagicMock()
-    i.response.send_message = AsyncMock(); i.response.edit_message = AsyncMock()
-    i.response.send_modal = AsyncMock(); i.response.defer = AsyncMock()
+    i.response.send_message = AsyncMock()
+    i.response.edit_message = AsyncMock()
+    i.response.send_modal = AsyncMock()
+    i.response.defer = AsyncMock()
     i.followup.send = AsyncMock()
     return i
 
 
 def last_text(i):
     c = i.response.send_message.call_args
-    return (c.args[0] if c.args else c.kwargs.get("content", ""))
+    return c.args[0] if c.args else c.kwargs.get("content", "")
 
 
 async def main():
     ch = ["Memphis", "Nashville", "Chattanooga", "Knoxville"]
     # ---------- ranking election (IRV)
-    e = await B.store.create(guild_id=1, channel_id=10, creator_id=99, title="Capital?",
-                             rule_key="irv", ballot_kind="ranking", candidates=ch, options={})
+    e = await B.store.create(
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="Capital?",
+        rule_key="irv",
+        ballot_kind="ranking",
+        candidates=ch,
+        options={},
+    )
     e.message_id = 555
-    B.poll_view(e)                       # DynamicItems construct inside a View
+    B.poll_view(e)  # DynamicItems construct inside a View
     assert "1." in str(B.poll_embed(e).fields[0].value)
 
     # A maximum-size valid candidate list must fit Discord's per-field limit.
-    long_candidates = [f"Option {i:02} " + "x" * (60 - len(f"Option {i:02} "))
-                       for i in range(25)]
+    long_candidates = [f"Option {i:02} " + "x" * (60 - len(f"Option {i:02} ")) for i in range(25)]
     long_election = await B.store.create(
-        guild_id=1, channel_id=10, creator_id=99, title="Long candidate names",
-        rule_key="plurality", ballot_kind="single", candidates=long_candidates, options={})
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="Long candidate names",
+        rule_key="plurality",
+        ballot_kind="single",
+        candidates=long_candidates,
+        options={},
+    )
     long_embed = B.poll_embed(long_election)
-    candidate_fields = [field for field in long_embed.fields
-                        if field.name in ("Candidates", "Candidates (continued)")]
+    candidate_fields = [
+        field
+        for field in long_embed.fields
+        if field.name in ("Candidates", "Candidates (continued)")
+    ]
     assert len(candidate_fields) > 1
     assert all(len(field.value) <= 1024 for field in candidate_fields)
-    assert [line.split("` ", 1)[1] for field in candidate_fields
-            for line in field.value.splitlines()] == long_candidates
+    assert [
+        line.split("` ", 1)[1] for field in candidate_fields for line in field.value.splitlines()
+    ] == long_candidates
+
+    long_election.ballots = {"1000": long_candidates[0]}
+    long_outcome = v.Outcome(
+        "plurality",
+        [long_candidates[0]],
+        [[long_candidates[0]], *[[candidate] for candidate in long_candidates[1:]]],
+        None,
+    )
+    long_results = B.results_embed(long_election, long_outcome)
+    result_lines = [line for field in long_results.fields for line in field.value.splitlines()]
+    assert all(candidate in "\n".join(result_lines) for candidate in long_candidates)
+    assert all(len(field.value) <= 1024 for field in long_results.fields)
+    long_election.ballots.clear()
 
     async def vote_ranking(uid, text):
         i = fake_interaction(uid)
@@ -61,19 +98,33 @@ async def main():
 
     print(await vote_ranking(1, "1 > 2 > 3 > 4"))
     print(await vote_ranking(2, "Nash > mem"))
-    print(await vote_ranking(3, "3 > 3"))                # error: duplicate
-    print(await vote_ranking(4, "zzz"))                  # error: unknown
-    print(await vote_ranking(1, "2 = 1 > 4"))            # re-vote w/ tie + partial
+    print(await vote_ranking(3, "3 > 3"))  # error: duplicate
+    print(await vote_ranking(4, "zzz"))  # error: unknown
+    print(await vote_ranking(1, "2 = 1 > 4"))  # re-vote w/ tie + partial
     assert len(e.ballots) == 2, e.ballots
+    ranking_results = B.results_embed(e, B.tally(e))
+    first_choice_chart = next(
+        field for field in ranking_results.fields if field.name.startswith("First-choice support")
+    )
+    assert "Nashville" in first_choice_chart.value and "1.5 / 2 (75%)" in first_choice_chart.value
+    assert "Memphis" in first_choice_chart.value and "0.5 / 2 (25%)" in first_choice_chart.value
 
     # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
     creator.original_response = AsyncMock(return_value=SimpleNamespace(id=501))
     submission_election_id = B.store.next_id
     await B.create.callback(
-        creator, "Community alternatives",
+        creator,
+        "Community alternatives",
         B.app_commands.Choice(name="k-Approval", value="kapproval"),
-        None, True, 2, None, 10, 10, False)
+        None,
+        True,
+        2,
+        None,
+        10,
+        10,
+        False,
+    )
     options_election = B.store.get(submission_election_id)
     assert options_election.status == "submitting"
     assert options_election.options["pending_k"] == 2
@@ -94,8 +145,10 @@ async def main():
         await B.suggest.callback(i, options_election.id, name, desc or None)
         assert "submitted for poller review" in last_text(i)
     assert not options_election.candidates
-    assert all(name not in B.poll_embed(options_election).fields[0].value
-               for name in ("Community garden", "Night market"))
+    assert all(
+        name not in B.poll_embed(options_election).fields[0].value
+        for name in ("Community garden", "Night market")
+    )
 
     duplicate = fake_interaction(203)
     await B.suggest.callback(duplicate, options_election.id, "community garden", None)
@@ -111,10 +164,17 @@ async def main():
     assert "<@201>" in pending_text and "<@202>" in pending_text
     assert proposal_descriptions[0] in pending_text
     mentions = i.response.send_message.call_args.kwargs["allowed_mentions"]
-    assert not mentions.everyone and not mentions.users and not mentions.roles and not mentions.replied_user
+    assert (
+        not mentions.everyone
+        and not mentions.users
+        and not mentions.roles
+        and not mentions.replied_user
+    )
     persisted_submissions = Store(B.store.path).get(options_election.id)
     assert [item.name for item in persisted_submissions.pending_options] == [
-        "Community garden", "Night market"]
+        "Community garden",
+        "Night market",
+    ]
     assert persisted_submissions.next_option_submission_id == 3
 
     i = fake_interaction(99)
@@ -165,20 +225,33 @@ async def main():
     i = fake_interaction(99)
     await B.candidates.callback(i, options_election.id)
     private_submitters = last_text(i)
-    assert "201" in private_submitters and "202" in private_submitters and "203" in private_submitters
+    assert (
+        "201" in private_submitters and "202" in private_submitters and "203" in private_submitters
+    )
 
     i = fake_interaction(205)
     await B.option_info.callback(i, options_election.id, 1)
     assert i.response.send_message.call_args.kwargs["embed"].description == proposal_descriptions[0]
     mentions = i.response.send_message.call_args.kwargs["allowed_mentions"]
-    assert not mentions.everyone and not mentions.users and not mentions.roles and not mentions.replied_user
+    assert (
+        not mentions.everyone
+        and not mentions.users
+        and not mentions.roles
+        and not mentions.replied_user
+    )
     i = fake_interaction(99)
     await B.describe_option.callback(i, options_election.id, 3, "This fund supports local artists.")
     assert "Saved public details" in last_text(i)
-    assert options_election.option_descriptions["Local arts fund"] == "This fund supports local artists."
+    assert (
+        options_election.option_descriptions["Local arts fund"]
+        == "This fund supports local artists."
+    )
     i = fake_interaction(205)
     await B.option_info.callback(i, options_election.id, 3)
-    assert i.response.send_message.call_args.kwargs["embed"].description == "This fund supports local artists."
+    assert (
+        i.response.send_message.call_args.kwargs["embed"].description
+        == "This fund supports local artists."
+    )
     i = fake_interaction(201)
     await B.describe_option.callback(i, options_election.id, 1, "Unauthorized edit")
     assert "Manage Server" in last_text(i)
@@ -194,8 +267,10 @@ async def main():
     assert "Rejected" in last_text(i)
 
     i = fake_interaction(99)
-    msg = MagicMock(); msg.edit = AsyncMock()
-    chan = MagicMock(); chan.fetch_message = AsyncMock(return_value=msg)
+    msg = MagicMock()
+    msg.edit = AsyncMock()
+    chan = MagicMock()
+    chan.fetch_message = AsyncMock(return_value=msg)
     i.client.get_channel.return_value = chan
     await B.start.callback(i, options_election.id)
     assert options_election.status == "open"
@@ -213,7 +288,9 @@ async def main():
     i = fake_interaction(99)
     await B.describe_option.callback(i, options_election.id, 1, "Changed after voting started")
     assert "Saved public details" in last_text(i)
-    assert options_election.option_descriptions["Community garden"] == "Changed after voting started"
+    assert (
+        options_election.option_descriptions["Community garden"] == "Changed after voting started"
+    )
 
     # Descriptions cannot be edited once a ballot has been cast.
     options_election.ballots["207"] = "Community garden"
@@ -223,15 +300,22 @@ async def main():
     options_election.ballots.clear()
 
     long_option_names = [
-        f"Option {number:02} " + "x" * (60 - len(f"Option {number:02} "))
-        for number in range(25)
+        f"Option {number:02} " + "x" * (60 - len(f"Option {number:02} ")) for number in range(25)
     ]
     many_options = await B.store.create(
-        guild_id=1, channel_id=10, creator_id=99, title="Many options",
-        rule_key="plurality", ballot_kind="single", candidates=long_option_names,
-        option_submitters={name: str(10**19 + index)
-                           for index, name in enumerate(long_option_names)},
-        options={}, status="open")
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="Many options",
+        rule_key="plurality",
+        ballot_kind="single",
+        candidates=long_option_names,
+        option_submitters={
+            name: str(10**19 + index) for index, name in enumerate(long_option_names)
+        },
+        options={},
+        status="open",
+    )
     i = fake_interaction(99)
     await B.candidates.callback(i, many_options.id)
     submitter_messages = [i.response.send_message.call_args.args[0]]
@@ -241,68 +325,133 @@ async def main():
     assert all(str(10**19 + index) in "\n".join(submitter_messages) for index in range(25))
 
     # modal is prefilled with the previous ballot on re-vote
-    i = fake_interaction(1); await B.VoteButton(e.id).callback(i)
+    i = fake_interaction(1)
+    await B.VoteButton(e.id).callback(i)
     print("prefill:", i.response.send_modal.call_args.args[0].field.default)
 
     # "My ballot"
-    i = fake_interaction(2); await B.MyBallotButton(e.id).callback(i); print(last_text(i))
-    i = fake_interaction(77); await B.MyBallotButton(e.id).callback(i); print(last_text(i))
+    i = fake_interaction(2)
+    await B.MyBallotButton(e.id).callback(i)
+    print(last_text(i))
+    i = fake_interaction(77)
+    await B.MyBallotButton(e.id).callback(i)
+    print(last_text(i))
 
     # non-creator can't close
-    i = fake_interaction(5); await B.CloseButton(e.id).callback(i); print(last_text(i))
+    i = fake_interaction(5)
+    await B.CloseButton(e.id).callback(i)
+    print(last_text(i))
     # wrong guild can't see it
-    i = fake_interaction(5, guild=2); await B.VoteButton(e.id).callback(i); print("other guild:", last_text(i))
+    i = fake_interaction(5, guild=2)
+    await B.VoteButton(e.id).callback(i)
+    print("other guild:", last_text(i))
 
     # creator closes; poll message edit is attempted with results embed
-    msg = MagicMock(); msg.edit = AsyncMock()
-    chan = MagicMock(); chan.fetch_message = AsyncMock(return_value=msg)
-    bot_mock = MagicMock(); bot_mock.get_channel.return_value = chan
+    msg = MagicMock()
+    msg.edit = AsyncMock()
+    chan = MagicMock()
+    chan.fetch_message = AsyncMock(return_value=msg)
+    bot_mock = MagicMock()
+    bot_mock.get_channel.return_value = chan
     await B.close_election(bot_mock, e)
     emb = msg.edit.call_args.kwargs["embeds"]
     print("closed ->", emb[-1].description, "|", emb[-1].fields[0].value.replace("\n", " ; "))
-    i = fake_interaction(1); await B.VoteButton(e.id).callback(i); print("after close:", last_text(i))
+    i = fake_interaction(1)
+    await B.VoteButton(e.id).callback(i)
+    print("after close:", last_text(i))
 
     # compare
     res = v.compare_rankings(list(e.ballots.values()), e.candidates)
-    ce = B.compare_embed(e, res); print(ce.description, [f.name for f in ce.fields])
+    ce = B.compare_embed(e, res)
+    print(ce.description, [f.name for f in ce.fields])
 
     # ---------- other ballot kinds
-    for rule, kind, opts in [("plurality","single",{}),("veto","veto",{}),("approval","approval",{}),
-                             ("range","grades",{"max_grade":10}),("majority_judgment","grades",{"max_grade":10}),
-                             ("kapproval","ranking",{"k":2}),("positional","ranking",{"points":[3,2,1]})]:
-        x = await B.store.create(guild_id=1, channel_id=10, creator_id=99, title=rule, rule_key=rule,
-                                 ballot_kind=kind, candidates=ch[:3], options=opts)
-        if kind in ("single","veto"):
-            for uid, idx in [(1,0),(2,1),(3,1)]:
-                i = fake_interaction(uid); await B.VoteButton(x.id).callback(i)
+    for rule, kind, opts in [
+        ("plurality", "single", {}),
+        ("veto", "veto", {}),
+        ("approval", "approval", {}),
+        ("range", "grades", {"max_grade": 10}),
+        ("majority_judgment", "grades", {"max_grade": 10}),
+        ("kapproval", "ranking", {"k": 2}),
+        ("positional", "ranking", {"points": [3, 2, 1]}),
+    ]:
+        x = await B.store.create(
+            guild_id=1,
+            channel_id=10,
+            creator_id=99,
+            title=rule,
+            rule_key=rule,
+            ballot_kind=kind,
+            candidates=ch[:3],
+            options=opts,
+        )
+        if kind in ("single", "veto"):
+            for uid, idx in [(1, 0), (2, 1), (3, 1)]:
+                i = fake_interaction(uid)
+                await B.VoteButton(x.id).callback(i)
                 view = i.response.send_message.call_args.kwargs["view"]
                 view.select._values = [str(idx)]
-                i2 = fake_interaction(uid); await view.on_select(i2)
+                i2 = fake_interaction(uid)
+                await view.on_select(i2)
         elif kind == "approval":
-            for uid, idxs in [(1,[0,1]),(2,[1]),(3,[])]:
-                i = fake_interaction(uid); await B.VoteButton(x.id).callback(i)
+            for uid, idxs in [(1, [0, 1]), (2, [1]), (3, [])]:
+                i = fake_interaction(uid)
+                await B.VoteButton(x.id).callback(i)
                 view = i.response.send_message.call_args.kwargs["view"]
                 view.select._values = [str(j) for j in idxs]
                 await view.on_select(fake_interaction(uid))
-        elif rule in ("range","majority_judgment"):
-            for uid, g in [(1,"Memphis: 9\nNashville: 2\nChattanooga: 5"),(2,"Memphis: 3\nNashville: 8\nChattanooga: 5"),(3,"Memphis: 7, Nashville: 7, Chattanooga: 1")]:
-                i = fake_interaction(uid); await B.VoteButton(x.id).callback(i)
-                m = i.response.send_modal.call_args.args[0]; m.field._value = g
-                i2 = fake_interaction(uid); await m.on_submit(i2)
+        elif rule in ("range", "majority_judgment"):
+            for uid, g in [
+                (1, "Memphis: 9\nNashville: 2\nChattanooga: 5"),
+                (2, "Memphis: 3\nNashville: 8\nChattanooga: 5"),
+                (3, "Memphis: 7, Nashville: 7, Chattanooga: 1"),
+            ]:
+                i = fake_interaction(uid)
+                await B.VoteButton(x.id).callback(i)
+                m = i.response.send_modal.call_args.args[0]
+                m.field._value = g
+                i2 = fake_interaction(uid)
+                await m.on_submit(i2)
                 assert "Recorded" in last_text(i2), last_text(i2)
         else:
-            for uid, r in [(1,"1>2>3"),(2,"2>3>1"),(3,"2>1>3")]:
-                i = fake_interaction(uid); await B.VoteButton(x.id).callback(i)
-                m = i.response.send_modal.call_args.args[0]; m.field._value = r
-                i2 = fake_interaction(uid); await m.on_submit(i2)
+            for uid, r in [(1, "1>2>3"), (2, "2>3>1"), (3, "2>1>3")]:
+                i = fake_interaction(uid)
+                await B.VoteButton(x.id).callback(i)
+                m = i.response.send_modal.call_args.args[0]
+                m.field._value = r
+                i2 = fake_interaction(uid)
+                await m.on_submit(i2)
                 assert "Recorded" in last_text(i2), last_text(i2)
         # strict-only rules reject ties
         if kind == "ranking":
-            i = fake_interaction(9); await B.VoteButton(x.id).callback(i)
-            m = i.response.send_modal.call_args.args[0]; m.field._value = "1 = 2 > 3"
-            i2 = fake_interaction(9); await m.on_submit(i2); assert "strict" in last_text(i2)
+            i = fake_interaction(9)
+            await B.VoteButton(x.id).callback(i)
+            m = i.response.send_modal.call_args.args[0]
+            m.field._value = "1 = 2 > 3"
+            i2 = fake_interaction(9)
+            await m.on_submit(i2)
+            assert "strict" in last_text(i2)
         out = B.tally(x)
         print(f"{rule:18s}", out.winners, out.scores, out.error or "")
+        result_embed = B.results_embed(x, out)
+        chart_fields = [
+            field
+            for field in result_embed.fields
+            if "ballots)" in field.name
+            or "overlap)" in field.name
+            or "better)" in field.name
+            or "maximum" in field.name
+        ]
+        assert len(chart_fields) == 1, [field.name for field in result_embed.fields]
+        assert all(candidate in chart_fields[0].value for candidate in x.candidates)
+        assert "█" in chart_fields[0].value
+        assert all(len(field.value) <= 1024 for field in result_embed.fields)
+        if kind == "approval":
+            assert "options may overlap" in chart_fields[0].name
+        elif kind == "veto":
+            assert "fewer is better" in chart_fields[0].name
+        elif kind == "ranking":
+            assert "First-choice support" in chart_fields[0].name
 
     # ---------- persistence across a "restart"
     reloaded = Store(B.store.path)
@@ -311,35 +460,97 @@ async def main():
     print("persistence OK;", len(reloaded.elections), "elections reloaded")
 
     # auto-close
-    y = await B.store.create(guild_id=1, channel_id=10, creator_id=99, title="t", rule_key="plurality",
-                             ballot_kind="single", candidates=ch, options={}, closes_at=time.time()-1)
+    y = await B.store.create(
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="t",
+        rule_key="plurality",
+        ballot_kind="single",
+        candidates=ch,
+        options={},
+        closes_at=time.time() - 1,
+    )
     for z in B.store.open_elections():
-        if z.closes_at and z.closes_at <= time.time(): await B.close_election(bot_mock, z)
-    assert y.status == "closed"; print("auto-close OK")
+        if z.closes_at and z.closes_at <= time.time():
+            await B.close_election(bot_mock, z)
+    assert y.status == "closed"
+    print("auto-close OK")
 
     # ---------- server language, learn command, and anonymous ballot release
     await B.store.set_guild_setting(1, "language", "fr")
     assert B.i18n.language_for(B.store, 1) == "fr"
     french_long_embed = B.poll_embed(long_election)
-    assert [field.name for field in french_long_embed.fields
-            if field.name == "Options (suite)"]
+    assert [
+        field.name for field in french_long_embed.fields if field.name == "Options (suite)"
+    ]
+    assert "départages internes" in french_long_embed.footer.text
     french_poll = B.poll_embed(e)
     assert "Classez les options par ordre de préférence" in french_poll.description
     assert "Wikipédia" in french_poll.fields[1].value
+    french_results = B.results_embed(e, B.tally(e))
+    assert any("Soutien de premier choix" in field.name for field in french_results.fields)
     assert B.poll_view(e).children[0].item.label == "Voter"
     veto_election = await B.store.create(
-        guild_id=1, channel_id=10, creator_id=99, title="Veto", rule_key="veto",
-        ballot_kind="veto", candidates=ch[:2], options={})
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="Veto",
+        rule_key="veto",
+        ballot_kind="veto",
+        candidates=ch[:2],
+        options={},
+    )
     assert B.PickOneView(veto_election).select.placeholder == "Choisissez une option à écarter…"
-    assert all(spec.wikipedia_url.startswith("https://en.wikipedia.org/wiki/")
-               for spec in v.RULES.values())
+    assert all(
+        spec.wikipedia_url.startswith("https://en.wikipedia.org/wiki/") for spec in v.RULES.values()
+    )
+    assert "median Borda score" in v.RULES["bucklin_instant"].blurb
+    assert "score de Borda médian" in v.RULES["bucklin_instant"].blurb_fr
+    assert "exceeds 50%" in v.RULES["bucklin_rounds"].blurb
+    assert "dépasse 50 %" in v.RULES["bucklin_rounds"].blurb_fr
+    assert v._fmt_score(5000.5) == "5000.5"
+    assert v._fmt_score(Fraction(1, 3)) == "1/3"
+    for key, spec in v.RULES.items():
+        if spec.ballot == "single":
+            ballots = ["A"] * 3
+        elif spec.ballot == "veto":
+            ballots = ["C"] * 3
+        elif spec.ballot == "approval":
+            ballots = [["A"]] * 3
+        elif spec.ballot == "grades":
+            ballots = [{"A": 10, "B": 5, "C": 0}] * 3
+        else:
+            ballots = [[["A"], ["B"], ["C"]]] * 3
+        outcome = v.evaluate(
+            key, spec.ballot, ballots, ["A", "B", "C"],
+            {"k": 2, "points": [3, 2, 1], "max_grade": 10})
+        expected = ["A", "B"] if key in ("veto", "kapproval") else ["A"]
+        assert outcome.error is None and outcome.winners == expected, (key, outcome)
+    try:
+        v.parse_ranking("1 ~ 2 > 3", ch[:3], strict_only=True)
+    except v.BallotError as err:
+        assert "no `=` or `~`" in str(err)
+        assert "ni `=` ni `~`" in B.i18n.ballot_error(err, "fr")
+    else:
+        raise AssertionError("Strict rankings must reject both supported tie markers.")
 
     i = fake_interaction(1)
     assert B.bot.tree.get_command("election").get_command("learn") is not None
     election_commands = B.bot.tree.get_command("election")
-    assert all(election_commands.get_command(name) is not None
-               for name in ("suggest", "review_options", "approve_option", "reject_option",
-                            "candidates", "option_info", "describe_option", "start"))
+    assert all(
+        election_commands.get_command(name) is not None
+        for name in (
+            "suggest",
+            "review_options",
+            "approve_option",
+            "reject_option",
+            "candidates",
+            "option_info",
+            "describe_option",
+            "start",
+        )
+    )
     assert B.bot.tree.get_command("settings").get_command("language") is not None
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]
@@ -353,14 +564,28 @@ async def main():
     await B.rules.callback(i)
     rules_embed = i.response.send_message.call_args.kwargs["embed"]
     assert len(rules_embed.fields) == len(v.RULES) == 23
-    assert all(spec.wikipedia_url in field.value for spec, field in zip(v.RULES.values(), rules_embed.fields))
-    embed_characters = (len(rules_embed.title) + len(rules_embed.description)
-                        + sum(len(field.name) + len(field.value) for field in rules_embed.fields))
+    assert all(
+        spec.wikipedia_url in field.value
+        for spec, field in zip(v.RULES.values(), rules_embed.fields)
+    )
+    embed_characters = (
+        len(rules_embed.title)
+        + len(rules_embed.description)
+        + sum(len(field.name) + len(field.value) for field in rules_embed.fields)
+    )
     assert embed_characters <= 6000
 
-    public = await B.store.create(guild_id=1, channel_id=10, creator_id=99, title="Public ballot release",
-                                  rule_key="plurality", ballot_kind="single", candidates=ch[:2],
-                                  options={}, public_ballots=True)
+    public = await B.store.create(
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="Public ballot release",
+        rule_key="plurality",
+        ballot_kind="single",
+        candidates=ch[:2],
+        options={},
+        public_ballots=True,
+    )
     public.status = "closed"
     public.ballots = {"10001": ch[0], "10002": ch[1]}
     await B.store.save()
@@ -380,15 +605,27 @@ async def main():
     assert "Bulletins publics" in identified_publication
     assert "<@10001>" in identified_publication and "<@10002>" in identified_publication
     mentions = i.response.send_message.call_args.kwargs["allowed_mentions"]
-    assert not mentions.everyone and not mentions.users and not mentions.roles and not mentions.replied_user
+    assert (
+        not mentions.everyone
+        and not mentions.users
+        and not mentions.roles
+        and not mentions.replied_user
+    )
     i = fake_interaction(99)
     await B.ballots.callback(i, public.id)
     public_anonymous = last_text(i)
     assert ch[0] in public_anonymous and "<@10001>" not in public_anonymous
 
-    private = await B.store.create(guild_id=1, channel_id=10, creator_id=99, title="Private ballot",
-                                   rule_key="plurality", ballot_kind="single", candidates=ch[:2],
-                                   options={})
+    private = await B.store.create(
+        guild_id=1,
+        channel_id=10,
+        creator_id=99,
+        title="Private ballot",
+        rule_key="plurality",
+        ballot_kind="single",
+        candidates=ch[:2],
+        options={},
+    )
     private.status = "closed"
     private.ballots = {"10003": ch[0]}
     i = fake_interaction(99)
@@ -431,7 +668,8 @@ async def main():
     await B.reject_option.callback(manager, combined.id, 2)
     assert not combined.pending_options
     manager = fake_interaction(99)
-    combined_message = MagicMock(); combined_message.edit = AsyncMock()
+    combined_message = MagicMock()
+    combined_message.edit = AsyncMock()
     combined_channel = MagicMock()
     combined_channel.fetch_message = AsyncMock(return_value=combined_message)
     manager.client.get_channel.return_value = combined_channel

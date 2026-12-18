@@ -1,6 +1,8 @@
 .env
+.venv/
 elections.json
 __pycache__/
+.ruff_cache/
 lib/
 bin/
 pyvenv.cfg

@@ -6,8 +6,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field, replace
-from fractions import Fraction
+from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 import whalrus as w
@@ -51,8 +50,12 @@ def _simple(cls, **extra):
     return f
 
 
-_PLUR = lambda: w.RulePlurality(converter=w.ConverterBallotToPlurality(priority=w.Priority.ABSTAIN))
-_VETO = lambda: w.RuleVeto(converter=w.ConverterBallotToVeto(priority=w.Priority.ABSTAIN))
+def _PLUR():
+    return w.RulePlurality(converter=w.ConverterBallotToPlurality(priority=w.Priority.ABSTAIN))
+
+
+def _VETO():
+    return w.RuleVeto(converter=w.ConverterBallotToVeto(priority=w.Priority.ABSTAIN))
 
 
 def _irv(ballots, cands, opt):
@@ -119,10 +122,12 @@ _SPECS = [
              "You choose the points per rank, e.g. 5,3,1. Most points wins.",
              _positional, "Positional", ("points",), True),
     RuleSpec("bucklin_instant", "Bucklin (instant)", "ranking",
-             "Count 1st choices, then add 2nd choices, … until someone has a majority.",
+             "Compare each candidate's median Borda score; ties are broken by how many voters give "
+             "the candidate at least that score. This is not the round-by-round majority-threshold variant.",
              _simple(w.RuleBucklinInstant), "Positional"),
     RuleSpec("bucklin_rounds", "Bucklin (by rounds)", "ranking",
-             "Like Bucklin, but ranks candidates by the round in which they reach a majority.",
+             "Count support cumulatively by rank until at least one candidate exceeds 50%; then rank candidates "
+             "by their support in that round.",
              _simple(w.RuleBucklinByRounds), "Positional"),
     # --- elimination
     RuleSpec("irv", "Instant-Runoff (IRV / Alternative Vote)", "ranking",
@@ -175,8 +180,8 @@ _RULE_LOCALIZATION = {
     "borda": ("Décompte de Borda", "Chaque rang rapporte des points (dernier = 0, premier = n−1). Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Borda_count"),
     "kapproval": ("Vote par approbation k", "Chacune de vos k options préférées reçoit un point. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Approval_voting"),
     "positional": ("Décompte positionnel (barème personnalisé)", "Vous définissez les points de chaque rang, par exemple 5, 3, 1. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Positional_voting"),
-    "bucklin_instant": ("Méthode de Bucklin (instantanée)", "On compte les premiers choix, puis les deuxièmes, et ainsi de suite jusqu'à obtenir une majorité.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
-    "bucklin_rounds": ("Méthode de Bucklin (par tours)", "Comme Bucklin instantanée, mais les options sont classées selon le tour où elles atteignent la majorité.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
+    "bucklin_instant": ("Méthode de Bucklin (instantanée)", "On compare le score de Borda médian de chaque option ; en cas d'égalité, on compte les votants qui lui attribuent au moins ce score. Cette variante ne procède pas par tours successifs jusqu'à une majorité.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
+    "bucklin_rounds": ("Méthode de Bucklin (par tours)", "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50 % ; les options sont ensuite classées selon leur soutien à ce tour.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
     "irv": ("Vote alternatif (élimination instantanée)", "On élimine à répétition l'option ayant le moins de premiers choix.", "https://en.wikipedia.org/wiki/Instant-runoff_voting"),
     "two_round": ("Scrutin à deux tours", "Un premier tour à la pluralité, puis un second tour entre les deux options les mieux classées.", "https://en.wikipedia.org/wiki/Two-round_system"),
     "coombs": ("Méthode de Coombs", "On élimine à répétition l'option classée dernière par le plus grand nombre de votants.", "https://en.wikipedia.org/wiki/Coombs%27_method"),
@@ -248,7 +253,7 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False) -
             group.append(c)
         if strict_only and len(group) > 1:
             raise BallotError("This rule needs a strict ranking: separate candidates with `>` only "
-                              "(no `=`).")
+                              "(no `=` or `~`).")
         levels.append(group)
     rest = [c for c in candidates if c not in seen]
     if rest:
@@ -330,10 +335,6 @@ class Outcome:
 
 
 def _fmt_score(x) -> str:
-    if isinstance(x, Fraction):
-        return str(x.numerator) if x.denominator == 1 else f"{float(x):.3g}"
-    if isinstance(x, float):
-        return f"{x:.3g}"
     return str(x)
 
 
