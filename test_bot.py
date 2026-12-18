@@ -50,6 +50,16 @@ async def main():
     assert [line.split("` ", 1)[1] for field in candidate_fields
             for line in field.value.splitlines()] == long_candidates
 
+    long_election.ballots = {"1000": long_candidates[0]}
+    long_outcome = v.Outcome("plurality", [long_candidates[0]],
+                             [[long_candidates[0]], *[[candidate] for candidate in long_candidates[1:]]],
+                             None)
+    long_results = B.results_embed(long_election, long_outcome)
+    result_lines = [line for field in long_results.fields for line in field.value.splitlines()]
+    assert all(candidate in "\n".join(result_lines) for candidate in long_candidates)
+    assert all(len(field.value) <= 1024 for field in long_results.fields)
+    long_election.ballots.clear()
+
     async def vote_ranking(uid, text):
         i = fake_interaction(uid)
         await B.VoteButton(e.id).callback(i)
@@ -65,6 +75,11 @@ async def main():
     print(await vote_ranking(4, "zzz"))                  # error: unknown
     print(await vote_ranking(1, "2 = 1 > 4"))            # re-vote w/ tie + partial
     assert len(e.ballots) == 2, e.ballots
+    ranking_results = B.results_embed(e, B.tally(e))
+    first_choice_chart = next(field for field in ranking_results.fields
+                              if field.name.startswith("First-choice support"))
+    assert "Nashville" in first_choice_chart.value and "1.5 / 2 (75%)" in first_choice_chart.value
+    assert "Memphis" in first_choice_chart.value and "0.5 / 2 (25%)" in first_choice_chart.value
 
     # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
@@ -303,6 +318,20 @@ async def main():
             i2 = fake_interaction(9); await m.on_submit(i2); assert "strict" in last_text(i2)
         out = B.tally(x)
         print(f"{rule:18s}", out.winners, out.scores, out.error or "")
+        result_embed = B.results_embed(x, out)
+        chart_fields = [field for field in result_embed.fields
+                        if "ballots)" in field.name or "overlap)" in field.name
+                        or "better)" in field.name or "maximum" in field.name]
+        assert len(chart_fields) == 1, [field.name for field in result_embed.fields]
+        assert all(candidate in chart_fields[0].value for candidate in x.candidates)
+        assert "█" in chart_fields[0].value
+        assert all(len(field.value) <= 1024 for field in result_embed.fields)
+        if kind == "approval":
+            assert "options may overlap" in chart_fields[0].name
+        elif kind == "veto":
+            assert "fewer is better" in chart_fields[0].name
+        elif kind == "ranking":
+            assert "First-choice support" in chart_fields[0].name
 
     # ---------- persistence across a "restart"
     reloaded = Store(B.store.path)
@@ -326,6 +355,8 @@ async def main():
     french_poll = B.poll_embed(e)
     assert "Classez les options par ordre de préférence" in french_poll.description
     assert "Wikipédia" in french_poll.fields[1].value
+    french_results = B.results_embed(e, B.tally(e))
+    assert any("Soutien de premier choix" in field.name for field in french_results.fields)
     assert B.poll_view(e).children[0].item.label == "Voter"
     veto_election = await B.store.create(
         guild_id=1, channel_id=10, creator_id=99, title="Veto", rule_key="veto",

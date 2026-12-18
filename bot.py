@@ -130,6 +130,83 @@ def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
     return "\n".join(lines)
 
 
+def _add_chunked_lines(embed: discord.Embed, name: str, lines: list[str],
+                       continuation: str, *, inline: bool = False):
+    chunk: list[str] = []
+    length = 0
+    for line in lines:
+        if chunk and length + len(line) + 1 > 1024:
+            embed.add_field(name=name if not any(f.name == name for f in embed.fields)
+                            else continuation, value="\n".join(chunk), inline=inline)
+            chunk, length = [], 0
+        chunk.append(line)
+        length += len(line) + 1
+    if chunk:
+        embed.add_field(name=name if not any(f.name == name for f in embed.fields)
+                        else continuation, value="\n".join(chunk), inline=inline)
+
+
+def _result_chart(e: Election) -> tuple[str, list[str]]:
+    ballots = list(e.ballots.values())
+    counts = dict.fromkeys(e.candidates, 0.0)
+    if e.ballot_kind == "single":
+        for choice in ballots:
+            counts[choice] += 1
+        label = _t(e.guild_id, "Votes ({count} ballots)", count=len(ballots))
+        scale = max(counts.values(), default=0)
+        values = {candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+                  for candidate, count in counts.items()}
+    elif e.ballot_kind == "approval":
+        for choices in ballots:
+            for choice in choices:
+                counts[choice] += 1
+        label = _t(e.guild_id, "Approvals ({count} ballots; options may overlap)",
+                   count=len(ballots))
+        scale = max(counts.values(), default=0)
+        values = {candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+                  for candidate, count in counts.items()}
+    elif e.ballot_kind == "veto":
+        for choice in ballots:
+            counts[choice] += 1
+        label = _t(e.guild_id, "Vetoes received ({count} ballots; fewer is better)",
+                   count=len(ballots))
+        scale = max(counts.values(), default=0)
+        values = {candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+                  for candidate, count in counts.items()}
+    elif e.ballot_kind == "grades":
+        for ballot in ballots:
+            for candidate, grade in ballot.items():
+                counts[candidate] += grade
+        counts = {candidate: total / len(ballots) for candidate, total in counts.items()}
+        maximum = e.options.get("max_grade", 10)
+        label = _t(e.guild_id, "Average grade (descriptive; maximum {max_grade})",
+                   max_grade=maximum)
+        scale = maximum
+        values = {candidate: f"{grade:.2f} / {maximum}" for candidate, grade in counts.items()}
+    else:
+        for ballot in ballots:
+            if ballot:
+                first_choices = ballot[0]
+                for candidate in first_choices:
+                    counts[candidate] += 1 / len(first_choices)
+        label = _t(e.guild_id, "First-choice support (descriptive; ties split; {count} ballots)",
+                   count=len(ballots))
+        scale = max(counts.values(), default=0)
+        values = {candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+                  for candidate, count in counts.items()}
+
+    reverse = e.ballot_kind != "veto"
+    ordered = sorted(e.candidates, key=lambda candidate: -counts[candidate] if reverse
+                     else counts[candidate])
+    lines = []
+    for candidate in ordered:
+        value = counts[candidate]
+        filled = round(10 * value / scale) if scale > 0 else 0
+        bar = "█" * filled + "░" * (10 - filled)
+        lines.append(f"{candidate}  {bar}  {values[candidate]}")
+    return label, lines
+
+
 def results_embed(e: Election, outcome: v.Outcome) -> discord.Embed:
     spec = v.RULES[e.rule_key]
     if outcome.error:
@@ -142,8 +219,12 @@ def results_embed(e: Election, outcome: v.Outcome) -> discord.Embed:
         head = _t(e.guild_id, "Tie between {winners}.",
                   winners=", ".join(f"**{w}**" for w in outcome.winners))
     em = discord.Embed(title=f"{e.title} — {_t(e.guild_id, 'Results')}", description=head, color=GOLD)
-    em.add_field(name=_t(e.guild_id, "Full ranking"),
-                 value=_rank_lines(outcome, e.guild_id)[:1024], inline=False)
+    _add_chunked_lines(em, _t(e.guild_id, "Full ranking"),
+                       _rank_lines(outcome, e.guild_id).splitlines(),
+                       _t(e.guild_id, "Full ranking (continued)"))
+    chart_label, chart_lines = _result_chart(e)
+    _add_chunked_lines(em, chart_label, chart_lines,
+                       _t(e.guild_id, "Results visualization (continued)"))
     em.add_field(name=_t(e.guild_id, "Rule"), value=_rule_label(spec, e.guild_id), inline=True)
     em.add_field(name=_t(e.guild_id, "Ballots"), value=str(len(e.ballots)), inline=True)
     em.add_field(name=_t(e.guild_id, "Ballot publication"),
