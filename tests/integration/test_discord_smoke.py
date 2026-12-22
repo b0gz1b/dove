@@ -1,5 +1,7 @@
 import asyncio
+import importlib
 import os
+import sys
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -75,19 +77,27 @@ class _SmokeInteraction:
         return self.response.original_message
 
 
-async def _retry_async(func, max_attempts=3, base_delay=2.0, *args, **kwargs):
-    """Retry an async function with exponential backoff."""
-    for attempt in range(max_attempts):
+async def _login_with_fresh_bot(token, database_path):
+    """Create a new bot and login session for every retry attempt."""
+    for attempt in range(3):
+        if "bot" in sys.modules:
+            ballot_bot = importlib.reload(sys.modules["bot"])
+        else:
+            ballot_bot = importlib.import_module("bot")
+        ballot_bot.store = Store(database_path)
+        client = ballot_bot.bot
         try:
-            return await func(*args, **kwargs)
+            await client.login(token=token)
+            return ballot_bot, client
         except (
             RuntimeError,
             discord.HTTPException,
             discord.ConnectionClosed,
             asyncio.TimeoutError,
         ) as exc:
-            if attempt < max_attempts - 1:
-                delay = base_delay * (2**attempt)
+            await client.close()
+            if attempt < 2:
+                delay = 2.0 * (2**attempt)
                 print(f"Attempt {attempt + 1} failed: {exc}. Retrying in {delay}s...")
                 await asyncio.sleep(delay)
             else:
@@ -97,18 +107,14 @@ async def _retry_async(func, max_attempts=3, base_delay=2.0, *args, **kwargs):
 async def _run_smoke(token, guild_id, database_path):
     os.environ["BALLOTBOT_DB"] = database_path
     os.environ["DEV_GUILD_ID"] = str(guild_id)
-    import bot as ballot_bot
-
-    ballot_bot.store = Store(database_path)
-    client = ballot_bot.bot
+    ballot_bot, client = await _login_with_fresh_bot(token, database_path)
     client._smoke_messages = []
     gateway = None
     channel = None
     messages = []
     try:
-        await _retry_async(client.login, token=token)
         gateway = asyncio.create_task(client.connect(reconnect=False))
-        await _retry_async(client.wait_until_ready, timeout=45)
+        await asyncio.wait_for(client.wait_until_ready(), timeout=45)
         guild = client.get_guild(guild_id)
         assert guild is not None, f"Bot is not connected to test guild {guild_id}."
 
