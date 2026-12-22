@@ -427,7 +427,7 @@ def test_close_waits_for_in_flight_refresh_before_publishing_results(tmp_path, m
                 raise
         else:
             edit_order.append("final")
-        message.edit_kwargs = kwargs
+            message.edit_kwargs = kwargs
 
     message.edit = AsyncMock(side_effect=edit)
     channel.fetch_message = AsyncMock(return_value=message)
@@ -487,6 +487,9 @@ def test_proxy_validates_guild_membership(tmp_path, monkeypatch):
     guild = MagicMock()
     guild.get_member = lambda mid: (
         SimpleNamespace(display_name="MemberUser") if mid == 200 else None
+    )
+    guild.fetch_member = AsyncMock(
+        side_effect=discord.NotFound(MagicMock(status=404, reason="Not Found"), "Unknown Member")
     )
     # User 100 is in the guild (member 200), user 300 is NOT in the guild
     interaction_in_guild = _interaction(100)
