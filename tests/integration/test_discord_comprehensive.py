@@ -546,7 +546,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             public_ballots=True,
             dummy=False,
         )
-        fr_election = ballot_bot.store.get(fr_id, guild_id)
+        _ = ballot_bot.store.get(fr_id, guild_id)
         fr_poll = await fr_creator.original_response()
         messages.append(fr_poll)
 
@@ -691,7 +691,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         # ============================================================
         # Create election in guild 1 (already using guild_id)
         # Try to access from different guild
-        cross_guild = _SmokeInteraction(client, channel, guild_id + 1, 72001)
+        _ = _SmokeInteraction(client, channel, guild_id + 1, 72001)
         # Create election in new guild
         cross_id = ballot_bot.store.next_id
         cross_creator = _SmokeInteraction(client, channel, guild_id + 1, 72001)
