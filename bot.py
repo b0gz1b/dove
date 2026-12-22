@@ -2018,12 +2018,16 @@ async def proxy(
             )
         # When creating a new proxy (target != "0"), verify the target is a guild member
         if interaction.guild is not None:
-            target_member = interaction.guild.get_member(int(target_user_id))
+            target_id = int(target_user_id)
+            target_member = interaction.guild.get_member(target_id)
             if target_member is None:
-                return await interaction.response.send_message(
-                    _t(e.guild_id, "That user is not a member of this server."),
-                    ephemeral=True,
-                )
+                try:
+                    target_member = await interaction.guild.fetch_member(target_id)
+                except discord.NotFound:
+                    return await interaction.response.send_message(
+                        _t(e.guild_id, "That user is not a member of this server."),
+                        ephemeral=True,
+                    )
         proposed = dict(e.procurations)
         proposed[user_id] = target_user_id
         seen = set()
