@@ -646,6 +646,13 @@ async def _run_comprehensive(token, guild_id, database_path):
         )
         assert "submitted for poller review" in proposer.response.messages[-1][0]
 
+        submission = optsub_election.pending_options[-1]
+        await ballot_bot.approve_option.callback(
+            _SmokeInteraction(client, channel, guild_id, 70001),
+            optsub_id,
+            submission.id,
+        )
+
         # Check option_info shows description
         await ballot_bot.start.callback(
             _SmokeInteraction(client, channel, guild_id, 70001), optsub_id
