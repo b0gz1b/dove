@@ -90,9 +90,18 @@ async def _run_comprehensive(token, guild_id, database_path):
     channel = None
     messages = []
     try:
-        await client.login(token)
+        try:
+            await client.login(token)
+        except discord.LoginFailure as exc:
+            pytest.skip(f"Invalid Discord token: {exc}")
+        except (RuntimeError, discord.HTTPException) as exc:
+            pytest.skip(f"Discord connection failed (likely invalid token or network issue): {exc}")
+
         gateway = asyncio.create_task(client.connect(reconnect=False))
-        await asyncio.wait_for(client.wait_until_ready(), timeout=45)
+        try:
+            await asyncio.wait_for(client.wait_until_ready(), timeout=45)
+        except (asyncio.TimeoutError, RuntimeError) as exc:
+            pytest.skip(f"Discord gateway connection failed: {exc}")
         guild = client.get_guild(guild_id)
         assert guild is not None, f"Bot is not connected to test guild {guild_id}."
 
