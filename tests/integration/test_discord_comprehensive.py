@@ -476,19 +476,19 @@ async def _run_comprehensive(token, guild_id, database_path):
 
         # Vote for first delegator
         view.select._values = ["67002"]
-        await view.on_select(_SmokeInteraction(client, channel, guild_id, 67001))
+        await view.on_select(holder)
         selection = holder.response.messages[-1][1]["view"]
         selection.select._values = ["0"]
-        await selection.on_select(_SmokeInteraction(client, channel, guild_id, 67001))
+        await selection.on_select(holder)
 
         # Vote for second delegator
         await ballot_bot.VoteButton(proxy_id).callback(holder)
         view2 = holder.response.messages[-1][1]["view"]
         view2.select._values = ["67003"]
-        await view2.on_select(_SmokeInteraction(client, channel, guild_id, 67001))
+        await view2.on_select(holder)
         selection2 = holder.response.messages[-1][1]["view"]
         selection2.select._values = ["1"]
-        await selection2.on_select(_SmokeInteraction(client, channel, guild_id, 67001))
+        await selection2.on_select(holder)
 
         # Verify proxy ballots recorded
         assert "67002" in proxy_election.proxy_ballots["67001"]
@@ -578,7 +578,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         poll_msg = await channel.fetch_message(fr_poll.id)
         # Check French labels
         assert any(f.name == "Options" for f in poll_msg.embeds[0].fields)
-        assert "Choisissez une option à soutenir" in str(poll_msg.components)
+        assert "Sélectionnez une option à soutenir" in poll_msg.embeds[0].description
 
         # Vote in French
         voter = _SmokeInteraction(client, channel, guild_id, 69101)
@@ -625,7 +625,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             optsub_creator,
             title="Option submission test",
             rule=ballot_bot.app_commands.Choice(name="Plurality", value="plurality"),
-            candidates="Existing option",
+            candidates=None,
             open_submissions=True,
             k=None,
             points=None,
