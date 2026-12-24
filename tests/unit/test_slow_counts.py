@@ -1,6 +1,8 @@
 import asyncio
 import json
+import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -73,6 +75,68 @@ def test_votes_are_saved_while_every_other_thread_is_busy(store, slow_tally):
             slow_tally.release.set()
         assert Store(store.path).get(voting.id).ballots == {"5": "Beta"}
         await asyncio.gather(*counts, *shared)
+
+    asyncio.run(scenario())
+
+
+def test_threads_take_short_turns():
+    # What keeps votes fast during counts. The next test may pass without it on a single core.
+    assert sys.getswitchinterval() <= 0.0005
+
+
+def test_votes_are_saved_in_time_while_counts_keep_the_processor_busy(store, monkeypatch):
+    stop = threading.Event()
+    started = []
+    prepare = bot._prepare_count
+
+    def prepare_endless(e, recompute):
+        count = prepare(e, recompute)
+
+        def count_until_stopped():
+            started.append(e.id)
+            while not stop.is_set():
+                outcome = count()
+            return outcome
+
+        return count_until_stopped
+
+    monkeypatch.setattr(bot, "_prepare_count", prepare_endless)
+
+    async def scenario():
+        options = [f"Option {i}" for i in range(8)]
+        ranking = [[option] for option in options]
+        polls = [
+            await store.create(
+                guild_id=guild_id, channel_id=10, creator_id=99, title="Slow", rule_key="baldwin",
+                ballot_kind="ranking", candidates=options, status="closed", tie_break_seed="ab",
+                ballots={"1": ranking, "2": ranking[::-1], "3": ranking[3:] + ranking[:3]},
+            )
+            for guild_id in (1, 2)
+        ]
+        voting = [
+            await store.create(
+                guild_id=3, channel_id=10, creator_id=99, title="Open", rule_key="plurality",
+                ballot_kind="single", candidates=["Alpha", "Beta"],
+            )
+            for _ in range(20)
+        ]
+
+        async def vote(election):
+            election.ballots["5"] = "Beta"
+            await store.save(election)
+
+        counts = [asyncio.create_task(bot.count_closed(e)) for e in polls]
+        try:
+            await _until(lambda: len(started) == 2)
+            start = time.perf_counter()
+            async with asyncio.timeout(10):
+                await asyncio.gather(*(vote(election) for election in voting))
+            elapsed = time.perf_counter() - start
+            assert not any(count.done() for count in counts)
+        finally:
+            stop.set()
+        await asyncio.gather(*counts)
+        assert elapsed < 3  # the time Discord allows to answer
 
     asyncio.run(scenario())
 
