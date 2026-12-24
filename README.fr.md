@@ -134,7 +134,7 @@ Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour 
 Le [workflow de publication](.github/workflows/release.yml) lance les vérifications et les tests sur Discord, puis publie l'image :
 
 - un push sur `main`, ou un lancement manuel sur `main`, publie `latest` et **la déploie** ;
-- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub.
+- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub, sans déplacer `latest`. Vérifiez que son exécution est allée au bout : une fusion au même moment peut annuler ses tests sur Discord, et rien n'est alors publié. Dans ce cas, relancez-la.
 
 Le déploiement nécessite un runner auto-hébergé Linux x64 portant le label `dove-deploy`, avec Docker Compose, un accès en écriture à `/opt/appdata/compose`, et les répertoires et le fichier `.env` préparés comme ci-dessus. Le jeton reste sur cette machine. L'accès à Docker équivaut à un accès root : utilisez une machine ou une VM dédiée et n'y exécutez jamais de pull requests non fiables. Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
 

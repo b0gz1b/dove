@@ -90,6 +90,8 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
+          # Without this, version tags would move `latest` too, perhaps back to older code.
+          flavor: latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag
