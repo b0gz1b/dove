@@ -43,7 +43,7 @@ When running the whole test suite with pytest, pass `-m "not integration"`.
 
 ## Voting rules
 
-Never change how an existing rules version counts: saved polls must keep their results. To change a method, raise `CURRENT_RULES` and list the method in `_CHANGED_RULES` in `voting.py`. [ROADMAP.md](ROADMAP.md#3-voting-rules-116-117-done) records the choices already made.
+Never change how an existing rules version counts: saved polls must keep their results. To change a method, raise `CURRENT_RULES` and list the method in `_CHANGED_RULES` in `voting.py`. [ROADMAP.md](ROADMAP.md) records the choices already made.
 
 ## Pull requests
 
