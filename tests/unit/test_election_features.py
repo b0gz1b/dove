@@ -1042,3 +1042,13 @@ def test_start_preserves_proposal_messages_when_rule_validation_fails(tmp_path, 
     assert (
         "More point values than candidates" in interaction.response.send_message.await_args.args[0]
     )
+
+
+def test_poll_footer_explains_split_elimination_votes_in_both_languages(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)
+    election = _election(store, rule_key="coombs", ballot_kind="ranking")
+
+    assert "splits its elimination vote" in bot.poll_embed(election).footer.text
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    assert "son vote d'élimination est réparti" in bot.poll_embed(election).footer.text

@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from typing import Any, Callable
 
 import numpy as np
@@ -56,8 +57,18 @@ def _PLUR():
     return w.RulePlurality(converter=w.ConverterBallotToPlurality(priority=w.Priority.ABSTAIN))
 
 
-def _VETO():
-    return w.RuleVeto(converter=w.ConverterBallotToVeto(priority=w.Priority.ABSTAIN))
+class _ScorerSplitVeto(w.Scorer):
+    """One elimination vote per ballot, split equally between the options tied for last.
+    Unlisted options are tied for last, so abstaining would let them survive (issue #115)."""
+
+    @cached_property
+    def scores_(self):
+        last = self.ballot_.candidates_not_in_b or self.ballot_.as_weak_order[-1]
+        return {c: Fraction(-1, len(last)) if c in last else 0 for c in self.candidates_}
+
+
+def _SPLIT_VETO(*args, **kwargs):
+    return w.RuleVeto(*args, **kwargs, converter=w.ConverterBallotToOrder(), scorer=_ScorerSplitVeto())
 
 
 class _MatrixRankedPairs(w.MatrixRankedPairs):
@@ -91,11 +102,11 @@ def _two_round(ballots, cands, opt):
 
 
 def _coombs(ballots, cands, opt):
-    return w.RuleCoombs(ballots, candidates=cands, tie_break=ASC, base_rule=_VETO())
+    return w.RuleCoombs(ballots, candidates=cands, tie_break=ASC, base_rule=_SPLIT_VETO())
 
 
 def _kim_roush(ballots, cands, opt):
-    return w.RuleKimRoush(ballots, candidates=cands, tie_break=ASC, base_rule=_VETO())
+    return w.RuleKimRoush(ballots, candidates=cands, tie_break=ASC, base_rule=_SPLIT_VETO())
 
 
 def _kapproval(ballots, cands, opt):
@@ -420,9 +431,8 @@ _DERIVED = {
     "plurality": ("Plurality (top choice only)", lambda b, c: w.RulePlurality(
         b, candidates=c, tie_break=ASC,
         converter=w.ConverterBallotToPlurality(priority=w.Priority.ABSTAIN))),
-    "veto": ("Veto (last choice only)", lambda b, c: w.RuleVeto(
-        b, candidates=c, tie_break=ASC,
-        converter=w.ConverterBallotToVeto(priority=w.Priority.ABSTAIN))),
+    "veto": ("Veto (last choice only)", lambda b, c: _SPLIT_VETO(
+        b, candidates=c, tie_break=ASC)),
 }
 
 

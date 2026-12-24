@@ -162,8 +162,8 @@ def poll_embed(e: Election) -> discord.Embed:
     )
     tie_policy = _t(
         e.guild_id,
-        " • Internal tie-breaks use ascending option-name order; a ballot tied at a counted first or last rank "
-        "abstains from that count.",
+        " • Internal tie-breaks use ascending option-name order; a ballot tied at a counted first rank "
+        "abstains from that count, and one tied for last splits its elimination vote.",
     )
     em.set_footer(text=footer + disclosure + tie_policy)
     if e.status == "cancelled":

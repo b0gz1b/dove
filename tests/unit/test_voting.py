@@ -1,4 +1,5 @@
 import random
+from fractions import Fraction
 from itertools import permutations
 
 import pytest
@@ -140,3 +141,47 @@ def test_ranked_pairs_matches_an_independent_implementation():
         ]
         result = voting.evaluate("ranked_pairs", "ranking", ballots, candidates)
         assert result.order == _reference_ranked_pairs(ballots, candidates), ballots
+
+
+@pytest.mark.parametrize("rule_key", ["coombs", "kim_roush"])
+def test_unanimous_favourite_wins_when_other_options_are_unranked(rule_key):
+    ballots = [voting.parse_ranking("Z", ["A", "B", "Z"])] * 3
+
+    result = voting.evaluate(rule_key, "ranking", ballots, ["A", "B", "Z"])
+    compared = voting.compare_rankings(ballots, ["A", "B", "Z"])
+
+    assert result.winners == ["Z"]
+    assert result.order[0] == ["Z"]
+    assert compared[voting.RULES[rule_key].label].winners == ["Z"]
+
+
+def test_comparison_veto_splits_votes_between_options_tied_for_last():
+    ballots = [voting.parse_ranking("Z", ["A", "B", "Z"])] * 3
+
+    result = voting.compare_rankings(ballots, ["A", "B", "Z"])["Veto (last choice only)"]
+
+    assert result.winners == ["Z"]
+    assert result.order == [["Z"], ["A", "B"]]
+
+
+def test_coombs_splits_an_elimination_vote_between_options_tied_for_last():
+    # C and D get 2 × 1/2 each, less than the 1 1/2 votes against B: B goes out first.
+    ballots = [
+        [["A"], ["B"], ["C", "D"]],
+        [["A"], ["B"], ["C", "D"]],
+        [["C"], ["D"], ["A"], ["B"]],
+        [["D"], ["C"], ["A", "B"]],
+    ]
+
+    rule = voting._coombs(
+        [voting.to_whalrus_ballot("ranking", b, list("ABCD")) for b in ballots], set("ABCD"), {}
+    )
+    first_round = rule.eliminations_[0].rule_
+
+    assert first_round.gross_scores_ == {
+        "A": Fraction(-1, 2),
+        "B": Fraction(-3, 2),
+        "C": -1,
+        "D": -1,
+    }
+    assert rule.eliminations_[0].eliminated_ == {"B"}
