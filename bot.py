@@ -780,6 +780,19 @@ def describe_plain_ranking(ranking, candidates) -> str:
     return " > ".join(" = ".join(numbers[candidate] for candidate in level) for level in ranking)
 
 
+async def _display_name(guild: discord.Guild | None, user_id: str) -> str:
+    """Return a member's name, or their ID if they can't be found (e.g. they left)."""
+    if guild is None or not user_id.isdecimal():
+        return user_id
+    try:
+        # Without the members intent, almost no member is cached.
+        member = guild.get_member(int(user_id)) or await guild.fetch_member(int(user_id))
+    except Exception as exc:  # including dropped connections, which aren't HTTPException
+        log.warning("Couldn't look up a member's name: %s", type(exc).__name__)
+        return user_id
+    return member.display_name
+
+
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
 class ProxyBallotView(discord.ui.View):
     PAGE_SIZE = 24
@@ -789,14 +802,13 @@ class ProxyBallotView(discord.ui.View):
         e: Election,
         givers: list[str],
         include_own: bool = True,
-        giver_labels: dict[str, str] | None = None,
     ):
         super().__init__(timeout=300)
         self.election_id = e.id
         self.guild_id = e.guild_id
         self.givers = givers
         self.include_own = include_own
-        self.giver_labels = giver_labels or {}
+        self.giver_labels: dict[str, str] = {}
         self.page = 0
         self.select = discord.ui.Select(placeholder=_t(e.guild_id, "Choose which ballot to cast"))
         self.select.callback = self.on_select
@@ -819,9 +831,22 @@ class ProxyBallotView(discord.ui.View):
         self.add_item(self.next_button)
         self._set_page_options()
 
-    def _set_page_options(self):
+    @property
+    def _last_page(self) -> int:
+        return max(0, len(self.givers) - 1) // self.PAGE_SIZE
+
+    def _page_givers(self) -> list[str]:
         start = self.page * self.PAGE_SIZE
-        givers = self.givers[start : start + self.PAGE_SIZE]
+        return self.givers[start : start + self.PAGE_SIZE]
+
+    async def load_names(self, guild: discord.Guild | None):
+        """Look up the names shown on the current page."""
+        missing = [giver for giver in self._page_givers() if giver not in self.giver_labels]
+        names = await asyncio.gather(*(_display_name(guild, giver) for giver in missing))
+        self.giver_labels.update(zip(missing, names))
+        self._set_page_options()
+
+    def _set_page_options(self):
         options = (
             [discord.SelectOption(label=_t(self.guild_id, "My own ballot"), value="self")]
             if self.page == 0 and self.include_own
@@ -829,14 +854,16 @@ class ProxyBallotView(discord.ui.View):
         )
         options.extend(
             discord.SelectOption(
-                label=f"Ballot for {self.giver_labels.get(giver, giver)}"[:100],
+                label=_t(
+                    self.guild_id, "Ballot for {name}", name=self.giver_labels.get(giver, giver)
+                )[:100],
                 value=giver,
             )
-            for giver in givers
+            for giver in self._page_givers()
         )
         self.select.options = options
         self.previous_button.disabled = self.page == 0
-        self.next_button.disabled = start + self.PAGE_SIZE >= len(self.givers)
+        self.next_button.disabled = self.page >= self._last_page
 
     async def on_select(self, interaction: discord.Interaction):
         e = store.get(self.election_id)
@@ -869,14 +896,16 @@ class ProxyBallotView(discord.ui.View):
             await interaction.response.send_modal(RankingModal(e, current, ballot_owner))
 
     async def previous_page(self, interaction: discord.Interaction):
-        self.page -= 1
-        self._set_page_options()
-        await interaction.response.edit_message(view=self)
+        await self._show_page(interaction, self.page - 1)
 
     async def next_page(self, interaction: discord.Interaction):
-        self.page += 1
-        self._set_page_options()
-        await interaction.response.edit_message(view=self)
+        await self._show_page(interaction, self.page + 1)
+
+    async def _show_page(self, interaction: discord.Interaction, page: int):
+        self.page = min(max(page, 0), self._last_page)
+        await interaction.response.defer()
+        await self.load_names(interaction.guild)
+        await interaction.edit_original_response(view=self)
 
 
 class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vote:(?P<id>[0-9]+)"):
@@ -917,23 +946,11 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
                 ephemeral=True,
             )
         if givers:
-            giver_labels = {}
-            guild = interaction.guild
-            if guild is not None:
-                for giver in givers:
-                    if giver.isdecimal():
-                        member = guild.get_member(int(giver))
-                        if member is not None and member.display_name:
-                            giver_labels[giver] = member.display_name
-            await interaction.response.send_message(
-                _t(e.guild_id, "Choose a ballot to cast"),
-                view=ProxyBallotView(
-                    e,
-                    givers,
-                    include_own=user_id not in e.procurations,
-                    giver_labels=giver_labels,
-                ),
-                ephemeral=True,
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            view = ProxyBallotView(e, givers, include_own=user_id not in e.procurations)
+            await view.load_names(interaction.guild)
+            await interaction.followup.send(
+                _t(e.guild_id, "Choose a ballot to cast"), view=view, ephemeral=True
             )
             return
         current = e.ballots.get(user_id)

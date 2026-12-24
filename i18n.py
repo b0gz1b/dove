@@ -43,6 +43,7 @@ _FR = {
     "Choose a ballot to cast": "Choisissez le bulletin à déposer",
     "Choose which ballot to cast": "Choisissez quel bulletin déposer",
     "My own ballot": "Mon propre bulletin",
+    "Ballot for {name}": "Bulletin de {name}",
     "Previous": "Précédent",
     "Next": "Suivant",
     "That voter is no longer delegated to you.": "Cet électeur ne vous a plus donné procuration.",

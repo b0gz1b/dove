@@ -473,7 +473,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         holder = _SmokeInteraction(client, channel, guild_id, 67001)
         await ballot_bot.VoteButton(proxy_id).callback(holder)
         # Should show picker with both delegators
-        view = holder.response.messages[-1][1]["view"]
+        view = holder.followup_messages[-1][1]["view"]
         assert len(view.select.options) >= 3  # self + 2 delegators
 
         # Vote for first delegator
@@ -485,7 +485,7 @@ async def _run_comprehensive(token, guild_id, database_path):
 
         # Vote for second delegator
         await ballot_bot.VoteButton(proxy_id).callback(holder)
-        view2 = holder.response.messages[-1][1]["view"]
+        view2 = holder.followup_messages[-1][1]["view"]
         view2.select._values = ["67003"]
         await view2.on_select(holder)
         selection2 = holder.response.messages[-1][1]["view"]

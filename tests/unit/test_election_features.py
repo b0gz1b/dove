@@ -25,6 +25,8 @@ def _interaction(user_id, channel=None, *, manage_guild=False):
     interaction.permissions = SimpleNamespace(manage_guild=manage_guild)
     interaction.response.send_message = AsyncMock()
     interaction.response.edit_message = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.edit_original_response = AsyncMock()
     interaction.followup.send = AsyncMock()
     interaction.client.get_channel.return_value = channel
     interaction.client.fetch_channel = AsyncMock(return_value=channel)
@@ -267,27 +269,80 @@ def test_proxy_ballot_picker_pages_through_unlimited_delegations(tmp_path, monke
     assert view.next_button.disabled
 
 
-def test_proxy_ballot_picker_uses_member_names_and_id_fallback(tmp_path, monkeypatch):
+def _guild_without_cached_members(names):
+    async def fetch_member(member_id):
+        if member_id not in names:
+            raise discord.NotFound(MagicMock(status=404, reason="Not Found"), "Unknown Member")
+        return SimpleNamespace(id=member_id, display_name=names[member_id], bot=False)
+
+    return SimpleNamespace(
+        get_member=lambda _: None, fetch_member=AsyncMock(side_effect=fetch_member)
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "labels"),
+    [
+        ("en", ["My own ballot", "Ballot for Alex", "Ballot for 201"]),
+        ("fr", ["Mon propre bulletin", "Bulletin de Alex", "Bulletin de 201"]),
+    ],
+)
+def test_proxy_ballot_picker_fetches_names_of_uncached_members(
+    tmp_path, monkeypatch, language, labels
+):
     store = Store(str(tmp_path / "elections.json"))
+    asyncio.run(store.set_guild_setting(1, "language", language))
     election = _election(store)
     election.procurations = {"200": "100", "201": "100"}
     monkeypatch.setattr(bot, "store", store)
     interaction = _interaction(100)
-    interaction.guild = SimpleNamespace(
-        get_member=lambda member_id: (
-            SimpleNamespace(display_name="Alex") if member_id == 200 else None
-        )
-    )
+    interaction.guild = _guild_without_cached_members({200: "Alex"})
 
     asyncio.run(bot.VoteButton(election.id).callback(interaction))
 
-    view = interaction.response.send_message.await_args.kwargs["view"]
-    assert [option.label for option in view.select.options] == [
-        "My own ballot",
-        "Ballot for Alex",
-        "Ballot for 201",
-    ]
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
+    view = interaction.followup.send.await_args.kwargs["view"]
+    assert [option.label for option in view.select.options] == labels
     assert [option.value for option in view.select.options] == ["self", "200", "201"]
+
+
+def test_display_name_falls_back_to_the_id_when_the_connection_drops():
+    guild = SimpleNamespace(
+        get_member=lambda _: None, fetch_member=AsyncMock(side_effect=ConnectionResetError)
+    )
+
+    assert asyncio.run(bot._display_name(guild, "200")) == "200"
+
+
+def test_proxy_ballot_picker_fetches_names_one_page_at_a_time(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    election.procurations = {str(giver): "100" for giver in range(1000, 1030)}
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+    interaction.guild = _guild_without_cached_members(
+        {giver: f"Voter {giver}" for giver in range(1000, 1030)}
+    )
+
+    async def open_both_pages():
+        await bot.VoteButton(election.id).callback(interaction)
+        view = interaction.followup.send.await_args.kwargs["view"]
+        assert interaction.guild.fetch_member.await_count == 24
+        await view.next_page(interaction)
+        await view.previous_page(interaction)
+        await view.next_page(interaction)
+        # A second click sent before the buttons were updated must not leave the last page.
+        await view.next_page(interaction)
+        return view
+
+    view = asyncio.run(open_both_pages())
+
+    assert interaction.guild.fetch_member.await_count == 30
+    assert interaction.edit_original_response.await_args.kwargs["view"] is view
+    assert [option.label for option in view.select.options] == [
+        f"Ballot for Voter {giver}" for giver in range(1024, 1030)
+    ]
 
 
 def test_dummy_election_retains_every_ballot(tmp_path, monkeypatch):
