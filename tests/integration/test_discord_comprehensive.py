@@ -69,6 +69,7 @@ class _SmokeInteraction:
             get_member=lambda uid: SimpleNamespace(
                 id=uid, display_name=f"Test user {uid}", bot=False
             ),
+            get_channel_or_thread=client.get_channel,
         )
 
         async def send_followup(content=None, **kwargs):
@@ -89,6 +90,8 @@ def _member(user_id):
     member.id = user_id
     member.display_name = f"Test user {user_id}"
     member.bot = False
+    member._roles = []
+    member.is_timed_out.return_value = False
     return member
 
 
