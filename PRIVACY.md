@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.5 — **Date d'entrée en vigueur :** 24 décembre 2026
+**Version :** 1.6 — **Date d'entrée en vigueur :** 24 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -60,7 +60,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.5 — **Effective date:** 24 December 2026
+**Version:** 1.6 — **Effective date:** 24 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
