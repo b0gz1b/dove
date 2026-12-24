@@ -219,6 +219,28 @@ def test_proxy_holder_can_cast_different_ballots_for_multiple_delegators(tmp_pat
     assert persisted.proxy_ballots == {"100": {"200": "Beta", "300": "Alpha"}}
 
 
+def test_changing_a_proxy_approval_ballot_keeps_the_holders_own_ballot(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, rule_key="approval", ballot_kind="approval")
+    election.ballots = {"100": ["Alpha"]}
+    election.procurations = {"200": "100"}
+    monkeypatch.setattr(bot, "store", store)
+    monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
+
+    async def submit_twice():
+        view = bot.ApprovalView(election, None, "200")
+        for choice in ("0", "1"):
+            view.select._values = [choice]
+            interaction = _interaction(100)
+            await view.on_select(interaction)
+            view = interaction.response.edit_message.await_args.kwargs["view"]
+
+    asyncio.run(submit_twice())
+
+    assert election.proxy_ballots == {"100": {"200": ["Beta"]}}
+    assert election.ballots == {"100": ["Alpha"]}
+
+
 def test_proxy_ballot_picker_pages_through_unlimited_delegations(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
     election = _election(store)

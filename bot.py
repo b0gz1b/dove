@@ -692,7 +692,7 @@ class ApprovalView(discord.ui.View):
                     "✅ Recorded. {ballot}\n*Use the menu again to change it.*",
                     ballot=describe_ballot(e, data),
                 ),
-                view=ApprovalView(e, data),
+                view=ApprovalView(e, data, self.ballot_owner),
             )
 
 
