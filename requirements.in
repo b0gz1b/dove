@@ -1,0 +1,3 @@
+whalrus>=0.4.6
+discord.py>=2.4
+python-dotenv>=1.0

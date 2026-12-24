@@ -115,6 +115,8 @@ python -m pip install -r requirements-dev.txt
 make check
 ```
 
+Dependencies are pinned with hashes in `requirements.txt` and `requirements-dev.txt`. To change one, edit the matching `.in` file and run `make lock` (requires [uv](https://docs.astral.sh/uv/)). Dependabot proposes updates.
+
 Build the production container image locally with `make build` (or set another tag with `make build IMAGE=registry/name:tag`).
 
 ## License
@@ -239,6 +241,8 @@ Installez les dépendances de développement puis lancez le lint et les tests :
 python -m pip install -r requirements-dev.txt
 make check
 ```
+
+Les dépendances sont figées avec leurs empreintes dans `requirements.txt` et `requirements-dev.txt`. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock` (nécessite [uv](https://docs.astral.sh/uv/)). Dependabot propose les mises à jour.
 
 Construisez localement l'image de production avec `make build` (ou choisissez un autre tag avec `make build IMAGE=registry/name:tag`).
 

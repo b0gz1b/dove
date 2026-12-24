@@ -1,0 +1,17 @@
+# Merging any of these pull requests into main deploys to production.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # A new Python version needs the lock files, CI and ruff updated together.
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly

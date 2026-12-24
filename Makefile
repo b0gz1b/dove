@@ -1,7 +1,7 @@
 PYTHON ?= python3
 IMAGE ?= dove:local
 
-.PHONY: lint test check build
+.PHONY: lint test check build lock
 
 lint:
 	$(PYTHON) -m ruff check .
@@ -15,3 +15,9 @@ check: lint test
 
 build:
 	docker build --tag $(IMAGE) .
+
+# Re-resolve the hashed lock files after editing a .in file (existing pins are kept).
+lock:
+	for f in requirements requirements-dev; do \
+		uv pip compile --universal --python-version 3.13 --generate-hashes $$f.in -o $$f.txt || exit 1; \
+	done
