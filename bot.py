@@ -914,13 +914,16 @@ def describe_plain_ranking(ranking, candidates) -> str:
     return " > ".join(" = ".join(numbers[candidate] for candidate in level) for level in ranking)
 
 
-async def _display_name(guild: discord.Guild | None, user_id: str) -> str:
+async def _display_name(
+    guild: discord.Guild | None, user_id: str, *, timeout: float | None = None
+) -> str:
     """Return a member's name, or their ID if they can't be found (e.g. they left)."""
     if guild is None or not user_id.isdecimal():
         return user_id
     try:
-        # Without the members intent, almost no member is cached.
-        member = guild.get_member(int(user_id)) or await guild.fetch_member(int(user_id))
+        async with asyncio.timeout(timeout):
+            # Without the members intent, almost no member is cached.
+            member = guild.get_member(int(user_id)) or await guild.fetch_member(int(user_id))
     except Exception as exc:  # including dropped connections, which aren't HTTPException
         log.warning("Couldn't look up a member's name: %s", type(exc).__name__)
         return user_id
@@ -987,16 +990,31 @@ async def _proxy_giver_refusal(
     )
 
 
-async def _holder_can_see(
-    interaction: discord.Interaction, e: Election, holder: discord.Member
+MEMBER_TIMEOUT = 5  # seconds to wait for Discord, so that one person doesn't hold up the others
+
+
+async def _member_can_see(
+    guild: discord.Guild | None,
+    e: Election,
+    member: discord.Member | str,
+    *,
+    timeout: float | None = None,
 ) -> bool:
-    """Tell whether someone can see a poll. False if that can't be checked."""
+    """Tell whether someone, given as a member or an ID, can see a poll.
+
+    False if that can't be checked, whatever the reason.
+    """
+    if guild is None:
+        return False
     try:
-        async with asyncio.timeout(2):  # Discord wants an answer within 3 seconds
-            channel = interaction.guild.get_channel_or_thread(
+        async with asyncio.timeout(timeout or MEMBER_TIMEOUT):
+            if isinstance(member, str):
+                # Not the cache: without the members intent, its roles can be out of date.
+                member = await guild.fetch_member(int(member))  # NotFound if they left
+            channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
                 e.channel_id
-            ) or await interaction.guild.fetch_channel(e.channel_id)
-            permissions = channel.permissions_for(holder)
+            )
+            permissions = channel.permissions_for(member)
             if not permissions.view_channel:
                 return False
             # Reading the chat of a voice channel also takes the right to join it.
@@ -1004,10 +1022,10 @@ async def _holder_can_see(
                 return permissions.connect
             if isinstance(channel, discord.Thread) and channel.is_private():
                 if not permissions.manage_threads:
-                    await channel.fetch_member(holder.id)  # NotFound if not in the thread
+                    await channel.fetch_member(member.id)  # NotFound if not in the thread
             return True
-    except DISCORD_ERRORS as exc:
-        log.info("Couldn't confirm that a proxy holder sees election %s: %s", e.id, exc)
+    except Exception as exc:  # one failed check must not stop the other messages
+        log.info("Couldn't confirm that a member sees election %s: %r", e.id, exc)
         return False
 
 
@@ -1016,7 +1034,9 @@ async def _decline_proxy(interaction: discord.Interaction, e: Election, giver_id
     services.decline_proxy(e, str(interaction.user.id), giver_id)
     await store.save(e)
     schedule_refresh(interaction.client, e)  # a ballot already cast by proxy no longer counts
-    told = await _send_dm(
+    # In direct messages, the interaction has no server.
+    guild = interaction.client.get_guild(e.guild_id)
+    told = await _member_can_see(guild, e, giver_id) and await _send_dm(
         interaction.client,
         e,
         giver_id,
@@ -1058,7 +1078,8 @@ async def _change_proxy(
     if (
         isinstance(holder, discord.Member)
         and not holder.bot
-        and not await _holder_can_see(interaction, e, holder)
+        # Discord wants an answer within 3 seconds.
+        and not await _member_can_see(interaction.guild, e, holder, timeout=2)
     ):
         return await interaction.response.send_message(
             _t(e.guild_id, "This person can't see this poll."), ephemeral=True
@@ -1123,9 +1144,12 @@ async def _change_proxy(
     for user_id, text in messages.items():
         extra = {}
         if holder is not None and user_id == str(holder.id):
+            can_see = True  # checked above
             extra["view"] = discord.ui.View(timeout=None)
             extra["view"].add_item(DeclineProxyButton(e.id, giver_id))
-        if not await _send_dm(interaction.client, e, user_id, text, **extra):
+        else:
+            can_see = await _member_can_see(interaction.guild, e, user_id)
+        if not can_see or not await _send_dm(interaction.client, e, user_id, text, **extra):
             lines.append(
                 _t(
                     e.guild_id,
@@ -1170,6 +1194,10 @@ def _schedule_proxy_notices(client: discord.Client, e: Election):
 
 
 async def _notify_proxy_holders(client: discord.Client, e: Election):
+    """Tell proxy holders that voting is open, or their givers if a holder can't be told.
+
+    Someone who can't see the poll gets no message: its title may have changed since they could.
+    """
     max_names = 20  # keeps the message under Discord's 2000-character limit
     guild = client.get_guild(e.guild_id)
     title = _md(e.title)
@@ -1177,30 +1205,37 @@ async def _notify_proxy_holders(client: discord.Client, e: Election):
     for giver, holder in e.procurations.items():
         by_holder.setdefault(holder, []).append(giver)
     for holder, givers in by_holder.items():
-        names = await asyncio.gather(
-            *(_display_name(guild, giver) for giver in givers[:max_names])
-        )
-        listed = ", ".join(_md(name) for name in names)
-        if len(givers) > max_names:
-            listed += f" (+{len(givers) - max_names})"
-        text = _t(
-            e.guild_id,
-            "Voting is open in the poll **{title}**. "
-            "Press **Vote** on the poll to cast a ballot for: {names}.",
-            title=title,
-            names=listed,
-        )
-        if await _send_dm(client, e, holder, text):
-            continue
+        can_see = await _member_can_see(guild, e, holder)
+        if can_see:
+            names = await asyncio.gather(
+                *(_display_name(guild, giver) for giver in givers[:max_names])
+            )
+            listed = ", ".join(_md(name) for name in names)
+            if len(givers) > max_names:
+                listed += f" (+{len(givers) - max_names})"
+            text = _t(
+                e.guild_id,
+                "Voting is open in the poll **{title}**. "
+                "Press **Vote** on the poll to cast a ballot for: {names}.",
+                title=title,
+                names=listed,
+            )
+            if await _send_dm(client, e, holder, text):
+                continue
         warning = _t(
             e.guild_id,
             "Voting is open in the poll **{title}**, but {holder} could not be told by direct "
-            "message. Please tell them yourself.",
+            "message. Please tell them yourself."
+            if can_see
+            else "Voting is open in the poll **{title}**, but {holder} was not told: they can't "
+            "see the poll, or this could not be checked. Make sure they can see it, or take back "
+            "your proxy to vote yourself.",
             title=title,
-            holder=_md(await _display_name(guild, holder)),
+            holder=_md(await _display_name(guild, holder, timeout=MEMBER_TIMEOUT)),
         )
         for giver in givers:
-            await _send_dm(client, e, giver, warning)
+            if await _member_can_see(guild, e, giver):
+                await _send_dm(client, e, giver, warning)
 
 
 class ProxyView(discord.ui.View):

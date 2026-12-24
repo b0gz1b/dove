@@ -587,6 +587,27 @@ def test_member_data_holds_their_data_and_nobody_elses(tmp_path):
     assert services.member_data(store, "12")["polls"] == []
 
 
+def test_member_data_leaves_out_the_title_for_someone_who_only_received_proxies(tmp_path):
+    store = Store(str(tmp_path / "db"))
+    store.elections = {
+        1: _poll(id=1, title="Secret", procurations={"8": "7"}, proxy_declines={"7": ["9"]}),
+        2: _poll(id=2, title="Cast", procurations={"8": "7"}, proxy_ballots={"7": {"8": "Beta"}}),
+        3: _poll(id=3, title="Voted", procurations={"8": "7"}, ballots={"7": "Alpha"}),
+        4: _poll(id=4, title="Given", procurations={"7": "8"}),
+    }
+
+    first, *others = services.member_data(store, "7")["polls"]
+
+    assert first == {
+        "server_id": str(store.elections[1].guild_id),
+        "poll": 1,
+        "status": store.elections[1].status,
+        "proxies_received": 1,
+        "proxies_declined": 1,
+    }
+    assert [poll["title"] for poll in others] == ["Cast", "Voted", "Given"]
+
+
 def test_changing_a_sent_reminder_schedules_a_new_one():
     poll = _poll(closes_at=services.time.time() + 1800, reminder_minutes=25)
     poll.reminded_for = poll.closes_at

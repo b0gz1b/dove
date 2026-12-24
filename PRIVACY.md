@@ -22,7 +22,7 @@ Les bulletins sont associés aux identifiants des votants afin d'empêcher les v
 
 Pour les élections avec une phase de propositions, DOVE conserve l'identifiant Discord de l'auteur avec chaque option soumise. Les identifiants des propositions en attente sont visibles uniquement dans la liste privée accessible au créateur du sondage et aux membres ayant la permission **Gérer le serveur** ; après approbation, l'identité reste consultable par ces personnes via `/election candidates`. Le sondage public n'affiche jamais ces identifiants. Les descriptions d'options sont publiques via `/election option_info`.
 
-Lorsqu'une procuration est donnée ou révoquée, et à l'ouverture du vote, DOVE envoie au mandataire un message privé Discord contenant le nom affiché du votant, le titre du sondage et un lien vers celui-ci. Si le message envoyé à l'ouverture ne peut pas être remis, le votant reçoit un message privé contenant le nom affiché du mandataire. Ces messages ne contiennent aucun bulletin et restent dans Discord ; DOVE n'en conserve pas de copie.
+Lorsqu'une procuration est donnée ou révoquée, et à l'ouverture du vote, DOVE envoie au mandataire un message privé Discord contenant le nom affiché du votant, le titre du sondage et un lien vers celui-ci. Si le mandataire ne peut pas être prévenu à l'ouverture, le votant reçoit un message privé contenant le nom affiché du mandataire, le titre du sondage et un lien vers celui-ci. DOVE n'envoie pas ces messages à une personne qui ne peut pas voir le sondage, ou si cela n'a pas pu être vérifié. Ces messages ne contiennent aucun bulletin et restent dans Discord ; DOVE n'en conserve pas de copie.
 
 ### Finalités et base juridique
 
@@ -80,7 +80,7 @@ Ballots are associated with voter identifiers to prevent duplicate voting and le
 
 For elections with an option-submission phase, DOVE stores each submitter's Discord ID with their proposed option. IDs for pending submissions are visible only in the private review list available to the poll creator and members with **Manage Server**; after approval, those administrators can still look up submitter IDs with `/election candidates`. The public poll never displays submitter IDs. Option descriptions are publicly available through `/election option_info`.
 
-When a proxy is given or revoked, and when voting opens, DOVE sends the holder a Discord direct message with the voter's display name, the poll title, and a link to the poll. If the message sent when voting opens cannot be delivered, the voter receives a direct message with the holder's display name. These messages never contain ballots and remain in Discord; DOVE does not keep a copy.
+When a proxy is given or revoked, and when voting opens, DOVE sends the holder a Discord direct message with the voter's display name, the poll title, and a link to the poll. If the holder cannot be told when voting opens, the voter receives a direct message with the holder's display name, the poll title, and a link to the poll. DOVE does not send these messages to someone who cannot see the poll, or if this could not be checked. These messages never contain ballots and remain in Discord; DOVE does not keep a copy.
 
 ### Purposes and legal basis
 
