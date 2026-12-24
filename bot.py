@@ -16,6 +16,7 @@ import json
 import os
 import secrets
 import signal
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -47,6 +48,10 @@ _close_locks: dict[int, asyncio.Lock] = {}
 # Counting can take seconds. Each server gets one thread at most, so it can't hold up the others.
 _count_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="count")
 _count_locks: dict[int, asyncio.Lock] = {}
+# Python threads take turns. With the default of 5 ms per turn, saving a few votes during two slow
+# counts takes longer than the 3 s Discord allows. On Linux, these turns make two counts at once
+# 5 to 15% slower; one count alone is not slowed.
+sys.setswitchinterval(0.0002)
 # When to try posting a closed poll's results again. Lost on restart: retried at once.
 _publish_retry_at: dict[int, float] = {}
 PUBLISH_RETRY_PERIOD = 24 * 3600
