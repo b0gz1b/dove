@@ -1,3 +1,6 @@
+import random
+from itertools import permutations
+
 import pytest
 
 import voting
@@ -76,3 +79,64 @@ def test_two_round_with_two_candidates_reports_valid_round_results():
         {"Alpha": "1", "Beta": "1"},
         {"Alpha": "1", "Beta": "1"},
     ]
+
+
+def _strict(text):
+    return [[name] for name in text.split(">")]
+
+
+def _reference_ranked_pairs(ballots, candidates):
+    """Rank candidates by searching the graph of locked duels.
+
+    Equally strong duels are taken by ascending winner, then descending loser.
+    """
+    support = {
+        (a, b): sum(ballot.index([a]) < ballot.index([b]) for ballot in ballots)
+        for a, b in permutations(candidates, 2)
+    }
+    duels = sorted(pair for pair in support if support[pair] >= support[pair[::-1]])
+    duels.sort(key=lambda pair: pair[1], reverse=True)
+    duels.sort(key=lambda pair: pair[0])
+    duels.sort(key=support.get, reverse=True)
+    locked = {candidate: set() for candidate in candidates}
+
+    def below(start):
+        found, stack = set(), [start]
+        while stack:
+            for candidate in locked[stack.pop()] - found:
+                found.add(candidate)
+                stack.append(candidate)
+        return found
+
+    for winner, loser in duels:
+        if winner not in below(loser):
+            locked[winner].add(loser)
+    return [[c] for c in sorted(candidates, key=lambda c: len(below(c)), reverse=True)]
+
+
+def test_ranked_pairs_skips_majorities_that_create_an_indirect_cycle():
+    ballots = (
+        [_strict("A>D>B>C")] * 4
+        + [_strict("B>C>A>D")] * 2
+        + [_strict("C>A>D>B")] * 5
+        + [_strict("D>B>C>A")] * 6
+    )
+
+    result = voting.evaluate("ranked_pairs", "ranking", ballots, list("ABCD"))
+    compared = voting.compare_rankings(ballots, list("ABCD"))
+
+    assert result.winners == ["D"]
+    assert result.order == [["D"], ["B"], ["C"], ["A"]]
+    assert compared[voting.RULES["ranked_pairs"].label].winners == ["D"]
+
+
+def test_ranked_pairs_matches_an_independent_implementation():
+    rng = random.Random(114)
+    for _ in range(200):
+        candidates = list("ABCDEFGHIJ")[: rng.randint(4, 10)]
+        ballots = [
+            [[c] for c in rng.sample(candidates, len(candidates))]
+            for _ in range(rng.randint(5, 25))
+        ]
+        result = voting.evaluate("ranked_pairs", "ranking", ballots, candidates)
+        assert result.order == _reference_ranked_pairs(ballots, candidates), ballots

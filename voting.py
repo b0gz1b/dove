@@ -9,7 +9,9 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
+import numpy as np
 import whalrus as w
+from whalrus.utils.utils import cached_property  # Rule.delete_cache() only clears this kind
 
 logging.getLogger().setLevel(logging.ERROR)  # whalrus warns about partial ballots
 
@@ -56,6 +58,26 @@ def _PLUR():
 
 def _VETO():
     return w.RuleVeto(converter=w.ConverterBallotToVeto(priority=w.Priority.ABSTAIN))
+
+
+class _MatrixRankedPairs(w.MatrixRankedPairs):
+    """whalrus 0.4.6 doesn't tell the options above a new pair what they now reach, so it
+    misses later cycles. This keeps the full transitive closure (issue #114)."""
+
+    @cached_property
+    def as_array_(self):
+        n = len(self.candidates_)
+        above = np.eye(n, dtype=bool)  # above[i, j]: i is j, or is locked above j
+        for c, d in self.edges_order_:
+            i, j = self.candidates_indexes_[c], self.candidates_indexes_[d]
+            if not above[j, i]:
+                above |= np.outer(above[:, i], above[j, :])
+        return (above & ~np.eye(n, dtype=bool)).astype(int).astype(object)
+
+
+def _ranked_pairs(ballots, cands, opt):
+    return w.RuleRankedPairs(ballots, candidates=cands, tie_break=ASC,
+                             matrix=_MatrixRankedPairs(tie_break=ASC))
 
 
 def _irv(ballots, cands, opt):
@@ -164,7 +186,7 @@ _SPECS = [
              "Strongest-path Condorcet method.", _simple(w.RuleSchulze), "Condorcet"),
     RuleSpec("ranked_pairs", "Ranked Pairs (Tideman)", "ranking",
              "Lock in the strongest head-to-head majorities that don't create a cycle.",
-             _simple(w.RuleRankedPairs), "Condorcet"),
+             _ranked_pairs, "Condorcet"),
     RuleSpec("black", "Black", "ranking",
              "Condorcet winner if one exists, otherwise Borda.", _simple(w.RuleBlack), "Condorcet"),
     RuleSpec("dodgson", "Simplified Dodgson", "ranking",
