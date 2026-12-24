@@ -50,9 +50,13 @@ class RuleSpec:
     wikipedia_url: str = ""
 
 
+def _tie_break(opt: dict):
+    return opt.get("tie_break", ASC)
+
+
 def _simple(cls, **extra):
     def f(ballots, cands, opt):
-        return cls(ballots, candidates=cands, tie_break=ASC, **extra)
+        return cls(ballots, candidates=cands, tie_break=_tie_break(opt), **extra)
     return f
 
 
@@ -90,26 +94,26 @@ class _MatrixRankedPairs(w.MatrixRankedPairs):
 
 
 def _ranked_pairs(ballots, cands, opt):
-    return w.RuleRankedPairs(ballots, candidates=cands, tie_break=ASC,
-                             matrix=_MatrixRankedPairs(tie_break=ASC))
+    return w.RuleRankedPairs(ballots, candidates=cands, tie_break=_tie_break(opt),
+                             matrix=_MatrixRankedPairs(tie_break=_tie_break(opt)))
 
 
 def _irv(ballots, cands, opt):
     # A ballot whose top remaining choice is a tie (or that has run out of ranked
     # candidates) is "exhausted" for that round instead of being broken arbitrarily.
-    return w.RuleIRV(ballots, candidates=cands, tie_break=ASC, base_rule=_PLUR())
+    return w.RuleIRV(ballots, candidates=cands, tie_break=_tie_break(opt), base_rule=_PLUR())
 
 
 def _two_round(ballots, cands, opt):
-    return w.RuleTwoRound(ballots, candidates=cands, tie_break=ASC, rule1=_PLUR(), rule2=_PLUR())
+    return w.RuleTwoRound(ballots, candidates=cands, tie_break=_tie_break(opt), rule1=_PLUR(), rule2=_PLUR())
 
 
 def _coombs(ballots, cands, opt):
-    return w.RuleCoombs(ballots, candidates=cands, tie_break=ASC, base_rule=_SPLIT_VETO())
+    return w.RuleCoombs(ballots, candidates=cands, tie_break=_tie_break(opt), base_rule=_SPLIT_VETO())
 
 
 def _kim_roush(ballots, cands, opt):
-    return w.RuleKimRoush(ballots, candidates=cands, tie_break=ASC, base_rule=_SPLIT_VETO())
+    return w.RuleKimRoush(ballots, candidates=cands, tie_break=_tie_break(opt), base_rule=_SPLIT_VETO())
 
 
 def _kapproval(ballots, cands, opt):
@@ -377,6 +381,8 @@ class Outcome:
     tie_broken_to: str | None = None # co-winner that comes first in tie_break_order()
     error: str | None = None
     rounds: list[RoundResult] = field(default_factory=list)
+    # True if settling the ties inside the method in another order would change the winners.
+    tie_break_decided: bool = False
 
 
 def _fmt_score(x) -> str:
@@ -450,14 +456,41 @@ def _run(rule_key: str, builder, wballots: list, names: dict[str, str]) -> Outco
         return Outcome(rule_key, [], [], None, error=f"{type(e).__name__}: {e}")
 
 
+# Methods that settle ties between options before they reach a result
+_INTERNAL_TIE_RULES = {"irv", "two_round", "coombs", "baldwin", "ranked_pairs"}
+
+
+def _other_orders(order: list[str]):
+    """Tie-break orders worth trying to see if another one changes the winners: favour each
+    option in turn. Trying all n! orders is impossible, so a rare case may be missed."""
+    yield order[::-1]
+    for favoured in order:
+        rest = [c for c in order if c != favoured]
+        yield [favoured, *rest]
+        yield [favoured, *reversed(rest)]
+
+
 def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
              options: dict | None = None, seed: str | None = None) -> Outcome:
     spec = RULES[rule_key]
     options = options or {}
     if not raw_ballots:
         return Outcome(rule_key, [], [], None, error="No ballots were cast.")
-    wballots, names = _prepare(kind, raw_ballots, tie_break_order(candidates, seed))
-    return _run(rule_key, lambda b, c: spec.build(b, c, options), wballots, names)
+    order = tie_break_order(candidates, seed)
+
+    def run(order: list[str], **extra) -> Outcome:
+        wballots, names = _prepare(kind, raw_ballots, order)
+        return _run(rule_key, lambda b, c: spec.build(b, c, options | extra), wballots, names)
+
+    outcome = run(order)
+    # UNAMBIGUOUS makes whalrus fail as soon as it has to break a tie, which spares most
+    # polls the other runs.
+    if (rule_key in _INTERNAL_TIE_RULES and not outcome.error
+            and run(order, tie_break=w.Priority.UNAMBIGUOUS).error):
+        outcome.tie_break_decided = any(
+            run(other).winners != outcome.winners for other in _other_orders(order)
+        )
+    return outcome
 
 
 # Extra rules that can be derived from *ranked* ballots in "compare" mode
@@ -480,8 +513,7 @@ def compare_rankings(raw_ballots: list, candidates: list[str],
     for key, (label, builder) in _DERIVED.items():
         results[label] = _run(key, builder, wballots, names)
     for key in COMPARABLE_ON_RANKINGS:
-        spec = RULES[key]
-        results[spec.label] = _run(key, lambda b, c, sp=spec: sp.build(b, c, {}), wballots, names)
+        results[RULES[key].label] = evaluate(key, "ranking", raw_ballots, candidates, seed=seed)
     return results
 
 

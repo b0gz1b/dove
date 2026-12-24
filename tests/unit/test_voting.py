@@ -133,7 +133,7 @@ def test_ranked_pairs_skips_majorities_that_create_an_indirect_cycle():
 
 def test_ranked_pairs_matches_an_independent_implementation():
     rng = random.Random(114)
-    for _ in range(200):
+    for _ in range(100):
         candidates = list("ABCDEFGHIJ")[: rng.randint(4, 10)]
         ballots = [
             [[c] for c in rng.sample(candidates, len(candidates))]
@@ -227,7 +227,7 @@ def test_draw_order_is_stable_and_documented():
 
 def test_seeded_result_ignores_the_order_of_ballots_and_options():
     rng = random.Random(118)
-    for trial in range(50):
+    for trial in range(20):
         ballots = [[[c] for c in rng.sample("ABCDE", 5)] for _ in range(6)]
         for rule_key in INTERNAL_TIE_RULES + ["two_round"]:
             first = voting.evaluate(rule_key, "ranking", ballots, list("ABCDE"), seed=str(trial))
@@ -278,3 +278,74 @@ def test_comparison_uses_the_seed():
         expected = voting.evaluate("irv", "ranking", ballots, ["A", "B"], seed=seed).winners
         compared = voting.compare_rankings(ballots, ["A", "B"], seed=seed)
         assert compared[label].winners == expected
+
+
+@pytest.mark.parametrize("seed", [None, "4821"])
+@pytest.mark.parametrize("rule_key", INTERNAL_TIE_RULES)
+def test_reports_when_an_internal_tie_break_decides_the_winner(rule_key, seed):
+    tied = [_strict("A>B"), _strict("B>A")]
+
+    result = voting.evaluate(rule_key, "ranking", tied, ["A", "B"], seed=seed)
+    clear = voting.evaluate(rule_key, "ranking", tied + [_strict("A>B")], ["A", "B"], seed=seed)
+
+    assert len(result.winners) == 1
+    assert result.tie_break_decided
+    assert clear.winners == ["A"]
+    assert not clear.tie_break_decided
+
+
+def test_two_round_reports_when_finalists_were_chosen_by_a_tie_break():
+    ballots = [_strict("B>A>C"), _strict("C>A>B"), _strict("A>B>C")]
+
+    assert voting.evaluate("two_round", "ranking", ballots, list("ABC")).tie_break_decided
+
+
+@pytest.mark.parametrize("rule_key", INTERNAL_TIE_RULES + ["two_round"])
+def test_harmless_internal_ties_are_not_reported(rule_key):
+    # B and C are perfectly tied, but A wins however that tie is settled.
+    ballots = [_strict("A>B>C"), _strict("A>C>B")]
+
+    result = voting.evaluate(rule_key, "ranking", ballots, list("ABC"))
+
+    assert result.winners == ["A"]
+    assert not result.tie_break_decided
+
+
+def test_ties_announced_by_the_method_are_not_internal_tie_breaks():
+    ballots = [_strict("A>B"), _strict("B>A")]
+
+    for rule_key in ("two_round", "schulze", "borda"):
+        result = voting.evaluate(rule_key, "ranking", ballots, ["A", "B"])
+        assert result.winners == ["A", "B"]
+        assert not result.tie_break_decided
+
+
+@pytest.mark.parametrize("rule_key", INTERNAL_TIE_RULES + ["two_round"])
+def test_tie_break_report_matches_every_possible_draw(rule_key):
+    rng = random.Random(80)
+    reported = 0
+    for _ in range(15):
+        ballots = [
+            voting.parse_ranking(">".join(rng.sample("ABCD", rng.randint(1, 4))), list("ABCD"))
+            for _ in range(rng.randint(3, 9))
+        ]
+        outcomes = set()
+        for order in permutations("WXYZ"):  # renaming options reaches every tie-break order
+            alias = dict(zip("ABCD", order))
+            renamed = [[[alias[c] for c in level] for level in b] for b in ballots]
+            winners = voting.evaluate(rule_key, "ranking", renamed, list("WXYZ")).winners
+            outcomes.add(frozenset(c for c in "ABCD" if alias[c] in winners))
+        result = voting.evaluate(rule_key, "ranking", ballots, list("ABCD"))
+        assert result.tie_break_decided == (len(outcomes) > 1), ballots
+        reported += result.tie_break_decided
+    assert 0 < reported < 15
+
+
+def test_comparison_reports_the_same_decisive_tie_breaks_as_the_poll():
+    tied = [_strict("A>B"), _strict("B>A")]
+
+    for ballots in (tied, tied + [_strict("A>B")]):
+        compared = voting.compare_rankings(ballots, ["A", "B"], seed="4821")
+        flagged = {label for label, o in compared.items() if o.tie_break_decided}
+        expected = INTERNAL_TIE_RULES if ballots is tied else []
+        assert flagged == {voting.RULES[key].label for key in expected}

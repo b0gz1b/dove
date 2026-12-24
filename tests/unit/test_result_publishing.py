@@ -206,3 +206,47 @@ def test_comparison_command_uses_the_saved_seed(tmp_path, monkeypatch):
     irv_label = voting.RULES["irv"].label
     field = next(field for field in comparison.fields if irv_label in field.value)
     assert field.name.startswith("B ")
+
+
+def test_results_say_when_a_tie_break_decided_the_winner(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)
+    election = _tied_irv_election(store)
+    election.status = "closed"
+
+    def description():
+        return bot.results_embed(election, bot.tally(election)).description
+
+    assert "Result: **A**" in description()
+    assert "settled by alphabetical order" in description()
+    election.tie_break_seed = "4821"
+    assert "settled by random draw (seed `4821`)" in description()
+
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    assert "tirage au sort (graine `4821`)" in description()
+    election.tie_break_seed = None
+    assert "ordre alphabétique" in description()
+
+    asyncio.run(store.set_guild_setting(1, "language", "en"))
+    election.ballots["3"] = [["A"], ["B"]]
+    assert description() == "Result: **A**"
+
+
+def test_comparison_marks_methods_decided_by_a_tie_break(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)
+    election = _tied_irv_election(store)
+
+    def compare():
+        ballots = list(election.ballots.values())
+        return bot.compare_embed(election, voting.compare_rankings(ballots, ["A", "B"]))
+
+    lines = "\n".join(field.value for field in compare().fields).splitlines()
+    assert f"• {voting.RULES['irv'].label} ⚖️" in lines
+    assert f"• {voting.RULES['borda'].label}" in lines
+    assert "⚖️ = a tie inside the method decided its result" in compare().description
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    assert "⚖️ = une égalité interne" in compare().description
+
+    election.ballots["3"] = [["A"], ["B"]]
+    assert "⚖️" not in str(compare().to_dict())

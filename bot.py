@@ -364,6 +364,21 @@ def results_embed(e: Election, outcome: v.Outcome) -> discord.Embed:
             "Tie between {winners}.",
             winners=", ".join(f"**{w}**" for w in outcome.winners),
         )
+    if outcome.tie_break_decided:
+        head += "\n" + (
+            _t(
+                e.guild_id,
+                "⚖️ A tie inside the method decided this result. It was settled by random draw "
+                "(seed `{seed}`).",
+                seed=e.tie_break_seed,
+            )
+            if e.tie_break_seed is not None
+            else _t(
+                e.guild_id,
+                "⚖️ A tie inside the method decided this result. It was settled by alphabetical "
+                "order.",
+            )
+        )
     em = discord.Embed(
         title=f"{e.title} — {_t(e.guild_id, 'Results')}", description=head, color=GOLD
     )
@@ -493,7 +508,7 @@ def compare_embed(e: Election, results: dict[str, v.Outcome]) -> discord.Embed:
             by_winner.setdefault(f"⚠️ {_t(e.guild_id, 'error')}", []).append(label)
             continue
         key = " / ".join(o.winners) + (_t(e.guild_id, " (tie)") if len(o.winners) > 1 else "")
-        by_winner.setdefault(key, []).append(label)
+        by_winner.setdefault(key, []).append(label + (" ⚖️" if o.tie_break_decided else ""))
     em = discord.Embed(
         title=_t(e.guild_id, "Comparison of voting methods: {title}", title=e.title), color=COLOR
     )
@@ -505,6 +520,10 @@ def compare_embed(e: Election, results: dict[str, v.Outcome]) -> discord.Embed:
     else:
         em.description = _t(
             e.guild_id, "**{count}** different outcomes across the methods:", count=distinct
+        )
+    if any(o.tie_break_decided for o in results.values()):
+        em.description += "\n" + _t(
+            e.guild_id, "⚖️ = a tie inside the method decided its result."
         )
     for winner, rules in sorted(by_winner.items(), key=lambda kv: -len(kv[1])):
         em.add_field(
