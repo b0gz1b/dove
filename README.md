@@ -134,7 +134,7 @@ To update, run `docker compose pull && docker compose up -d`. To stay on a fixed
 The [release workflow](.github/workflows/release.yml) runs the checks and the live Discord tests, then publishes the image:
 
 - a push to `main`, or a manual run on `main`, publishes `latest` and **deploys it**;
-- a `vX.Y.Z` tag publishes a versioned image and creates a GitHub release.
+- a `vX.Y.Z` tag publishes a versioned image and creates a GitHub release, without moving `latest`. Check that its run finished: a merge at the same moment can cancel its live tests, and nothing is then published. If so, run it again.
 
 The deploy job needs a self-hosted Linux x64 runner labelled `dove-deploy`, with Docker Compose, write access to `/opt/appdata/compose`, and the directories and `.env` set up as above. The token stays on that host. Access to Docker is equivalent to root, so use a dedicated machine or VM and never run untrusted pull requests on it. The live tests need the `TEST_BOT_TOKEN` and `TEST_GUILD_ID` secrets, described in [README_TESTING.md](README_TESTING.md).
 
