@@ -7,7 +7,7 @@ Discord bot for polls with 23 voting methods. Tallies are computed by `whalrus`.
 - `make check`: everything CI runs without Discord (lint, `fuzz.py`, unit tests, `test_bot.py`). Takes a few seconds; run it before calling a change done.
 - `python3 -m pytest tests/unit/test_store.py -q`: one test file.
 - Always pass `-m "not integration"` when running the whole pytest suite.
-- `python3 -m pytest -m integration` uses the **live Discord API** with a test bot. Ask first.
+- `python3 -m pytest -m integration` uses the **live Discord API** with a test bot. Run it without asking when `TEST_BOT_TOKEN` and `TEST_GUILD_ID` are already set for the disposable test server; otherwise ask. Never point it at the production bot or server, and never print the token.
 
 ## Architecture
 
