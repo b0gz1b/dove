@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security or privacy problem
+    url: https://github.com/b0gz1b/dove/security/advisories/new
+    about: Report it privately. Please do not open a public issue.
+  - name: Ask a question
+    url: https://github.com/b0gz1b/dove/discussions/categories/q-a
+    about: Get help with polls, voting methods or hosting the bot.
