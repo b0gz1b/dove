@@ -2,13 +2,24 @@
 
 [English](README.md) | Français
 
-**Discord Options & Voting Engine** est un bot Discord à héberger soi-même, qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les messages sont disponibles en français et en anglais, au choix de chaque serveur.
+[![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![Licence](https://img.shields.io/github/license/b0gz1b/dove?label=Licence)](LICENSE)
+
+**Discord Options & Voting Engine** est un bot Discord qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les messages sont disponibles en français et en anglais, au choix de chaque serveur.
+
+**[Ajouter DOVE à votre serveur](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, ou [l'héberger vous-même](#héberger-le-bot).
+
+![Un sondage ouvert intitulé « Sortie de samedi », avec quatre options à classer et des boutons pour voter, à côté de ses résultats : Cinéma gagne au vote alternatif, alors que Jeux de société avait le plus de premiers choix.](docs/poll-fr.png)
+
+*Image créée à partir des vrais messages du bot, avec des bulletins fictifs. L'affichage dans Discord peut légèrement différer.*
+
+DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise à jour peut modifier son fonctionnement.
 
 - [Méthodes de vote](#méthodes-de-vote)
 - [Utilisation](#utilisation)
 - [Héberger le bot](#héberger-le-bot)
 - [Données et confidentialité](#données-et-confidentialité)
 - [Développement](#développement)
+- [Aide et contribution](#aide-et-contribution)
 
 ## Méthodes de vote
 
@@ -68,6 +79,12 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 
 ## Héberger le bot
 
+### Bot déjà hébergé
+
+Le [bot hébergé](https://discord.com/oauth2/authorize?client_id=1582733083214483588) est ouvert à tout le monde et géré par [@b0gz1b](https://github.com/b0gz1b), qui maintient le projet. Consultez sa [politique de confidentialité](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) et ses [conditions d'utilisation](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). Il utilise toujours la dernière version du code de `main`.
+
+Pour héberger le vôtre, suivez les étapes ci-dessous.
+
 ### Application Discord
 
 1. Créez une application dans le [portail développeur Discord](https://discord.com/developers/applications) et copiez le jeton du bot.
@@ -110,7 +127,7 @@ cd /opt/appdata/compose
 docker compose up -d
 ```
 
-Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour utiliser une autre image ou une version fixe, définissez `DOVE_IMAGE` dans `.env`.
+Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
 
 ### Déploiement continu
 
@@ -149,6 +166,15 @@ make build   # construit l'image dove:local
 | `i18n.py` | Messages en anglais et en français |
 
 Les dépendances sont figées avec leurs empreintes. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock`, qui nécessite [uv](https://docs.astral.sh/uv/). Voir [README_TESTING.md](README_TESTING.md) pour les tests sur Discord et [ROADMAP.md](ROADMAP.md) pour la suite prévue (tous deux en anglais).
+
+## Aide et contribution
+
+Ces pages sont en anglais.
+
+- [Obtenir de l'aide](SUPPORT.md) : questions, idées et bogues.
+- [Contribuer](CONTRIBUTING.md) : installation, règles de code et pull requests.
+- [Politique de sécurité](SECURITY.md) : signaler une faille en privé.
+- [Gouvernance](GOVERNANCE.md) : qui décide.
 
 ## Licence
 
