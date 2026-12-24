@@ -1907,6 +1907,39 @@ def test_markdown_in_names_is_shown_as_typed(tmp_path, monkeypatch):
     assert bot.PickOneView(election).select.options[0].label == name
 
 
+@pytest.mark.parametrize(
+    ("language", "colon", "results", "ballot"),
+    [("en", ": ", "Results", "Ballot"), ("fr", " : ", "Résultats", "Bulletin")],
+)
+def test_colons_follow_the_server_language(tmp_path, monkeypatch, language, colon, results, ballot):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)
+    asyncio.run(store.set_guild_setting(1, "language", language))
+    election = _election(
+        store, title="Saturday", rule_key="range", ballot_kind="grades", status="closed",
+        public_ballots=True, option_submitters={"Alpha": "201"},
+    )
+    grades = {"Alpha": 8, "Beta": 5}
+    election.ballots["100"] = grades
+
+    def reply(command, *args, **kwargs):
+        interaction = _interaction(99)
+        asyncio.run(command.callback(interaction, *args, **kwargs))
+        return interaction.response.send_message.await_args
+
+    assert bot.results_embed(election, bot.tally(election)).title == f"Saturday{colon}{results}"
+    shown = f"• Alpha{colon}**8**\n• Beta{colon}**5**"
+    assert bot.describe_ballot(election, grades) == shown
+    form = bot.GradesModal(election, grades).field.default
+    assert form == f"Alpha{colon}8\nBeta{colon}5"
+    assert bot.v.parse_grades(form, election.candidates, 10) == grades
+    assert reply(bot.candidates, election.id).args[0] == f"**Alpha**{colon}`201`"
+    published = reply(bot.ballots, election.id, identified=True).args[0]
+    assert f"**{ballot} 1**{colon}<@100>{colon}{shown}" in published
+    example = reply(bot.learn, SimpleNamespace(value="range")).kwargs["embed"]
+    assert f"`Option A{colon}8\nOption B{colon}5`" in [field.value for field in example.fields]
+
+
 @pytest.mark.parametrize("granted", [True, False])
 def test_creator_is_told_which_permissions_the_bot_lacks(tmp_path, monkeypatch, granted):
     store = Store(str(tmp_path / "elections.json"))
@@ -2357,8 +2390,12 @@ def test_menus_of_a_deleted_poll_say_so(tmp_path, monkeypatch, menu):
     assert interaction.response.send_message.await_args.args[0] == "Poll not found."
 
 
-def test_long_escaped_titles_fit_discord_limits(tmp_path):
-    election = _election(Store(str(tmp_path / "db")), title="*" * 150, status="closed")
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_long_escaped_titles_fit_discord_limits(tmp_path, monkeypatch, language):
+    store = Store(str(tmp_path / "db"))
+    monkeypatch.setattr(bot, "store", store)
+    asyncio.run(store.set_guild_setting(1, "language", language))
+    election = _election(store, title="*" * 150, status="closed")
     assert len(bot.poll_embed(election).title) <= 256
     for page in bot._result_pages(bot.results_embed(election, bot.tally(election)), 1):
         assert len(page.title or "") <= 256
