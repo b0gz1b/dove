@@ -337,3 +337,135 @@ def test_starting_the_bot_shows_the_warnings_of_the_store(tmp_path):
 
     assert "Set DISCORD_TOKEN" in result.stderr
     assert "WARNING:ballotbot:Saved polls have fields" in result.stderr
+
+
+def _rows(path, election_id):
+    with closing(sqlite3.connect(path)) as connection:
+        connection.text_factory = bytes
+        return [
+            connection.execute(sql, (election_id,)).fetchall()
+            for sql in (
+                "SELECT * FROM elections WHERE id = ?",
+                "SELECT * FROM ballots WHERE election_id = ? ORDER BY user_id",
+            )
+        ]
+
+
+def _damage_metadata(change):
+    """Return a function that changes the saved fields of a poll."""
+
+    def damage(path, election_id):
+        metadata = _saved_metadata(path, election_id)
+        change(metadata)
+        _execute(
+            path,
+            "UPDATE elections SET metadata = ? WHERE id = ?",
+            json.dumps(metadata),
+            election_id,
+        )
+
+    return damage
+
+
+def _damage_text(table, column, value):
+    key = "id" if table == "elections" else "election_id"
+
+    def damage(path, election_id):
+        _execute(
+            path,
+            f"UPDATE {table} SET {column} = CAST(? AS TEXT) WHERE {key} = ?",
+            value,
+            election_id,
+        )
+
+    return damage
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _damage_text("elections", "metadata", b'{"title": "secret'),
+        _damage_text("elections", "metadata", b'{"title": "secret \xff"}'),
+        _damage_text("elections", "metadata", b'["secret"]'),
+        _damage_text("ballots", "ballot", b'"secret'),
+        _damage_text("ballots", "ballot", b'"secret \xff"'),
+        _damage_text("ballots", "user_id", b"secret \xff"),
+        _damage_metadata(lambda data: data.pop("title")),
+        _damage_metadata(lambda data: data.update(id=1)),
+        _damage_metadata(lambda data: data.update(closes_at="secret")),
+        _damage_metadata(lambda data: data.update(proxy_ballots={"7": ["secret"]})),
+        _damage_metadata(lambda data: data.update(option_submissions=[{"name": "secret"}])),
+    ],
+)
+def test_a_damaged_poll_is_ignored_and_its_rows_are_kept(tmp_path, caplog, damage):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    first, damaged, last = (_create_election(store) for _ in range(3))
+    for election in (first, damaged, last):
+        election.ballots["7"] = "Alpha"
+        election.status = "closed"
+        election.closed_at = 1.0
+    asyncio.run(store.save())
+    damage(path, damaged.id)
+    before = _rows(path, damaged.id)
+
+    with caplog.at_level(logging.WARNING):
+        store = Store(path)
+
+    assert f"election {damaged.id}," in caplog.text
+    assert "secret" not in caplog.text and "Traceback" not in caplog.text
+    assert list(store.elections) == [first.id, last.id]
+    assert store.get(damaged.id) is None
+    assert store.get(first.id).ballots == store.get(last.id).ballots == {"7": "Alpha"}
+
+    # Everything that saves or deletes polls leaves it alone.
+    asyncio.run(store.save(*services.erase_member(store, "7")))
+    asyncio.run(services.set_retention(store, 101, 1))
+    services.note_guild(store, 101, 1.0)
+    asyncio.run(store.save())
+    expired = services.expired_elections(store, 1e10)
+    assert [election.id for election in expired] == [first.id, last.id]
+    asyncio.run(store.delete(*expired))
+    assert _create_election(store).id == last.id + 1
+    assert _rows(path, damaged.id) == before
+
+
+@pytest.mark.parametrize("saved", [None, "1", "null", '"9"', "2.5", "{", b"\xff"])
+def test_a_new_poll_never_takes_the_number_of_a_saved_one(tmp_path, caplog, saved):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    first, damaged = _create_election(store), _create_election(store)
+    _execute(path, "UPDATE elections SET metadata = '{' WHERE id = ?", damaged.id)
+    if saved is None:
+        _execute(path, "DELETE FROM settings WHERE key = 'next_id'")
+    else:
+        _execute(path, "UPDATE settings SET value = ? WHERE key = 'next_id'", saved)
+
+    with caplog.at_level(logging.WARNING):
+        store = Store(path)
+
+    assert store.next_id == 3
+    assert "next election was wrong: using 3" in caplog.text
+    assert store.get(first.id).title == "Choose"
+    asyncio.run(store.save())
+    caplog.clear()
+    assert Store(path).next_id == 3
+    assert "next election" not in caplog.text
+
+
+def test_the_next_number_is_kept_when_higher_and_skips_ballots_without_a_poll(tmp_path):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    asyncio.run(store.delete(_create_election(store), _create_election(store)))
+    assert Store(path).next_id == 3
+
+    _execute(path, "INSERT INTO ballots VALUES (8, '7', '\"Alpha\"')")
+    store = Store(path)
+    assert store.next_id == 9
+    assert _create_election(store).ballots == {}
+
+
+def test_a_new_database_starts_at_one_without_a_warning(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert Store(str(tmp_path / "elections.db")).next_id == 1
+    assert caplog.text == ""

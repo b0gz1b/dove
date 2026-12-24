@@ -156,6 +156,7 @@ Les sondages, identifiants des votants, bulletins, propositions et procurations 
 
 - **Données effacées :** ce qui est supprimé est écrasé dans le fichier. Si vous utilisiez une version plus ancienne depuis les sources, arrêtez le bot et lancez une fois `sqlite3 elections.json VACUUM` pour nettoyer ce qui restait.
 - **Sauvegardes :** la base utilise le mode WAL. Sauvegardez-la avec un outil compatible SQLite, ou arrêtez le bot et copiez le fichier avec ses fichiers `-wal` et `-shm`.
+- **Sondages endommagés :** un sondage illisible au démarrage du bot est ignoré, et son numéro est inscrit dans le journal. Ses données restent dans le fichier, hors de portée des commandes et de la suppression automatique : `/privacy` et `/settings retention` ne les prennent pas en compte. Réparez-le ou restaurez une sauvegarde.
 - **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
 - **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.
 - **Anonymat :** la publication sans les noms omet les identifiants des votants, mais le contexte peut permettre de deviner les choix. L'exploitant peut lire la base.
