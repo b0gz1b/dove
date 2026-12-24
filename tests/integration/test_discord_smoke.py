@@ -451,10 +451,13 @@ async def _run_smoke(token, guild_id, database_path):
         assert two_round_election is not None
         two_round_poll = await two_round_creator.original_response()
         messages.append(two_round_poll)
+        # No first-round tie: a random draw would pick the finalists.
         rankings = [
             "Alpha > Beta > Gamma",
             "Alpha > Beta > Gamma",
             "Alpha > Beta > Gamma",
+            "Alpha > Beta > Gamma",
+            "Beta > Gamma > Alpha",
             "Beta > Gamma > Alpha",
             "Beta > Gamma > Alpha",
             "Gamma > Beta > Alpha",
@@ -471,7 +474,7 @@ async def _run_smoke(token, guild_id, database_path):
             if refresh is not None and not refresh.done():
                 refresh.cancel()
                 await asyncio.gather(refresh, return_exceptions=True)
-        assert len(two_round_election.ballots) == 7
+        assert len(two_round_election.ballots) == 9
 
         await ballot_bot.close.callback(
             _SmokeInteraction(client, channel, guild_id, 55001), two_round_id
@@ -489,10 +492,10 @@ async def _run_smoke(token, guild_id, database_path):
         assert len(two_round_results[0].embeds) == 1
         round_fields = {field.name: field.value for field in two_round_results[0].embeds[0].fields}
         assert round_fields["Round 1 — first-choice plurality"] == (
-            "`1.` **Alpha** — 3 votes\n`2.` **Beta** — 2 votes\n`3.` **Gamma** — 2 votes"
+            "`1.` **Alpha** — 4 votes\n`2.` **Beta** — 3 votes\n`3.` **Gamma** — 2 votes"
         )
         assert round_fields["Round 2 — runoff between the top two"] == (
-            "`1.` **Beta** — 4 votes\n`2.` **Alpha** — 3 votes"
+            "`1.` **Beta** — 5 votes\n`2.` **Alpha** — 4 votes"
         )
         result_interaction = _SmokeInteraction(client, channel, guild_id, 55002)
         await ballot_bot.results.callback(result_interaction, two_round_id)
