@@ -2094,6 +2094,28 @@ def test_holder_can_decline_a_proxy_and_later_accept_it(tmp_path, monkeypatch, r
     assert election.proxy_declines == {"200": []}
 
 
+@pytest.mark.parametrize("ending", ["declined", "revoked", "changed"])
+def test_ending_a_proxy_updates_the_ballot_count_of_the_poll(tmp_path, monkeypatch, ending):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, procurations={"100": "200"})
+    election.proxy_ballots = {"200": {"100": "Alpha"}}
+    asyncio.run(store.set_guild_setting(election.guild_id, "max_proxy_revocations", 5))
+    monkeypatch.setattr(bot, "store", store)
+    counts = []
+    monkeypatch.setattr(
+        bot, "schedule_refresh", lambda _, e: counts.append(len(bot.effective_ballots(e)))
+    )
+    assert len(bot.effective_ballots(election)) == 1
+
+    if ending == "declined":
+        asyncio.run(bot.decline_proxy.callback(_interaction(200), election.id, _member(100)))
+    elif ending == "revoked":
+        asyncio.run(bot.revoke_proxy.callback(_interaction(100), election.id))
+    else:
+        asyncio.run(bot.proxy.callback(_interaction(100), election.id, _member(300)))
+    assert counts == [0]
+
+
 def test_only_members_with_the_eligible_role_can_vote_or_give_a_proxy(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
     election = _election(store, eligible_role_id=5)
