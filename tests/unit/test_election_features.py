@@ -1780,6 +1780,12 @@ def _thread(*, manage=False, members=(), fetched=False):
     return thread
 
 
+def _voice_channel(connect):
+    channel = MagicMock(spec=discord.VoiceChannel)
+    channel.permissions_for.return_value = SimpleNamespace(view_channel=True, connect=connect)
+    return channel
+
+
 def _text_channel(visible):
     channel = MagicMock(spec=discord.TextChannel)
     channel.permissions_for.return_value = SimpleNamespace(view_channel=visible)
@@ -1793,7 +1799,9 @@ def _text_channel(visible):
         (_text_channel(False), False),
         (_thread(), False),
         (_thread(manage=True), True),
-        (_thread(members=[300]), True),
+        (_thread(members=[300]), False),  # still listed after leaving
+        (_voice_channel(True), True),
+        (_voice_channel(False), False),
         (_thread(fetched=True), True),
     ],
 )
@@ -2010,6 +2018,34 @@ def test_suggestions_can_be_rejected_in_bulk(tmp_path, monkeypatch, arguments, l
     assert [item.name for item in election.pending_options] == left
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"submission_id": 1},
+        {"submission_id": 9},
+        {"member": SimpleNamespace(id=201)},
+        {"member": SimpleNamespace(id=202)},
+        {"everything": True},
+        {},
+    ],
+)
+def test_rejecting_tells_ordinary_members_nothing(tmp_path, monkeypatch, arguments):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status="submitting", candidates=["Existing"])
+    monkeypatch.setattr(bot, "store", store)
+    services.suggest_option(election, "201", "A")
+
+    member = _interaction(300)
+    asyncio.run(bot.reject_option.callback(member, election.id, **arguments))
+
+    member.response.send_message.assert_awaited_once_with(
+        "Only the poll creator or someone with **Manage Server** can do that.", ephemeral=True
+    )
+    member.response.defer.assert_not_awaited()
+    member.followup.send.assert_not_awaited()
+    assert [item.name for item in election.pending_options] == ["A"]
+
+
 def _confirm(command, election, user_id, channel=None):
     interaction = _interaction(user_id, channel)
     asyncio.run(command.callback(interaction, election.id))
@@ -2066,6 +2102,37 @@ def test_delete_erases_a_finished_poll_from_the_database(tmp_path, monkeypatch):
     assert reopened.get(other.id).ballots == {"1": "Alpha"}
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT count(*) FROM ballots").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("command, status", [("cancel", "open"), ("delete", "closed")])
+def test_confirming_needs_the_right_to_manage_the_poll(tmp_path, monkeypatch, command, status):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status=status)
+    monkeypatch.setattr(bot, "store", store)
+
+    manager = _interaction(300, manage_guild=True)
+    asyncio.run(getattr(bot, command).callback(manager, election.id))
+    view = manager.response.send_message.await_args.kwargs["view"]
+    demoted = _interaction(300)
+    asyncio.run(view.children[0].callback(demoted))
+
+    edit = demoted.edit_original_response.await_args.kwargs
+    assert "Only the poll creator" in edit["content"] and edit["view"] is None
+    assert store.get(election.id).status == status
+
+
+def test_confirming_retention_needs_manage_server(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    monkeypatch.setattr(bot, "store", store)
+
+    manager = _interaction(300, manage_guild=True)
+    asyncio.run(bot.set_retention.callback(manager, 10))
+    view = manager.response.send_message.await_args.kwargs["view"]
+    demoted = _interaction(300)
+    asyncio.run(view.children[0].callback(demoted))
+
+    assert "Manage Server" in demoted.edit_original_response.await_args.kwargs["content"]
+    assert store.guild_settings == {}
 
 
 def test_commands_fit_discord_limits():
@@ -2173,11 +2240,99 @@ def test_only_members_with_the_eligible_role_can_vote_or_give_a_proxy(tmp_path, 
     asyncio.run(bot._save_ballot(member(101, 1, 5), election, "Alpha"))
     asyncio.run(bot.proxy.callback(member(102, 5), election.id, _member(100)))
     holder = member(100, 1)
+    holder.guild.fetch_member = AsyncMock(return_value=member(102, 5).user)
     asyncio.run(bot.VoteButton(election.id).callback(holder))
     choices = holder.followup.send.await_args.kwargs["view"].children[0].options
     assert [option.value for option in choices] == ["102"]
     asyncio.run(bot._save_ballot(holder, election, "Beta", "102"))
     assert dict(bot.effective_ballots(election)) == {"101": "Alpha", "102": "Beta"}
+
+
+def _http_error():
+    return discord.HTTPException(MagicMock(status=500, reason="Error"), "Down")
+
+
+def test_proxy_ballots_need_the_giver_to_still_have_the_role(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, eligible_role_id=5, procurations={"102": "100"})
+    monkeypatch.setattr(bot, "store", store)
+    monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
+
+    def vote(choice, **fetch):
+        holder = _interaction(100)
+        holder.guild.fetch_member = AsyncMock(**fetch)
+        saved = asyncio.run(bot._save_ballot(holder, election, choice, "102"))
+        return saved, str(holder.response.send_message.await_args)
+
+    has_role = SimpleNamespace(roles=[SimpleNamespace(id=5)])
+    assert vote("Alpha", return_value=has_role)[0]
+    for fetch, answer in (
+        ({"return_value": SimpleNamespace(roles=[])}, "no longer has the role <@&5>"),
+        ({"side_effect": _channel_error(10007)}, "no longer has the role <@&5>"),
+        ({"side_effect": _http_error()}, "couldn't be checked"),
+    ):
+        saved, reply = vote("Beta", **fetch)
+        assert not saved and answer in reply
+    # The ballot cast while they had the role stays valid.
+    assert bot.effective_ballots(election) == [("102", "Alpha")]
+
+
+def test_a_poll_closed_during_the_role_check_takes_no_ballot(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, eligible_role_id=5, procurations={"102": "100"})
+    monkeypatch.setattr(bot, "store", store)
+
+    async def fetch_member(_):
+        election.status = "closed"
+        return SimpleNamespace(roles=[SimpleNamespace(id=5)])
+
+    holder = _interaction(100)
+    holder.guild.fetch_member = fetch_member
+    assert not asyncio.run(bot._save_ballot(holder, election, "Alpha", "102"))
+    assert election.proxy_ballots == {}
+
+
+def test_proxy_button_lets_someone_who_lost_the_role_take_their_proxy_back(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, eligible_role_id=5, procurations={"102": "100"})
+    monkeypatch.setattr(bot, "store", store)
+    pressed = _interaction(102)
+    pressed.user.roles = []
+
+    asyncio.run(bot.ProxyButton(election.id).callback(pressed))
+    (revoke,) = pressed.response.send_message.await_args.kwargs["view"].children
+    asyncio.run(revoke.callback(_interaction(102)))
+
+    assert election.procurations == {}
+
+
+@pytest.mark.parametrize(
+    "channel, allowed",
+    [
+        (_text_channel(True), True),
+        (_text_channel(False), False),
+        (_thread(), False),
+        (_thread(members=[200]), False),  # still listed after leaving
+        (_thread(fetched=True), True),
+        (_thread(manage=True), True),
+        (None, False),
+    ],
+)
+def test_a_proxy_holder_must_see_the_poll(tmp_path, monkeypatch, channel, allowed):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    monkeypatch.setattr(bot, "store", store)
+    giver = _interaction(100)
+    giver.guild.get_channel_or_thread.return_value = channel
+    giver.guild.fetch_channel = AsyncMock(side_effect=_channel_error(10003))
+
+    asyncio.run(bot.proxy.callback(giver, election.id, _member(200)))
+
+    assert election.procurations == ({"100": "200"} if allowed else {})
+    assert (200 in giver.direct_messages) == allowed
+    if not allowed:
+        reply = giver.response.send_message.await_args.args[0]
+        assert reply == "This person can't see this poll."
 
 
 def test_poll_numbers_are_suggested_only_when_usable_and_visible(tmp_path, monkeypatch):

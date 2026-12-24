@@ -53,7 +53,7 @@ Optional settings of `/election create`:
 | `start_at` | Opens voting at an ISO 8601 time with a timezone, such as `2030-01-31T18:00+00:00` |
 | `manual_start` | Keeps the poll as a draft until `/election start` |
 | `open_submissions`, `max_suggestions` | Lets members suggest options for approval before voting opens, with a limit on pending suggestions per member (5 by default) |
-| `eligible_role` | Only members with this role can vote or give a proxy |
+| `eligible_role` | Only members with this role can vote or give a proxy. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
 | `public_ballots` | Allows ballots to be published with names |
 | `dummy` | Test poll: one person can cast several ballots |
 
@@ -74,8 +74,8 @@ Commands marked with * are limited to the poll creator and members with **Manage
 
 - **Editing:** once voting is open, only the closing time and the reminder can change.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
-- **Publishing:** `ballots` posts the ballots in the channel, and `export` sends a JSON file with everything needed to count them again. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
-- **Proxies:** the holder casts a separate ballot for each person they represent. By default, a person can hold only one proxy per poll, and a voter who revokes or changes theirs cannot give another. `/settings proxies` changes both limits.
+- **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
+- **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll, and a voter who revokes or changes theirs cannot give another. `/settings proxies` changes both limits.
 
 ## Running the bot
 
@@ -134,7 +134,7 @@ To update, run `docker compose pull && docker compose up -d`. To stay on a fixed
 The [release workflow](.github/workflows/release.yml) runs the checks and the live Discord tests, then publishes the image:
 
 - a push to `main`, or a manual run on `main`, publishes `latest` and **deploys it**;
-- a `vX.Y.Z` tag publishes a versioned image and creates a GitHub release, without moving `latest`. Check that its run finished: a merge at the same moment can cancel its live tests, and nothing is then published. If so, run it again.
+- a `vX.Y.Z` tag publishes a versioned image and creates a GitHub release.
 
 The deploy job needs a self-hosted Linux x64 runner labelled `dove-deploy`, with Docker Compose, write access to `/opt/appdata/compose`, and the directories and `.env` set up as above. The token stays on that host. Access to Docker is equivalent to root, so use a dedicated machine or VM and never run untrusted pull requests on it. The live tests need the `TEST_BOT_TOKEN` and `TEST_GUILD_ID` secrets, described in [README_TESTING.md](README_TESTING.md).
 
@@ -142,6 +142,7 @@ The deploy job needs a self-hosted Linux x64 runner labelled `dove-deploy`, with
 
 Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one SQLite database.
 
+- **Erased data:** what is deleted is overwritten in the file. If you ran an older version from source, stop the bot and run `sqlite3 elections.json VACUUM` once to clean up what was left before.
 - **Backups:** the database uses WAL mode. Back it up with a SQLite-aware tool, or stop the bot and copy the file together with its `-wal` and `-shm` files.
 - **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls are deleted after 30 days unless the bot is invited back.
 - **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.

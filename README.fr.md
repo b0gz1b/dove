@@ -53,7 +53,7 @@ Réglages facultatifs de `/election create` :
 | `start_at` | Ouvre le vote à une date ISO 8601 avec fuseau horaire, comme `2030-01-31T18:00+00:00` |
 | `manual_start` | Garde le sondage à l'état d'ébauche jusqu'à `/election start` |
 | `open_submissions`, `max_suggestions` | Laisse les membres proposer des options à valider avant l'ouverture du vote, avec une limite de propositions en attente par membre (5 par défaut) |
-| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration |
+| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
 | `public_ballots` | Autorise la publication des bulletins avec les noms |
 | `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins |
 
@@ -74,8 +74,8 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 
 - **Modification :** une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.
 - **Résultats :** ils n'apparaissent qu'après la clôture. Pour les classements, `compare` montre ce qu'auraient donné les autres méthodes applicables. Quand une méthode change, les sondages existants gardent les règles en vigueur à leur création ; `recompute` recompte un sondage avec les règles actuelles, sans changer son résultat officiel.
-- **Publication :** `ballots` publie les bulletins dans le salon, et `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
-- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage, et un votant qui révoque ou change la sienne ne peut plus en donner. `/settings proxies` modifie ces deux limites.
+- **Publication :** `ballots` publie les bulletins s'il est utilisé dans le salon du sondage ; ailleurs, vous seul les voyez. `results` suit la même règle, mais le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent publier les résultats partout. Enfin, `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
+- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente, et doit pouvoir voir le sondage. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage, et un votant qui révoque ou change la sienne ne peut plus en donner. `/settings proxies` modifie ces deux limites.
 
 ## Héberger le bot
 
@@ -134,7 +134,7 @@ Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour 
 Le [workflow de publication](.github/workflows/release.yml) lance les vérifications et les tests sur Discord, puis publie l'image :
 
 - un push sur `main`, ou un lancement manuel sur `main`, publie `latest` et **la déploie** ;
-- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub, sans déplacer `latest`. Vérifiez que son exécution est allée au bout : une fusion au même moment peut annuler ses tests sur Discord, et rien n'est alors publié. Dans ce cas, relancez-la.
+- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub.
 
 Le déploiement nécessite un runner auto-hébergé Linux x64 portant le label `dove-deploy`, avec Docker Compose, un accès en écriture à `/opt/appdata/compose`, et les répertoires et le fichier `.env` préparés comme ci-dessus. Le jeton reste sur cette machine. L'accès à Docker équivaut à un accès root : utilisez une machine ou une VM dédiée et n'y exécutez jamais de pull requests non fiables. Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
 
@@ -142,6 +142,7 @@ Le déploiement nécessite un runner auto-hébergé Linux x64 portant le label `
 
 Les sondages, identifiants des votants, bulletins, propositions et procurations sont enregistrés sans chiffrement dans une base SQLite.
 
+- **Données effacées :** ce qui est supprimé est écrasé dans le fichier. Si vous utilisiez une version plus ancienne depuis les sources, arrêtez le bot et lancez une fois `sqlite3 elections.json VACUUM` pour nettoyer ce qui restait.
 - **Sauvegardes :** la base utilise le mode WAL. Sauvegardez-la avec un outil compatible SQLite, ou arrêtez le bot et copiez le fichier avec ses fichiers `-wal` et `-shm`.
 - **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
 - **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.

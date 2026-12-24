@@ -373,6 +373,23 @@ def _resolve(token: str, candidates: list[str]) -> str:
     raise BallotError(f"There is no option “{token}”.")
 
 
+def in_poll_order(kind: str, ballot, candidates: list[str]):
+    """Write a ballot without the order in which its options were typed.
+
+    That order means nothing for the count, but it could tell whose ballot it is.
+    """
+    position = {c: i for i, c in enumerate(candidates)}
+
+    def ordered(names):
+        return sorted(names, key=lambda c: position.get(c, len(position)))
+
+    if kind == "ranking":
+        return [ordered(level) for level in ballot]
+    if kind == "grades":
+        return {c: ballot[c] for c in ordered(ballot)}
+    return ordered(ballot) if kind == "approval" else ballot
+
+
 def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
                   listed_only: bool = False) -> list[list[str]]:
     """
@@ -403,7 +420,7 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
             raise BallotError("This method needs every option ranked. Missing: " + ", ".join(rest))
         if not listed_only:
             levels.append(rest)
-    return levels
+    return in_poll_order("ranking", levels, candidates)
 
 
 def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, int]:
@@ -426,7 +443,7 @@ def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, 
     missing = [c for c in candidates if c not in grades]
     if missing:
         raise BallotError("Grade every option. Missing: " + ", ".join(missing))
-    return grades
+    return in_poll_order("grades", grades, candidates)
 
 
 def parse_points(text: str, n_candidates: int) -> list[int]:

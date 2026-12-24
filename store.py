@@ -8,6 +8,7 @@ import os
 import sqlite3
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass, field, fields
 
@@ -114,6 +115,8 @@ class Election:
     # Ballots cast by proxy holders: {holder: {voter: ballot}}. Saved with the poll's metadata.
     proxy_ballots: dict[str, dict[str, object]] = field(default_factory=dict)
     _dirty_ballots: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
+    # Counts of a closed poll, never saved. Kept here so that they go away with the poll.
+    _counts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "_dirty_ballots", set())
@@ -137,6 +140,8 @@ class Store:
     def __init__(self, path: str):
         self.path = path
         self._lock = asyncio.Lock()
+        # Not asyncio's shared threads: a vote must never wait for something slow to free one.
+        self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="store")
         self.next_id = 1
         self.elections: dict[int, Election] = {}
         self.guild_settings: dict[str, dict[str, object]] = {}
@@ -155,6 +160,8 @@ class Store:
         connection.execute("PRAGMA busy_timeout = 30000")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA synchronous = NORMAL")
+        # Overwrite what is removed: a ballot must not stay readable beside an erased identity.
+        connection.execute("PRAGMA secure_delete = ON")
         return connection
 
     @staticmethod
@@ -207,7 +214,7 @@ class Store:
                 if item.name in ("pending_options", "option_submissions")
                 else getattr(election, item.name)
                 for item in fields(election)
-                if item.name not in ("ballots", "_dirty_ballots")
+                if item.name not in ("ballots", "_dirty_ballots", "_counts")
             },
             ensure_ascii=False,
             separators=(",", ":"),
@@ -286,6 +293,9 @@ class Store:
             self.elections[election.id] = election
             self._metadata_cache[election_id] = metadata
 
+    async def _write(self, function, *args):
+        await asyncio.get_running_loop().run_in_executor(self._writer, function, *args)
+
     async def save(self, *elections: Election):
         """Save the given polls, or every poll if none is given, and the server settings.
 
@@ -331,7 +341,7 @@ class Store:
                 self.guild_settings, ensure_ascii=False, separators=(",", ":")
             )
             try:
-                await asyncio.to_thread(
+                await self._write(
                     self._write_snapshot,
                     changed_metadata,
                     ballots,
@@ -398,14 +408,13 @@ class Store:
         """Erase polls and their ballots. Nothing is removed from memory if this fails."""
         ids = [(e.id,) for e in elections]
         async with self._lock:
-            await asyncio.to_thread(self._delete_rows, ids)
+            await self._write(self._delete_rows, ids)
             for (election_id,) in ids:
                 self.elections.pop(election_id, None)
                 self._metadata_cache.pop(election_id, None)
 
     def _delete_rows(self, ids):
         with closing(self._connect()) as connection:
-            connection.execute("PRAGMA secure_delete = ON")
             with connection:
                 connection.executemany("DELETE FROM ballots WHERE election_id = ?", ids)
                 connection.executemany("DELETE FROM elections WHERE id = ?", ids)
