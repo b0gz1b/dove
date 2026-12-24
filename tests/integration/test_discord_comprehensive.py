@@ -8,7 +8,7 @@ import os
 import sys
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
@@ -80,6 +80,14 @@ class _SmokeInteraction:
     async def original_response(self):
         assert self.response.original_message is not None
         return self.response.original_message
+
+
+def _member(user_id):
+    member = MagicMock(spec=discord.Member)
+    member.id = user_id
+    member.display_name = f"Test user {user_id}"
+    member.bot = False
+    return member
 
 
 async def _login_with_fresh_bot(token, database_path):
@@ -462,11 +470,11 @@ async def _run_comprehensive(token, guild_id, database_path):
 
         # User 67002 delegates to 67001
         await ballot_bot.proxy.callback(
-            _SmokeInteraction(client, channel, guild_id, 67002), proxy_id, "67001"
+            _SmokeInteraction(client, channel, guild_id, 67002), proxy_id, _member(67001)
         )
         # User 67003 delegates to 67001
         await ballot_bot.proxy.callback(
-            _SmokeInteraction(client, channel, guild_id, 67003), proxy_id, "67001"
+            _SmokeInteraction(client, channel, guild_id, 67003), proxy_id, _member(67001)
         )
 
         # Holder 67001 casts ballots for both delegators
@@ -525,13 +533,13 @@ async def _run_comprehensive(token, guild_id, database_path):
 
         # Delegate
         await ballot_bot.proxy.callback(
-            _SmokeInteraction(client, channel, guild_id, 68002), revoke_id, "68001"
+            _SmokeInteraction(client, channel, guild_id, 68002), revoke_id, _member(68001)
         )
         assert "68002" in revoke_election.procurations
 
         # Revoke
-        await ballot_bot.proxy.callback(
-            _SmokeInteraction(client, channel, guild_id, 68002), revoke_id, "0"
+        await ballot_bot.revoke_proxy.callback(
+            _SmokeInteraction(client, channel, guild_id, 68002), revoke_id
         )
         assert "68002" not in revoke_election.procurations
 

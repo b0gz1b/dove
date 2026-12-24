@@ -4,7 +4,7 @@ import os
 import sys
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
@@ -79,6 +79,14 @@ class _SmokeInteraction:
         return self.response.original_message
 
 
+def _member(user_id):
+    member = MagicMock(spec=discord.Member)
+    member.id = user_id
+    member.display_name = f"Test user {user_id}"
+    member.bot = False
+    return member
+
+
 async def _login_with_fresh_bot(token, database_path):
     """Create a new bot and login session for every retry attempt."""
     for attempt in range(3):
@@ -143,6 +151,7 @@ async def _run_smoke(token, guild_id, database_path):
             "results",
             "proxy",
             "proxies",
+            "revoke_proxy",
             "list",
             "rules",
             "learn",
@@ -313,7 +322,7 @@ async def _run_smoke(token, guild_id, database_path):
         await ballot_bot.MyBallotButton(election_id).callback(my_ballot)
         assert "Community garden" in my_ballot.response.messages[-1][0]
         await ballot_bot.proxy.callback(
-            _SmokeInteraction(client, channel, guild_id, 50005), election_id, "50004"
+            _SmokeInteraction(client, channel, guild_id, 50005), election_id, _member(50004)
         )
         delegated = _SmokeInteraction(client, channel, guild_id, 50005)
         await ballot_bot.MyBallotButton(election_id).callback(delegated)

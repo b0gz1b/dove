@@ -323,3 +323,13 @@ def test_proxies_cannot_change_once_the_poll_is_closed():
 
     assert poll.procurations == {"100": "200"}
     assert i18n.ballot_error(error.value, "fr") == "Ce sondage est clôturé."
+
+
+def test_giving_the_same_proxy_again_keeps_the_ballot_already_cast():
+    poll = _poll(procurations={"100": "200"}, proxy_ballots={"200": {"100": "Alpha"}})
+
+    with pytest.raises(voting.BallotError, match="This person already has your proxy.") as error:
+        services.give_proxy(poll, "100", "200")
+
+    assert poll.proxy_ballots == {"200": {"100": "Alpha"}}
+    assert i18n.ballot_error(error.value, "fr") == "Cette personne a déjà votre procuration."

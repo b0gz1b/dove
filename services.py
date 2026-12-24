@@ -170,6 +170,12 @@ def _drop_proxy(election: Election, giver_id: str) -> str | None:
     return holder
 
 
+def proxy_ballot_is_cast(election: Election, giver_id: str) -> bool:
+    """Tell whether the proxy holder has cast this voter's ballot."""
+    holder = election.procurations.get(giver_id)
+    return giver_id in election.proxy_ballots.get(holder, {})
+
+
 def check_proxies_can_change(election: Election) -> None:
     if not election.is_open:
         raise v.BallotError("This election is closed.")
@@ -191,6 +197,8 @@ def give_proxy(
         raise v.BallotError("That user is not a member of this server.")
     if is_bot:
         raise v.BallotError("You cannot give your proxy to a bot.")
+    if election.procurations.get(giver_id) == holder_id:
+        raise v.BallotError("This person already has your proxy.")
     seen = {giver_id}
     current = holder_id
     while current is not None:

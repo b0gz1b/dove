@@ -33,7 +33,27 @@ def _interaction(user_id, channel=None, *, manage_guild=False):
     interaction.guild.get_member = lambda member_id: SimpleNamespace(
         id=member_id, display_name=f"User {member_id}", bot=False
     )
+    interaction.direct_messages = {}
+    interaction.refusing_direct_messages = set()
+
+    async def create_dm(user):
+        async def send(text, **_):
+            if user.id in interaction.refusing_direct_messages:
+                raise discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Blocked")
+            interaction.direct_messages.setdefault(user.id, []).append(text)
+
+        return SimpleNamespace(send=send)
+
+    interaction.client.create_dm = create_dm
     return interaction
+
+
+def _member(user_id, *, bot=False):
+    member = MagicMock(spec=discord.Member)
+    member.id = user_id
+    member.display_name = f"User {user_id}"
+    member.bot = bot
+    return member
 
 
 def _election(store, **kwargs):
@@ -68,7 +88,7 @@ def _button_interaction(user_id, channel):
 
 
 def test_proxy_commands_have_valid_descriptions():
-    for command in (bot.proxy, bot.proxies):
+    for command in (bot.proxy, bot.revoke_proxy, bot.proxies):
         assert 1 <= len(command.description) <= 100
 
 
@@ -82,7 +102,7 @@ def test_proxy_delegation_counts_proxy_ballot_and_reverts_after_revocation(tmp_p
     assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Beta", "Beta"]
 
     interaction = _interaction(200)
-    asyncio.run(bot.proxy.callback(interaction, election.id, "0"))
+    asyncio.run(bot.revoke_proxy.callback(interaction, election.id))
 
     assert "200" not in election.procurations
     assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Beta", "Beta"]
@@ -179,8 +199,8 @@ def test_raw_but_ineffective_ballots_are_not_published_or_counted(tmp_path, monk
     assert election.option_descriptions == {"Alpha": "Details"}
 
 
-@pytest.mark.parametrize("target", ["0", "300"])
-def test_proxy_rejects_changes_after_election_is_closed(tmp_path, monkeypatch, target):
+@pytest.mark.parametrize("revoke", [True, False])
+def test_proxy_rejects_changes_after_election_is_closed(tmp_path, monkeypatch, revoke):
     store = Store(str(tmp_path / "elections.json"))
     election = _election(store, status="closed")
     election.ballots = {"100": "Alpha", "200": "Alpha"}
@@ -191,7 +211,10 @@ def test_proxy_rejects_changes_after_election_is_closed(tmp_path, monkeypatch, t
 
     tally_before = bot.tally(election)
     interaction = _interaction(200)
-    asyncio.run(bot.proxy.callback(interaction, election.id, target))
+    if revoke:
+        asyncio.run(bot.revoke_proxy.callback(interaction, election.id))
+    else:
+        asyncio.run(bot.proxy.callback(interaction, election.id, _member(300)))
 
     interaction.response.send_message.assert_awaited_once_with(
         "This election is closed.", ephemeral=True
@@ -547,11 +570,11 @@ def test_proxy_command_rejects_self_and_cycles(tmp_path, monkeypatch):
     election = _election(store)
     monkeypatch.setattr(bot, "store", store)
 
-    asyncio.run(bot.proxy.callback(_interaction(100), election.id, "100"))
+    asyncio.run(bot.proxy.callback(_interaction(100), election.id, _member(100)))
     assert election.procurations == {}
 
-    asyncio.run(bot.proxy.callback(_interaction(100), election.id, "200"))
-    asyncio.run(bot.proxy.callback(_interaction(200), election.id, "100"))
+    asyncio.run(bot.proxy.callback(_interaction(100), election.id, _member(200)))
+    asyncio.run(bot.proxy.callback(_interaction(200), election.id, _member(100)))
 
     assert election.procurations == {"100": "200"}
 
@@ -565,59 +588,22 @@ def test_proxy_command_rejects_self_and_cycles(tmp_path, monkeypatch):
     assert "Only the creator" in regular_voter.response.send_message.await_args.args[0]
 
 
-def test_proxy_validates_guild_membership(tmp_path, monkeypatch):
-    """Test that proxy targets must be guild members when creating a new proxy."""
+def test_proxy_rejects_people_who_are_not_members(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
     election = _election(store)
     monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+    # Discord sends a User rather than a Member for someone outside the server.
+    outsider = MagicMock(spec=discord.User)
+    outsider.id = 300
+    outsider.bot = False
 
-    # Set up a guild with members on the interaction
-    guild = MagicMock()
-    guild.get_member = lambda mid: (
-        SimpleNamespace(display_name="MemberUser", bot=False) if mid == 200 else None
-    )
-    guild.fetch_member = AsyncMock(
-        side_effect=discord.NotFound(MagicMock(status=404, reason="Not Found"), "Unknown Member")
-    )
-    # User 100 is in the guild (member 200), user 300 is NOT in the guild
-    interaction_in_guild = _interaction(100)
-    interaction_in_guild.guild = guild
-    interaction_not_in_guild = _interaction(100)
-    interaction_not_in_guild.guild = guild
+    asyncio.run(bot.proxy.callback(interaction, election.id, outsider))
 
-    # Target 200 IS a member of the guild - should succeed
-    asyncio.run(bot.proxy.callback(interaction_in_guild, election.id, "200"))
-    assert election.procurations == {"100": "200"}
-
-    # Reset election
-    election.procurations = {}
-
-    # Target 300 is NOT a member of the guild - should fail
-    asyncio.run(bot.proxy.callback(interaction_not_in_guild, election.id, "300"))
     assert election.procurations == {}
-
-    # Error message should mention the guild membership
-    interaction_not_in_guild.response.send_message.assert_awaited_once_with(
+    interaction.response.send_message.assert_awaited_once_with(
         "That user is not a member of this server.", ephemeral=True
     )
-
-
-def test_proxy_ignores_leading_zeros_in_user_ids(tmp_path, monkeypatch):
-    store = Store(str(tmp_path / "elections.json"))
-    election = _election(store)
-    monkeypatch.setattr(bot, "store", store)
-
-    asyncio.run(bot.proxy.callback(_interaction(10), election.id, "010"))
-    assert election.procurations == {}
-
-    asyncio.run(bot.proxy.callback(_interaction(10), election.id, "020"))
-    assert election.procurations == {"10": "20"}
-
-    asyncio.run(bot.proxy.callback(_interaction(20), election.id, "010"))
-    assert election.procurations == {"10": "20"}
-
-    asyncio.run(bot.proxy.callback(_interaction(10), election.id, "00"))
-    assert election.procurations == {}
 
 
 @pytest.mark.parametrize(
@@ -633,51 +619,114 @@ def test_proxy_rejects_bots(tmp_path, monkeypatch, language, expected):
     election = _election(store)
     monkeypatch.setattr(bot, "store", store)
     interaction = _interaction(100)
-    interaction.guild.get_member = lambda _: SimpleNamespace(bot=True)
 
-    asyncio.run(bot.proxy.callback(interaction, election.id, "200"))
+    asyncio.run(bot.proxy.callback(interaction, election.id, _member(200, bot=True)))
 
     assert election.procurations == {}
     interaction.response.send_message.assert_awaited_once_with(expected, ephemeral=True)
 
 
-def test_proxy_reports_a_failed_member_lookup(tmp_path, monkeypatch):
+def test_proxy_holder_is_told_by_direct_message(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, message_id=77)
+    monkeypatch.setattr(bot, "store", store)
+
+    given = _interaction(100)
+    asyncio.run(bot.proxy.callback(given, election.id, _member(200)))
+
+    assert Store(store.path).get(election.id).procurations == {"100": "200"}
+    (text,) = given.direct_messages[200]
+    assert text == (
+        "User 100 gave you their proxy for the poll **Feature test**. "
+        "Press **Vote** on the poll to cast their ballot.\n"
+        "https://discord.com/channels/1/10/77"
+    )
+    reply = given.followup.send.await_args
+    assert reply.args == ("Your proxy has been given to user <@200>.",)
+    assert reply.kwargs["ephemeral"] is True
+    given.client.get_channel.assert_not_called()
+
+    changed = _interaction(100)
+    asyncio.run(bot.proxy.callback(changed, election.id, _member(300)))
+    assert "took back their proxy" in changed.direct_messages[200][0]
+    assert "gave you their proxy" in changed.direct_messages[300][0]
+
+    revoked = _interaction(100)
+    asyncio.run(bot.revoke_proxy.callback(revoked, election.id))
+    assert Store(store.path).get(election.id).procurations == {}
+    assert revoked.direct_messages == {
+        300: [
+            "User 100 took back their proxy for the poll **Feature test**. "
+            "You no longer vote for them.\nhttps://discord.com/channels/1/10/77"
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("language", "warning"),
+    [
+        ("en", "<@200> could not be told by direct message. Please tell them yourself."),
+        (
+            "fr",
+            "<@200> n'a pas pu être prévenu par message privé. Prévenez cette personne vous-même.",
+        ),
+    ],
+)
+def test_giver_is_told_when_the_direct_message_fails(tmp_path, monkeypatch, language, warning):
+    store = Store(str(tmp_path / "elections.json"))
+    asyncio.run(store.set_guild_setting(1, "language", language))
     election = _election(store)
     monkeypatch.setattr(bot, "store", store)
-    interaction = _interaction(100)
-    interaction.guild.get_member = lambda _: None
-    interaction.guild.fetch_member = AsyncMock(
-        side_effect=discord.HTTPException(MagicMock(status=500, reason="Error"), "Error")
-    )
 
-    asyncio.run(bot.proxy.callback(interaction, election.id, "200"))
+    for change in (
+        lambda i: bot.proxy.callback(i, election.id, _member(200)),
+        lambda i: bot.revoke_proxy.callback(i, election.id),
+    ):
+        interaction = _interaction(100)
+        interaction.refusing_direct_messages.add(200)
+        asyncio.run(change(interaction))
+        assert interaction.followup.send.await_args.args[0].splitlines()[1:] == [warning]
 
     assert election.procurations == {}
-    interaction.response.send_message.assert_awaited_once_with(
-        "Discord did not respond. Please try again.", ephemeral=True
-    )
 
 
-def test_proxy_is_not_changed_if_the_poll_closes_during_the_member_lookup(tmp_path, monkeypatch):
+def test_revoking_without_a_proxy_notifies_nobody(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
     election = _election(store)
-    election.procurations = {"100": "300"}
     monkeypatch.setattr(bot, "store", store)
     interaction = _interaction(100)
-    interaction.guild.get_member = lambda _: None
 
-    async def close_during_lookup(_):
-        election.status = "closed"
-        return SimpleNamespace(bot=False)
+    asyncio.run(bot.revoke_proxy.callback(interaction, election.id))
 
-    interaction.guild.fetch_member = close_during_lookup
-    asyncio.run(bot.proxy.callback(interaction, election.id, "200"))
-
-    assert election.procurations == {"100": "300"}
+    assert interaction.direct_messages == {}
     interaction.response.send_message.assert_awaited_once_with(
-        "This election is closed.", ephemeral=True
+        "You don't have an active proxy.", ephemeral=True
     )
+
+
+def test_proxy_ballot_picker_shows_which_ballots_are_still_to_cast(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    election.procurations = {"200": "100", "201": "100", "202": "100"}
+    election.proxy_ballots = {"100": {"201": "Alpha"}}
+    # A ballot the giver cast before giving their proxy is not the holder's to know about.
+    election.ballots = {"202": "Beta"}
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+
+    asyncio.run(bot.VoteButton(election.id).callback(interaction))
+
+    reply = interaction.followup.send.await_args
+    assert reply.args[0].splitlines() == [
+        "Choose a ballot to cast",
+        "Proxy ballots you have not cast yet: 2",
+    ]
+    assert [option.description for option in reply.kwargs["view"].select.options] == [
+        None,
+        "Not cast yet",
+        "Already cast",
+        "Not cast yet",
+    ]
 
 
 def test_proxy_voter_can_review_delegated_ballot_and_must_revoke_before_voting(

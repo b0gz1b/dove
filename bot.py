@@ -793,6 +793,91 @@ async def _display_name(guild: discord.Guild | None, user_id: str) -> str:
     return member.display_name
 
 
+# ---- proxies ----------------------------------------------------------------
+def _poll_link(e: Election) -> str:
+    link = f"https://discord.com/channels/{e.guild_id}/{e.channel_id}"
+    return f"{link}/{e.message_id}" if e.message_id else link
+
+
+async def _send_dm(client: discord.Client, e: Election, user_id: str, text: str) -> bool:
+    """Send a direct message about a poll. Return whether it was delivered."""
+    try:
+        channel = await client.create_dm(discord.Object(int(user_id)))
+        await channel.send(
+            f"{text}\n{_poll_link(e)}", allowed_mentions=discord.AllowedMentions.none()
+        )
+    except Exception as exc:  # e.g. direct messages refused; the change itself is already saved
+        log.warning("Couldn't send a proxy direct message for election %s: %s", e.id, exc)
+        return False
+    return True
+
+
+async def _change_proxy(
+    interaction: discord.Interaction,
+    e: Election,
+    holder: discord.User | discord.Member | None,
+):
+    """Give the user's proxy to `holder`, or revoke it if None, then tell the holders."""
+    giver_id = str(interaction.user.id)
+    try:
+        if holder is None:
+            previous = services.revoke_proxy(e, giver_id)
+        else:
+            previous = services.give_proxy(
+                e,
+                giver_id,
+                str(holder.id),
+                is_member=isinstance(holder, discord.Member),
+                is_bot=holder.bot,
+            )
+    except v.BallotError as err:
+        return await interaction.response.send_message(
+            i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
+        )
+    await store.save()
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    names = {
+        "giver": discord.utils.escape_markdown(interaction.user.display_name),
+        "title": discord.utils.escape_markdown(e.title),
+    }
+    messages = {}
+    if previous is not None:
+        messages[previous] = _t(
+            e.guild_id,
+            "{giver} took back their proxy for the poll **{title}**. You no longer vote for them.",
+            **names,
+        )
+    if holder is None:
+        lines = [_t(e.guild_id, "Your proxy has been revoked. Your vote is now your own again.")]
+    else:
+        messages[str(holder.id)] = _t(
+            e.guild_id,
+            "{giver} gave you their proxy for the poll **{title}**. "
+            "Press **Vote** on the poll to cast their ballot.",
+            **names,
+        )
+        lines = [
+            _t(
+                e.guild_id,
+                "Your proxy has been given to user {target}.",
+                target=f"<@{holder.id}>",
+            )
+        ]
+    for user_id, text in messages.items():
+        if not await _send_dm(interaction.client, e, user_id, text):
+            lines.append(
+                _t(
+                    e.guild_id,
+                    "{holder} could not be told by direct message. Please tell them yourself.",
+                    holder=f"<@{user_id}>",
+                )
+            )
+    await interaction.followup.send(
+        "\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+    )
+
+
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
 class ProxyBallotView(discord.ui.View):
     PAGE_SIZE = 24
@@ -847,6 +932,7 @@ class ProxyBallotView(discord.ui.View):
         self._set_page_options()
 
     def _set_page_options(self):
+        e = store.get(self.election_id)
         options = (
             [discord.SelectOption(label=_t(self.guild_id, "My own ballot"), value="self")]
             if self.page == 0 and self.include_own
@@ -858,6 +944,10 @@ class ProxyBallotView(discord.ui.View):
                     self.guild_id, "Ballot for {name}", name=self.giver_labels.get(giver, giver)
                 )[:100],
                 value=giver,
+                description=_t(
+                    self.guild_id,
+                    "Already cast" if services.proxy_ballot_is_cast(e, giver) else "Not cast yet",
+                ),
             )
             for giver in self._page_givers()
         )
@@ -950,7 +1040,15 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
             view = ProxyBallotView(e, givers, include_own=user_id not in e.procurations)
             await view.load_names(interaction.guild)
             await interaction.followup.send(
-                _t(e.guild_id, "Choose a ballot to cast"), view=view, ephemeral=True
+                _t(e.guild_id, "Choose a ballot to cast")
+                + "\n"
+                + _t(
+                    e.guild_id,
+                    "Proxy ballots you have not cast yet: {count}",
+                    count=sum(not services.proxy_ballot_is_cast(e, giver) for giver in givers),
+                ),
+                view=view,
+                ephemeral=True,
             )
             return
         current = e.ballots.get(user_id)
@@ -2042,66 +2140,35 @@ async def results(interaction: discord.Interaction, election_id: int, compare: b
 
 @election.command(
     name="proxy",
-    description="Delegate your vote or revoke a proxy / Déléguer votre vote ou révoquer une procuration",
+    description="Let someone else vote for you / Donner procuration à quelqu'un",
 )
 @app_commands.describe(
     election_id="The election number / Numéro indiqué dans le sondage",
-    target="Discord user ID to give your proxy to (0 to revoke it)",
+    target="Who votes for you / La personne qui votera à votre place",
 )
 async def proxy(
     interaction: discord.Interaction,
     election_id: int,
-    target: app_commands.Range[str, 1, 20],
+    # Discord sends a User for someone outside the server; with Member alone, discord.py would
+    # fail before we can explain why.
+    target: discord.User | discord.Member,
 ):
     e = await _get(interaction, election_id)
     if not e:
         return
-    if not e.is_open:
-        return await interaction.response.send_message(
-            _t(e.guild_id, "This election is closed."), ephemeral=True
-        )
-    user_id = str(interaction.user.id)
-    target = target.strip()
-    if not target.isdecimal():
-        return await interaction.response.send_message(
-            _t(e.guild_id, "Provide a numeric Discord user ID, or 0 to revoke your proxy."),
-            ephemeral=True,
-        )
-    target_id = int(target)
-    member = None
-    if target_id and target_id != interaction.user.id:
-        try:
-            member = interaction.guild.get_member(
-                target_id
-            ) or await interaction.guild.fetch_member(target_id)
-        except discord.NotFound:
-            pass
-        except discord.HTTPException:
-            return await interaction.response.send_message(
-                _t(e.guild_id, "Discord did not respond. Please try again."), ephemeral=True
-            )
-    try:
-        if target_id:
-            services.give_proxy(
-                e,
-                user_id,
-                str(target_id),
-                is_member=member is not None,
-                is_bot=member is not None and member.bot,
-            )
-        else:
-            services.revoke_proxy(e, user_id)
-    except v.BallotError as err:
-        return await interaction.response.send_message(
-            i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
-        )
-    await store.save()
-    await interaction.response.send_message(
-        _t(e.guild_id, "Your proxy has been given to user {target}.", target=f"<@{target_id}>")
-        if target_id
-        else _t(e.guild_id, "Your proxy has been revoked. Your vote is now your own again."),
-        ephemeral=True,
-    )
+    await _change_proxy(interaction, e, target)
+
+
+@election.command(
+    name="revoke_proxy",
+    description="Take back your proxy / Reprendre votre procuration",
+)
+@app_commands.describe(election_id="The election number / Numéro indiqué dans le sondage")
+async def revoke_proxy(interaction: discord.Interaction, election_id: int):
+    e = await _get(interaction, election_id)
+    if not e:
+        return
+    await _change_proxy(interaction, e, None)
 
 
 @election.command(
