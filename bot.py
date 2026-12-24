@@ -7,10 +7,12 @@ Run:  python bot.py        (needs DISCORD_TOKEN in the environment or a .env fil
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import json
 import os
 import secrets
+import signal
 import time
 
 import discord
@@ -1269,8 +1271,28 @@ async def close_election(bot: commands.Bot, e: Election):
 class BallotBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix=commands.when_mentioned, intents=discord.Intents.default())
+        self._shutdown_task: asyncio.Task | None = None
+
+    def _on_sigterm(self):
+        if self._shutdown_task is None:
+            self._shutdown_task = asyncio.create_task(self._shutdown())
+
+    async def _shutdown(self):
+        log.info("SIGTERM received, shutting down")
+        # Let polls being started or closed finish updating Discord.
+        # Stay under Docker's 10 s stop timeout.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 8
+        while any(lock.locked() for lock in _close_locks.values()) and loop.time() < deadline:
+            await asyncio.sleep(0.1)
+        # No await since the check above: auto_close can't start or close a poll we'd then cut off.
+        self.auto_close.cancel()
+        await self.close()
 
     async def setup_hook(self):
+        # Without a handler, the kernel ignores SIGTERM for PID 1 (the container's command).
+        with contextlib.suppress(NotImplementedError):  # not supported on Windows
+            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, self._on_sigterm)
         self.add_dynamic_items(
             VoteButton,
             MyBallotButton,
@@ -1309,9 +1331,11 @@ class BallotBot(commands.Bot):
         for e in store.open_elections():
             if e.status == "scheduled" and e.starts_at and e.starts_at <= now:
                 try:
-                    services.start_election(e, now=now)
-                    await store.save()
-                    await _refresh_poll_message(self, e)
+                    # Locked so that shutdown waits for it, like a closure.
+                    async with _close_locks.setdefault(e.id, asyncio.Lock()):
+                        services.start_election(e, now=now)
+                        await store.save()
+                        await _refresh_poll_message(self, e)
                 except Exception:
                     log.exception("scheduled start failed for %s", e.id)
             elif e.closes_at and e.closes_at <= now:
@@ -1813,9 +1837,10 @@ async def start(interaction: discord.Interaction, election_id: int):
                 f"❌ {i18n.ballot_error(err, i18n.language_for(store, e.guild_id))}",
                 ephemeral=True,
             )
-        await interaction.response.defer(ephemeral=True)
-        await store.save()
-        await _refresh_poll_message(interaction.client, e)
+        async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
+            await interaction.response.defer(ephemeral=True)
+            await store.save()
+            await _refresh_poll_message(interaction.client, e)
         return await interaction.followup.send(
             _t(e.guild_id, "Voting has started."), ephemeral=True
         )
@@ -1839,20 +1864,21 @@ async def start(interaction: discord.Interaction, election_id: int):
         return await interaction.response.send_message(
             f"❌ {i18n.ballot_error(err, i18n.language_for(store, e.guild_id))}", ephemeral=True
         )
-    await interaction.response.defer(ephemeral=True)
-    # Wipe proposition messages from the chat, but keep data in memory
-    for msg_id in e.proposal_message_ids:
-        try:
-            channel = interaction.client.get_channel(
-                e.channel_id
-            ) or await interaction.client.fetch_channel(e.channel_id)
-            msg = await channel.fetch_message(msg_id)
-            await msg.delete()
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            pass  # Message already deleted or inaccessible
-    e.proposal_message_ids = []
-    await store.save()
-    await _refresh_poll_message(interaction.client, e)
+    async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
+        await interaction.response.defer(ephemeral=True)
+        # Wipe proposition messages from the chat, but keep data in memory
+        for msg_id in e.proposal_message_ids:
+            try:
+                channel = interaction.client.get_channel(
+                    e.channel_id
+                ) or await interaction.client.fetch_channel(e.channel_id)
+                msg = await channel.fetch_message(msg_id)
+                await msg.delete()
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                pass  # Message already deleted or inaccessible
+        e.proposal_message_ids = []
+        await store.save()
+        await _refresh_poll_message(interaction.client, e)
     await interaction.followup.send(_t(e.guild_id, "Voting has started."), ephemeral=True)
 
 
