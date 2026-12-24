@@ -23,7 +23,7 @@ body:
     id: method
     attributes:
       label: Voting method and settings
-      description: For example, the method name, the number of winners, or whether the poll is anonymous.
+      description: For example, "k-Approval, k = 2" or "Range voting, max_grade = 5".
   - type: textarea
     id: ballots
     attributes:
