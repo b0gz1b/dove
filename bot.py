@@ -19,6 +19,7 @@ import signal
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import aiohttp
 import discord
@@ -36,11 +37,16 @@ COLOR = 0x23395B
 GOLD = 0xB08D57
 GREY = 0x697586
 
+# Written once the bot is ready, for the container's health check.
+READY_FILE = os.environ.get("BALLOTBOT_READY_FILE")
+
 if __name__ == "__main__":  # before the settings below are read; tests must not load it
     with contextlib.suppress(ImportError):
         from dotenv import load_dotenv
 
         load_dotenv()
+    if READY_FILE:  # a restarted container keeps the file of its previous run
+        Path(READY_FILE).unlink(missing_ok=True)
     logging.basicConfig(level=logging.INFO)  # now, to show the warnings of the store below
 
 store = Store(os.environ.get("BALLOTBOT_DB", "elections.json"))
@@ -2167,6 +2173,8 @@ class BallotBot(commands.Bot):
         # Servers may have removed or invited the bot while it was off.
         services.note_present_guilds(store, {guild.id for guild in self.guilds}, time.time())
         await store.save()
+        if READY_FILE:
+            Path(READY_FILE).touch()
 
     async def on_guild_join(self, guild: discord.Guild):
         services.note_guild(store, guild.id, None)

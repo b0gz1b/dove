@@ -127,9 +127,9 @@ cd /opt/appdata/compose
 docker compose up -d
 ```
 
-Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
+Pour mettre à jour, lancez `docker compose pull && docker compose up -d --wait` : la commande échoue si le bot n'est pas prêt. Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
 
-**Revenir à une version précédente** est possible, mais seulement vers une version sortie après la 0.1.0. Sauvegardez d'abord la base. La version précédente garde les informations enregistrées qu'elle ne connaît pas, mais elle les ignore : les réglages plus récents d'un sondage n'ont pas d'effet, `/privacy` ne les prend pas en compte, et un sondage qui utilise une méthode de vote ou des règles de dépouillement plus récentes peut ne pas fonctionner ou être compté autrement. La version 0.1.0 peut ne pas démarrer avec une base utilisée par une version ultérieure : restaurez plutôt une sauvegarde faite avec la 0.1.0.
+**Revenir à une version précédente** est possible, mais seulement vers une version sortie après la 0.1.0. [Sauvegardez d'abord la base](#données-et-confidentialité). La version précédente garde les informations enregistrées qu'elle ne connaît pas, mais elle les ignore : les réglages plus récents d'un sondage n'ont pas d'effet, `/privacy` ne les prend pas en compte, et un sondage qui utilise une méthode de vote ou des règles de dépouillement plus récentes peut ne pas fonctionner ou être compté autrement. La version 0.1.0 peut ne pas démarrer avec une base utilisée par une version ultérieure : restaurez plutôt une sauvegarde faite avec la 0.1.0.
 
 ### Déploiement continu
 
@@ -138,15 +138,22 @@ Le [workflow de publication](.github/workflows/release.yml) lance les vérificat
 - un push sur `main`, ou un lancement manuel sur `main`, publie `latest`, que le serveur de production **déploie ensuite de lui-même** ;
 - un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub, sans déplacer `latest`. Vérifiez que son exécution est allée au bout : une fusion au même moment peut annuler ses tests sur Discord, et rien n'est alors publié. Dans ce cas, relancez-la.
 
-GitHub n'a aucun accès au serveur. Un timer systemd y cherche une nouvelle image toutes les 5 minutes et redémarre le bot quand il y en a une. Une fois les répertoires et le fichier `.env` préparés comme ci-dessus, installez-le depuis une copie de ce dépôt :
+GitHub n'a aucun accès au serveur. Un timer systemd y cherche une nouvelle image toutes les 5 minutes et met à jour le bot quand il y en a une. Une fois les répertoires et le fichier `.env` préparés comme ci-dessus, installez-le depuis une copie de ce dépôt :
 
 ```bash
-sudo cp deploy/dove-update.* /etc/systemd/system/
+sudo install -m 0755 deploy/dove-update.sh /usr/local/sbin/dove-update
+sudo cp deploy/dove-update.service deploy/dove-update.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now dove-update.timer
 ```
 
-`journalctl -u dove-update` montre ce qu'il a fait. Pour revenir à une ancienne version, lisez [ce qu'il faut savoir](#avec-docker), puis indiquez `DOVE_IMAGE` dans `.env` : le timer s'y tient. Les changements de `compose.yaml` et des fichiers de `deploy/` doivent être copiés à la main sur le serveur. N'enregistrez pas de runner auto-hébergé sur ce dépôt : il est public, et une pull request pourrait exécuter du code sur cette machine.
+Avant chaque mise à jour, il copie la base dans `/opt/appdata/dove/backups`. Il garde les 3 dernières copies, et aucune de plus de 7 jours. Si la copie échoue, le bot n'est pas mis à jour. Les versions jusqu'à la 0.1.1 ne savent pas faire de copie : pour passer de l'une à l'autre, lancez `docker compose up -d` à la main.
+
+Après une mise à jour, il attend jusqu'à 2 minutes que le bot se connecte à Discord. Si le bot n'y arrive pas, `systemctl status dove-update` montre un échec, et rien ne revient en arrière tout seul. `journalctl -u dove-update` montre ce qui a été fait, avec le commit de la version d'avant et de celle d'après.
+
+**Pour revenir à une ancienne version**, lisez [ce qu'il faut savoir](#avec-docker), puis indiquez dans `.env`, avec `DOVE_IMAGE`, une release ou n'importe quelle image de `main`, par exemple `ghcr.io/b0gz1b/dove:sha-<commit complet>`. Le timer s'y tient jusqu'à ce que vous retiriez la ligne. Les images de `main` jusqu'à la 0.1.1 n'ont pas de tag `sha-`.
+
+Les changements de `compose.yaml` et des fichiers de `deploy/` doivent être copiés à la main sur le serveur. N'enregistrez pas de runner auto-hébergé sur ce dépôt : il est public, et une pull request pourrait exécuter du code sur cette machine.
 
 Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
 
@@ -155,7 +162,7 @@ Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_I
 Les sondages, identifiants des votants, bulletins, propositions et procurations sont enregistrés sans chiffrement dans une base SQLite.
 
 - **Données effacées :** ce qui est supprimé est écrasé dans le fichier. Si vous utilisiez une version plus ancienne depuis les sources, arrêtez le bot et lancez une fois `sqlite3 elections.json VACUUM` pour nettoyer ce qui restait.
-- **Sauvegardes :** la base utilise le mode WAL. Sauvegardez-la avec un outil compatible SQLite, ou arrêtez le bot et copiez le fichier avec ses fichiers `-wal` et `-shm`.
+- **Sauvegardes :** la base utilise le mode WAL. Avec Docker, lancez `docker compose exec dove python backup.py`, et depuis les sources `python backup.py` : une copie est enregistrée dans `backups/`, à côté de la base, et les copies au-delà des 3 dernières ou de plus de 7 jours sont supprimées. Vous pouvez aussi arrêter le bot et copier le fichier avec ses fichiers `-wal` et `-shm`. Les copies contiennent des bulletins et des identités, y compris ceux effacés depuis.
 - **Sondages endommagés :** un sondage illisible au démarrage du bot est ignoré, et son numéro est inscrit dans le journal. Ses données restent dans le fichier, hors de portée des commandes et de la suppression automatique : `/privacy` et `/settings retention` ne les prennent pas en compte. Réparez-le ou restaurez une sauvegarde.
 - **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
 - **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.

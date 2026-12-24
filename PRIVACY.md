@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.6 — **Date d'entrée en vigueur :** 24 décembre 2026
+**Version :** 1.7 — **Date d'entrée en vigueur :** 25 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -42,7 +42,7 @@ Les données sont accessibles à l'exploitant et aux personnes autorisées à ad
 
 ### Conservation et sécurité — état actuel à vérifier
 
-Par défaut, les sondages clos ou annulés restent dans la base SQLite. `/settings retention` les supprime automatiquement, avec leurs bulletins, un nombre de jours donné après leur fin ; `/election delete` supprime un sondage terminé. Lorsque le bot est retiré d'un serveur, tous les sondages de ce serveur sont supprimés après 30 jours, sauf s'il y est réinvité entre-temps. Un sondage endommagé que le bot ne peut pas lire au démarrage reste dans la base : ces suppressions et les commandes `/privacy` ne l'atteignent pas tant que l'exploitant ne l'a pas réparé, et celui-ci doit traiter lui-même les demandes qui le concernent. Les fichiers WAL/SHM et les copies de sauvegarde peuvent également contenir des données et subsister selon la configuration de l'hébergeur. **Avant le déploiement, le responsable doit fixer une durée de conservation justifiée, l'appliquer aux données actives et aux sauvegardes, et documenter la procédure d'effacement.**
+Par défaut, les sondages clos ou annulés restent dans la base SQLite. `/settings retention` les supprime automatiquement, avec leurs bulletins, un nombre de jours donné après leur fin ; `/election delete` supprime un sondage terminé. Lorsque le bot est retiré d'un serveur, tous les sondages de ce serveur sont supprimés après 30 jours, sauf s'il y est réinvité entre-temps. Un sondage endommagé que le bot ne peut pas lire au démarrage reste dans la base : ces suppressions et les commandes `/privacy` ne l'atteignent pas tant que l'exploitant ne l'a pas réparé, et celui-ci doit traiter lui-même les demandes qui le concernent. Avant chaque mise à jour automatique, DOVE copie toute la base sur le même serveur : les 3 dernières copies sont gardées, et aucune plus de 7 jours. Ce qui est supprimé ou effacé de la base reste donc dans ces copies jusqu'à 7 jours. Les fichiers WAL/SHM et les autres sauvegardes de l'hébergeur peuvent également contenir des données et subsister selon la configuration de l'hébergeur. **Avant le déploiement, le responsable doit fixer une durée de conservation justifiée, l'appliquer aux données actives et aux sauvegardes, et documenter la procédure d'effacement.**
 
 ### Droits des personnes
 
@@ -60,7 +60,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.6 — **Effective date:** 24 December 2026
+**Version:** 1.7 — **Effective date:** 25 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -100,7 +100,7 @@ Data is accessible to the operator and people authorized to administer the host,
 
 ### Retention and security — current behavior to review
 
-By default, closed or cancelled polls remain in the SQLite database. `/settings retention` deletes them automatically, with their ballots, a given number of days after they end; `/election delete` deletes one finished poll. When the bot is removed from a server, all of that server's polls are deleted after 30 days, unless it is invited back first. A damaged poll that the bot can't read when it starts stays in the database: these deletions and the `/privacy` commands don't reach it until the operator repairs it, and the operator must handle requests about it. WAL/SHM files and backups may also contain data and retain it according to the host configuration. **Before deployment, the controller must set a justified retention period, apply it to active data and backups, and document an erasure process.**
+By default, closed or cancelled polls remain in the SQLite database. `/settings retention` deletes them automatically, with their ballots, a given number of days after they end; `/election delete` deletes one finished poll. When the bot is removed from a server, all of that server's polls are deleted after 30 days, unless it is invited back first. A damaged poll that the bot can't read when it starts stays in the database: these deletions and the `/privacy` commands don't reach it until the operator repairs it, and the operator must handle requests about it. Before each automatic update, DOVE copies the whole database on the same host: the last 3 copies are kept, and none for more than 7 days. What is deleted or erased from the database therefore stays in these copies for up to 7 days. WAL/SHM files and the host's other backups may also contain data and retain it according to the host configuration. **Before deployment, the controller must set a justified retention period, apply it to active data and backups, and document an erasure process.**
 
 ### Individual rights
 

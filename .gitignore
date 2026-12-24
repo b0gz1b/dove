@@ -17,3 +17,4 @@ elections.json-*
 .claude/worktrees/
 .claude/agent-memory/
 .worktrees/
+backups/
