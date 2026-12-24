@@ -311,3 +311,15 @@ def test_revoke_proxy_returns_the_holder_and_drops_their_ballot():
     assert poll.proxy_ballots == {}
     with pytest.raises(voting.BallotError, match="You don't have an active proxy."):
         services.revoke_proxy(poll, "100")
+
+
+def test_proxies_cannot_change_once_the_poll_is_closed():
+    poll = _poll(status="closed", procurations={"100": "200"})
+
+    with pytest.raises(voting.BallotError, match="This election is closed.") as error:
+        services.give_proxy(poll, "100", "300")
+    with pytest.raises(voting.BallotError, match="This election is closed."):
+        services.revoke_proxy(poll, "100")
+
+    assert poll.procurations == {"100": "200"}
+    assert i18n.ballot_error(error.value, "fr") == "Ce sondage est clôturé."

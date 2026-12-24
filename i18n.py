@@ -227,6 +227,7 @@ def ballot_error(error: Exception, language: str) -> str:
         **{
             key: _FR[key]
             for key in (
+                "This election is closed.",
                 "You cannot give your proxy to yourself.",
                 "That user is not a member of this server.",
                 "You cannot give your proxy to a bot.",

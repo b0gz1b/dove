@@ -170,6 +170,11 @@ def _drop_proxy(election: Election, giver_id: str) -> str | None:
     return holder
 
 
+def check_proxies_can_change(election: Election) -> None:
+    if not election.is_open:
+        raise v.BallotError("This election is closed.")
+
+
 def give_proxy(
     election: Election,
     giver_id: str,
@@ -179,6 +184,7 @@ def give_proxy(
     is_bot: bool = False,
 ) -> str | None:
     """Give a voter's proxy to someone. Return the previous holder, if there was one."""
+    check_proxies_can_change(election)
     if holder_id == giver_id:
         raise v.BallotError("You cannot give your proxy to yourself.")
     if not is_member:
@@ -199,6 +205,7 @@ def give_proxy(
 
 def revoke_proxy(election: Election, giver_id: str) -> str:
     """Take back a voter's proxy. Return the person who held it."""
+    check_proxies_can_change(election)
     if giver_id not in election.procurations:
         raise v.BallotError("You don't have an active proxy.")
     return _drop_proxy(election, giver_id)

@@ -604,6 +604,27 @@ def test_proxy_reports_a_failed_member_lookup(tmp_path, monkeypatch):
     )
 
 
+def test_proxy_is_not_changed_if_the_poll_closes_during_the_member_lookup(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    election.procurations = {"100": "300"}
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+    interaction.guild.get_member = lambda _: None
+
+    async def close_during_lookup(_):
+        election.status = "closed"
+        return SimpleNamespace(bot=False)
+
+    interaction.guild.fetch_member = close_during_lookup
+    asyncio.run(bot.proxy.callback(interaction, election.id, "200"))
+
+    assert election.procurations == {"100": "300"}
+    interaction.response.send_message.assert_awaited_once_with(
+        "This election is closed.", ephemeral=True
+    )
+
+
 def test_proxy_voter_can_review_delegated_ballot_and_must_revoke_before_voting(
     tmp_path, monkeypatch
 ):
