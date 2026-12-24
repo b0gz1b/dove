@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import io
 import logging
 import json
@@ -16,6 +17,7 @@ import os
 import secrets
 import signal
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import aiohttp
 import discord
@@ -42,6 +44,9 @@ if __name__ == "__main__":  # before the settings below are read; tests must not
 store = Store(os.environ.get("BALLOTBOT_DB", "elections.json"))
 _option_approval_locks: dict[int, asyncio.Lock] = {}
 _close_locks: dict[int, asyncio.Lock] = {}
+# Counting can take seconds. Each server gets one thread at most, so it can't hold up the others.
+_count_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="count")
+_count_locks: dict[int, asyncio.Lock] = {}
 # When to try posting a closed poll's results again. Lost on restart: retried at once.
 _publish_retry_at: dict[int, float] = {}
 PUBLISH_RETRY_PERIOD = 24 * 3600
@@ -688,10 +693,20 @@ async def _save_ballot(
         return False
     user_id = str(interaction.user.id)
     if ballot_owner is not None:
+        refusal = await _proxy_giver_refusal(interaction, e, ballot_owner)
+        # Asking Discord takes time: the poll may have closed since.
+        if not e.is_open:
+            await interaction.response.send_message(_not_open_text(e), ephemeral=True)
+            return False
         if e.procurations.get(ballot_owner) != user_id:
             await interaction.response.send_message(
                 _t(e.guild_id, "You no longer have this person's proxy."),
                 ephemeral=True,
+            )
+            return False
+        if refusal:
+            await interaction.response.send_message(
+                refusal, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
             )
             return False
         e.proxy_ballots.setdefault(user_id, {})[ballot_owner] = data
@@ -721,6 +736,7 @@ async def _save_ballot(
 
 def describe_ballot(e: Election, data) -> str:
     k = e.ballot_kind
+    data = v.in_poll_order(k, data, e.candidates)  # older ballots kept the order as typed
     if k in ("single", "veto"):
         return _t(
             e.guild_id, "Vote against: **{choice}**" if k == "veto" else "Vote: **{choice}**", choice=_md(data)
@@ -945,6 +961,56 @@ def _not_eligible_text(e: Election) -> str:
     )
 
 
+async def _proxy_giver_refusal(
+    interaction: discord.Interaction, e: Election, giver_id: str
+) -> str | None:
+    """Explain why a ballot can't be cast for someone, if they don't have the required role."""
+    if e.eligible_role_id is None:
+        return None
+    try:
+        # Not the cache: without the members intent, its roles can be out of date.
+        async with asyncio.timeout(2):  # Discord wants an answer within 3 seconds
+            giver = await interaction.guild.fetch_member(int(giver_id))
+    except discord.NotFound:  # they left the server
+        roles = []
+    except DISCORD_ERRORS as exc:
+        log.warning("Couldn't check a member's roles: %s", type(exc).__name__)
+        return _t(e.guild_id, "This person's roles couldn't be checked. Please try again.")
+    else:
+        roles = giver.roles
+    if any(role.id == e.eligible_role_id for role in roles):
+        return None
+    return _t(
+        e.guild_id,
+        "This person no longer has the role {role}, so you can't vote for them.",
+        role=f"<@&{e.eligible_role_id}>",
+    )
+
+
+async def _holder_can_see(
+    interaction: discord.Interaction, e: Election, holder: discord.Member
+) -> bool:
+    """Tell whether someone can see a poll. False if that can't be checked."""
+    try:
+        async with asyncio.timeout(2):  # Discord wants an answer within 3 seconds
+            channel = interaction.guild.get_channel_or_thread(
+                e.channel_id
+            ) or await interaction.guild.fetch_channel(e.channel_id)
+            permissions = channel.permissions_for(holder)
+            if not permissions.view_channel:
+                return False
+            # Reading the chat of a voice channel also takes the right to join it.
+            if isinstance(channel, discord.VoiceChannel | discord.StageChannel):
+                return permissions.connect
+            if isinstance(channel, discord.Thread) and channel.is_private():
+                if not permissions.manage_threads:
+                    await channel.fetch_member(holder.id)  # NotFound if not in the thread
+            return True
+    except DISCORD_ERRORS as exc:
+        log.info("Couldn't confirm that a proxy holder sees election %s: %s", e.id, exc)
+        return False
+
+
 async def _decline_proxy(interaction: discord.Interaction, e: Election, giver_id: str) -> str:
     """Decline a proxy and tell the voter who gave it. Return the answer to show."""
     services.decline_proxy(e, str(interaction.user.id), giver_id)
@@ -987,6 +1053,15 @@ async def _change_proxy(
     if holder is not None and not _is_eligible(interaction, e):
         return await interaction.response.send_message(
             _not_eligible_text(e), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
+    # The holder is told the title of the poll. give_proxy refuses bots and people who left.
+    if (
+        isinstance(holder, discord.Member)
+        and not holder.bot
+        and not await _holder_can_see(interaction, e, holder)
+    ):
+        return await interaction.response.send_message(
+            _t(e.guild_id, "This person can't see this poll."), ephemeral=True
         )
     limits = services.proxy_limits(store, e.guild_id)
     try:
@@ -1068,6 +1143,22 @@ async def _change_proxy(
 
 
 _notice_tasks: set[asyncio.Task] = set()
+# Closures and new attempts to post results, started by auto_close.
+_closing_tasks: set[asyncio.Task] = set()
+
+
+def _close_in_background(coroutine, failure: str, election_id: int):
+    """Close a poll or post its results without making other polls wait for the count."""
+
+    async def run():
+        try:
+            await coroutine
+        except Exception:
+            log.exception(failure, election_id)
+
+    task = asyncio.create_task(run())
+    _closing_tasks.add(task)
+    task.add_done_callback(_closing_tasks.discard)
 
 
 def _schedule_proxy_notices(client: discord.Client, e: Election):
@@ -1415,16 +1506,18 @@ class ProxyButton(
             return await interaction.response.send_message(
                 _t(interaction.guild_id, "Poll not found."), ephemeral=True
             )
-        if not _is_eligible(interaction, e):
+        user_id = str(interaction.user.id)
+        holder_id = e.procurations.get(user_id)
+        eligible = _is_eligible(interaction, e)
+        if not eligible and holder_id is None:
             return await interaction.response.send_message(
                 _not_eligible_text(e),
                 ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        user_id = str(interaction.user.id)
-        holder_id = e.procurations.get(user_id)
         max_revocations = services.proxy_limits(store, e.guild_id)["max_revocations"]
-        can_give = services.can_give_proxy(e, user_id, max_revocations)
+        # Someone who lost the role can still take their proxy back.
+        can_give = eligible and services.can_give_proxy(e, user_id, max_revocations)
         try:
             services.check_proxies_can_change(e)
             if holder_id is None:
@@ -1642,6 +1735,17 @@ def can_manage(interaction: discord.Interaction, e: Election) -> bool:
     return interaction.user.id == e.creator_id or bool(perms and perms.manage_guild)
 
 
+def _not_manager_text(e: Election) -> str:
+    return _t(
+        e.guild_id, "Only the poll creator or someone with **Manage Server** can do that."
+    )
+
+
+def _is_elsewhere(interaction: discord.Interaction, e: Election) -> bool:
+    """Tell whether a command is used outside the poll's channel, where others may not see it."""
+    return interaction.channel_id != e.channel_id
+
+
 async def _apply_option_review(
     interaction: discord.Interaction,
     e: Election,
@@ -1820,10 +1924,11 @@ def _ballots_to_count(e: Election, recompute: bool) -> tuple[list, int]:
     return ballots, v.CURRENT_RULES
 
 
-def tally(e: Election, *, recompute: bool = False) -> v.Outcome:
-    """Count a poll with its own rules, or with the current ones if `recompute`."""
+def _prepare_count(e: Election, recompute: bool):
+    """Return a function that counts a poll. It doesn't read the poll, so a thread can run it."""
     ballots, rules_version = _ballots_to_count(e, recompute)
-    return v.evaluate(
+    return functools.partial(
+        v.evaluate,
         e.rule_key,
         e.ballot_kind,
         ballots,
@@ -1832,6 +1937,32 @@ def tally(e: Election, *, recompute: bool = False) -> v.Outcome:
         seed=e.tie_break_seed,
         rules_version=rules_version,
     )
+
+
+def tally(e: Election, *, recompute: bool = False) -> v.Outcome:
+    """Count a poll with its own rules, or with the current ones if `recompute`."""
+    return _prepare_count(e, recompute)()
+
+
+async def _count_once(e: Election, key: str, prepare):
+    """Run a slow count of a closed poll in a thread, or return the result of the last time.
+
+    `prepare` returns the function to run. It is called here, not in the thread, so that the poll
+    can't change while it reads the ballots. The result is shared between callers, so they must not change it.
+    """
+    # A closure that couldn't be saved is undone, and the next one draws another seed.
+    key = (e.tie_break_seed, key)
+    async with _count_locks.setdefault(e.guild_id, asyncio.Lock()):
+        if key not in e._counts:
+            e._counts[key] = await asyncio.get_running_loop().run_in_executor(
+                _count_threads, prepare()
+            )
+        return e._counts[key]
+
+
+async def count_closed(e: Election, *, recompute: bool = False) -> v.Outcome:
+    """Count a closed poll without blocking the bot. See `tally`."""
+    return await _count_once(e, f"result:{recompute}", lambda: _prepare_count(e, recompute))
 
 
 async def close_election(bot: commands.Bot, e: Election):
@@ -1856,7 +1987,7 @@ async def close_election(bot: commands.Bot, e: Election):
 async def _announce_results(bot: commands.Bot, e: Election):
     """Update a closed poll's message and post its results. Never raises: the poll is closed."""
     try:
-        outcome = await asyncio.to_thread(tally, e)
+        outcome = await count_closed(e)
         await _refresh_poll_message(bot, e)
         await _publish_results(bot, e, outcome)
     except Exception:
@@ -1926,7 +2057,7 @@ class BallotBot(commands.Bot):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 8
         while (
-            _notice_tasks or any(lock.locked() for lock in _close_locks.values())
+            _notice_tasks or _closing_tasks or any(lock.locked() for lock in _close_locks.values())
         ) and loop.time() < deadline:
             await asyncio.sleep(0.1)
         # No await since the check above: auto_close can't start or close a poll we'd then cut off.
@@ -1999,20 +2130,16 @@ class BallotBot(commands.Bot):
                 except Exception:
                     log.exception("scheduled start failed for %s", e.id)
             elif e.closes_at and e.closes_at <= now:
-                try:
-                    await close_election(self, e)
-                except Exception:
-                    log.exception("auto-close failed for %s", e.id)
+                _close_in_background(close_election(self, e), "auto-close failed for %s", e.id)
             elif services.reminder_is_due(e, now):
                 try:
                     await _send_reminder(self, e)
                 except Exception:
                     log.exception("reminder failed for %s", e.id)
         for e in store.unpublished_elections():
-            try:
-                await _retry_results(self, e)
-            except Exception:
-                log.exception("publishing results failed for %s", e.id)
+            _close_in_background(
+                _retry_results(self, e), "publishing results failed for %s", e.id
+            )
         try:
             expired = services.expired_elections(store, now)
             if expired:
@@ -2020,6 +2147,9 @@ class BallotBot(commands.Bot):
                 log.info("Deleted %d polls past their retention period", len(expired))
         except Exception:
             log.exception("deleting expired polls failed")
+        if _closing_tasks:
+            # The slow ones go on by themselves, so that they don't delay the other polls.
+            await asyncio.wait(_closing_tasks, timeout=10)
 
     @auto_close.before_loop
     async def _wait(self):
@@ -2395,6 +2525,9 @@ async def reject_option(
     e = await _get(interaction, election_id)
     if not e:
         return
+    # Before anything else: any other answer would tell who made a suggestion.
+    if not can_manage(interaction, e):
+        return await interaction.response.send_message(_not_manager_text(e), ephemeral=True)
     await interaction.response.defer(ephemeral=True)
     if (submission_id is not None) + (member is not None) + everything != 1:
         return await interaction.followup.send(
@@ -2498,7 +2631,9 @@ async def option_info(interaction: discord.Interaction, election_id: int, option
         )
     embed = discord.Embed(title=_md(option), description=_md(description), color=COLOR)
     await interaction.response.send_message(
-        embed=embed, allowed_mentions=discord.AllowedMentions.none()
+        embed=embed,
+        ephemeral=_is_elsewhere(interaction, e),
+        allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
@@ -2634,10 +2769,14 @@ def _can_see_channel(interaction: discord.Interaction, channel) -> bool | None:
         return None
     if not permissions.view_channel:
         return False
+    # Reading the chat of a voice channel also takes the right to join it.
+    if isinstance(channel, discord.VoiceChannel | discord.StageChannel) and not permissions.connect:
+        return False
     if isinstance(channel, discord.Thread) and channel.is_private():
         if permissions.manage_threads:
             return True
-        return any(member.id == interaction.user.id for member in channel.members) or None
+        # Not channel.members: without the members intent, it can keep people who left.
+        return None
     return True
 
 
@@ -2779,7 +2918,10 @@ async def _send_reminder(bot: commands.Bot, e: Election):
 
 
 class ConfirmView(discord.ui.View):
-    """Ask before doing something that can't be undone."""
+    """Ask before doing something that can't be undone.
+
+    `action` must check the person's rights again: they can change before the click.
+    """
 
     def __init__(self, guild_id: int, label: str, action):
         super().__init__(timeout=300)
@@ -2833,6 +2975,8 @@ async def cancel(interaction: discord.Interaction, election_id: int):
         return await interaction.response.send_message(_not_open_text(e), ephemeral=True)
 
     async def action(click: discord.Interaction) -> str:
+        if not can_manage(click, e):
+            return _not_manager_text(e)
         await cancel_election(click.client, e)
         return _t(e.guild_id, "Poll cancelled.")
 
@@ -2867,6 +3011,8 @@ async def delete(interaction: discord.Interaction, election_id: int):
         )
 
     async def action(click: discord.Interaction) -> str:
+        if not can_manage(click, e):
+            return _not_manager_text(e)
         await _delete_elections(e)
         return _t(e.guild_id, "Poll deleted.")
 
@@ -2928,12 +3074,14 @@ async def results(
             _t(e.guild_id, "Results appear when the poll closes."),
             ephemeral=True,
         )
-    await interaction.response.defer()
-    outcome = await asyncio.to_thread(tally, e, recompute=recompute)
+    # The people who run the poll can publish its results anywhere.
+    private = _is_elsewhere(interaction, e) and not can_manage(interaction, e)
+    await interaction.response.defer(ephemeral=private)
+    outcome = await count_closed(e, recompute=recompute)
     for result_page in _result_pages(
         results_embed(e, outcome, recompute=recompute), e.guild_id
     ):
-        await interaction.followup.send(embed=result_page)
+        await interaction.followup.send(embed=result_page, ephemeral=private)
     if compare:
         ballots, rules_version = _ballots_to_count(e, recompute)
         if not ballots:
@@ -2950,16 +3098,20 @@ async def results(
                 color=GREY,
             )
         else:
-            res = await asyncio.to_thread(
-                v.compare_rankings,
-                ballots,
-                e.candidates,
-                seed=e.tie_break_seed,
-                rules_version=rules_version,
+            res = await _count_once(
+                e,
+                f"compare:{recompute}",
+                lambda: functools.partial(
+                    v.compare_rankings,
+                    ballots,
+                    e.candidates,
+                    seed=e.tie_break_seed,
+                    rules_version=rules_version,
+                ),
             )
             comparison = compare_embed(e, res)
         for comparison_page in _result_pages(comparison, e.guild_id):
-            await interaction.followup.send(embed=comparison_page)
+            await interaction.followup.send(embed=comparison_page, ephemeral=private)
 
 
 @election.command(
@@ -3289,20 +3441,24 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
                 current = header + _t(e.guild_id, " (continued)")
             current += "\n" + part
     chunks.append(current)
+    private = _is_elsewhere(interaction, e)
     await interaction.response.send_message(
-        chunks[0], ephemeral=False, allowed_mentions=discord.AllowedMentions.none()
+        chunks[0], ephemeral=private, allowed_mentions=discord.AllowedMentions.none()
     )
     for chunk in chunks[1:]:
         await interaction.followup.send(
-            chunk, ephemeral=False, allowed_mentions=discord.AllowedMentions.none()
+            chunk, ephemeral=private, allowed_mentions=discord.AllowedMentions.none()
         )
 
 
-def export_data(e: Election, *, identified: bool) -> dict:
+def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
     """Return everything needed to count a closed poll again, in the published ballot order."""
-    outcome = tally(e)
     ballots = effective_ballots(e)
-    by_key = dict(zip(_effective_ballot_order_keys(ballots), ballots))
+    by_key = {
+        # Older ballots kept the order in which their options were typed.
+        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
+        for key, (voter, ballot) in zip(_effective_ballot_order_keys(ballots), ballots)
+    }
     return {
         "poll": {
             "id": e.id,
@@ -3350,7 +3506,7 @@ async def export(interaction: discord.Interaction, election_id: int, identified:
     if refusal:
         return await interaction.response.send_message(refusal, ephemeral=True)
     await interaction.response.defer(ephemeral=True)
-    data = await asyncio.to_thread(export_data, e, identified=identified)
+    data = export_data(e, await count_closed(e), identified=identified)
     await store.save(e)  # exporting may have drawn the ballot order
     content = json.dumps(data, ensure_ascii=False, indent=2).encode()
     await interaction.followup.send(
@@ -3455,6 +3611,8 @@ async def set_retention(
         )
 
     async def action(click: discord.Interaction) -> str:
+        if not click.permissions.manage_guild:
+            return _t(guild_id, "Only someone with **Manage Server** can change this setting.")
         await services.set_retention(store, guild_id, days)
         return _t(guild_id, "Polls are now deleted {days} days after they end.", days=days)
 

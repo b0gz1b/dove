@@ -13,7 +13,7 @@ Each numbered line is one pull request unless it says otherwise.
 ### Safe deployments and data
 
 1. #162 with #191: both change `Store._load`. Must be released before anything that adds an `Election` field.
-2. #163 with #203. Ask the owner how production is set up before starting, because part of the work is on the host.
+2. #202, then #163 with #203. Ask the owner how production is set up before starting, because part of the work is on the host.
 3. #177, after #163: it describes the same backups and the way back.
 
 ### Tests that protect the later changes
@@ -58,7 +58,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Version 1.0
 
-Release it when the high and medium bugs are fixed (#162 to #175), backup and restore are documented (#177), and #181 and #183 are done. Until then, release a 0.x version after each finished group.
+Release it when the high and medium bugs are fixed (#162 to #175), backup and restore are documented (#177), and #181 and #183 are done. Until then, release a 0.x version after each finished group, once #202 is fixed.
 
 ## 2. Decisions already made
 

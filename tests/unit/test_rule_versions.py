@@ -187,6 +187,7 @@ def _old_closed_poll(tmp_path, monkeypatch):
 def _interaction():
     return SimpleNamespace(
         guild_id=1,
+        channel_id=10,
         user=SimpleNamespace(id=99),
         client=None,
         response=SimpleNamespace(
@@ -284,7 +285,7 @@ def test_open_polls_say_when_they_use_earlier_rules(tmp_path, monkeypatch):
 
     assert "Earlier rules" not in names
     assert "Earlier rules" in [field.name for field in bot.poll_embed(election).fields]
-    assert bot.export_data(election, identified=False)["poll"]["rules_version"] == 0
+    assert bot.export_data(election, bot.tally(election), identified=False)["poll"]["rules_version"] == 0
 
 
 def test_my_ballot_shows_the_last_ranking_of_a_test_poll(tmp_path, monkeypatch):

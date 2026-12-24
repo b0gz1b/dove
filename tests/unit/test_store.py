@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import services
 from store import Election, Store
 
 
@@ -195,3 +196,28 @@ def test_saving_a_deleted_poll_does_not_bring_it_back(tmp_path):
     election.title = "Back"
     asyncio.run(store.save(election))
     assert Store(path).elections == {}
+
+
+def test_erased_identities_are_overwritten_in_the_file(tmp_path, monkeypatch):
+    connect = sqlite3.connect
+
+    def connect_without_secure_delete(*args, **kwargs):
+        # The default depends on how SQLite was built.
+        connection = connect(*args, **kwargs)
+        connection.execute("PRAGMA secure_delete = OFF")
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect_without_secure_delete)
+    path = tmp_path / "elections.db"
+    store = Store(str(path))
+    voter = "987654321012345678"
+    for _ in range(20):
+        election = _create_election(store)
+        election.ballots.update({voter: "Alpha", "100": "Beta"})
+        election.status = "closed"
+    asyncio.run(store.save())
+    assert voter.encode() in path.read_bytes()
+
+    asyncio.run(store.save(*services.erase_member(store, voter)))
+
+    assert not any(voter.encode() in file.read_bytes() for file in tmp_path.iterdir())
