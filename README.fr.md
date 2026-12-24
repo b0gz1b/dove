@@ -151,6 +151,8 @@ Les sondages, identifiants des votants, bulletins, propositions et procurations 
 
 ## Développement
 
+Les personnes qui contribuent ou participent au projet sont tenues de respecter le [code de conduite](CODE_OF_CONDUCT.md) (en anglais).
+
 ```bash
 python -m pip install -r requirements-dev.txt
 make check   # lint, vérifications aléatoires, tests unitaires, Discord simulé
