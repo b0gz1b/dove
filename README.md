@@ -1,1 +1,1 @@
-See /tmp/README.md for full content -- this is a test
+FULL_CONTENT_FROM_TMP_README_MD_HERE
