@@ -6,3 +6,14 @@ __pycache__/
 lib/
 bin/
 pyvenv.cfg
+
+# Secrets and local data
+.env.*
+!.env.example
+elections.json-*
+
+# Local Claude Code state
+.claude/settings.local.json
+.claude/worktrees/
+.claude/agent-memory/
+.worktrees/

@@ -1,0 +1,28 @@
+# DOVE
+
+Discord bot for polls with 23 voting methods. Tallies are computed by `whalrus`. Production runs Python 3.13.
+
+## Commands
+
+- `make check`: everything CI runs without Discord (lint, `fuzz.py`, unit tests, `test_bot.py`). Takes a few seconds; run it before calling a change done.
+- `python3 -m pytest tests/unit/test_store.py -q`: one test file.
+- Always pass `-m "not integration"` when running the whole pytest suite.
+- `python3 -m pytest -m integration` uses the **live Discord API** with a test bot. Ask first.
+
+## Architecture
+
+- `voting.py`: rule registry (`_SPECS`), ballot parsing and tallying. No Discord code.
+- `services.py`: election workflows on top of `Store`. No Discord code.
+- `store.py`: `Election` dataclass and SQLite persistence.
+- `bot.py`: Discord views, embeds and slash commands. Put new logic in the modules above so it can be tested without Discord.
+- `i18n.py`: English and French messages.
+
+## Gotchas
+
+- **Merging or pushing to `main` deploys to production.** So does running the release workflow on `main`. A `v*.*.*` tag publishes a release.
+- `elections.json` is a SQLite database despite its name, with `-wal`/`-shm` files beside it. It holds real ballots: never edit, delete or commit it.
+- New `Election` fields need defaults, and data saved by older versions must still load. Add a test in `tests/unit/test_store.py`.
+- The English text *is* the translation key. Changing a message means updating its key in `_FR`; new `BallotError` messages also go in `ballot_error()`. A missing entry fails silently, not with an error.
+- Ballots are private. Don't log them, and keep anonymous publication anonymous.
+- New top-level modules must be added to the `COPY` line in `Dockerfile`.
+- Lint with ruff, but don't run `ruff format`: the codebase isn't formatted with it.
