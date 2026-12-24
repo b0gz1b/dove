@@ -947,6 +947,7 @@ async def _decline_proxy(interaction: discord.Interaction, e: Election, giver_id
     """Decline a proxy and tell the voter who gave it. Return the answer to show."""
     services.decline_proxy(e, str(interaction.user.id), giver_id)
     await store.save(e)
+    schedule_refresh(interaction.client, e)  # a ballot already cast by proxy no longer counts
     told = await _send_dm(
         interaction.client,
         e,
@@ -1003,6 +1004,7 @@ async def _change_proxy(
             i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
         )
     await store.save(e)
+    schedule_refresh(interaction.client, e)  # a ballot already cast by proxy no longer counts
     if edit:
         await interaction.response.defer()
     else:
