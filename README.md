@@ -30,7 +30,7 @@ For rankings, use `>` to order options and `=` or `~` to mark ties. Unlisted opt
 
 For the two-round system, only each voter's first-ranked option counts in round one. The two highest-scoring options advance to a plurality runoff; each ballot then supports whichever finalist it ranks higher. Results show the first-round counts and the runoff counts separately.
 
-When a method needs an internal tie-break, it uses ascending lexicographic order of option names. In methods that count first ranks, a ballot tied at the counted rank abstains from that count. In Coombs and Kim-Roush, a ballot with several options tied for last, including unlisted ones, splits its elimination vote equally between them.
+When a method needs an internal tie-break, it uses a random draw. DOVE draws a seed when the poll closes and saves it with the poll, so the result never changes afterwards. Options are ordered by `sha256(seed + "\0" + name)` (UTF-8), and the first one is favoured. `/election ballots` publishes the seed so that anyone can check the draw. Polls closed before this was introduced have no seed and keep using ascending lexicographic order of option names. When a method itself reports several winners, they are announced as tied. In methods that count first ranks, a ballot tied at the counted rank abstains from that count. In Coombs and Kim-Roush, a ballot with several options tied for last, including unlisted ones, splits its elimination vote equally between them.
 
 ## Run from source
 
@@ -157,7 +157,7 @@ Pour classer les options, utilisez `>` ; `=` ou `~` indique une égalité. Les o
 
 Pour le scrutin à deux tours, seul le premier choix de chaque votant compte au premier tour. Les deux options ayant obtenu le plus de voix participent ensuite à un second tour à la pluralité ; chaque bulletin soutient alors celle des deux options que son classement préfère. Les résultats présentent séparément les décomptes des deux tours.
 
-Lorsqu'une méthode doit départager, elle utilise l'ordre lexicographique croissant des noms d'options. Dans les méthodes qui comptent les premiers rangs, un bulletin ex æquo au rang compté est une abstention pour ce décompte. Avec Coombs et Kim-Roush, un bulletin plaçant plusieurs options ex æquo au dernier rang, y compris les options omises, répartit son vote d'élimination à parts égales entre elles.
+Lorsqu'une méthode doit départager des options en interne, elle utilise un tirage au sort. DOVE tire une graine à la clôture du sondage et l'enregistre avec lui : le résultat ne change donc plus ensuite. Les options sont classées selon `sha256(graine + "\0" + nom)` (UTF-8), et la première est favorisée. `/election ballots` publie la graine pour que chacun puisse vérifier le tirage. Les sondages clos avant l'introduction de ce tirage n'ont pas de graine et conservent l'ordre lexicographique croissant des noms d'options. Lorsqu'une méthode désigne elle-même plusieurs gagnants, ils sont annoncés ex æquo. Dans les méthodes qui comptent les premiers rangs, un bulletin ex æquo au rang compté est une abstention pour ce décompte. Avec Coombs et Kim-Roush, un bulletin plaçant plusieurs options ex æquo au dernier rang, y compris les options omises, répartit son vote d'élimination à parts égales entre elles.
 
 ### Lancer depuis les sources
 

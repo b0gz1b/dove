@@ -162,8 +162,13 @@ def poll_embed(e: Election) -> discord.Embed:
     )
     tie_policy = _t(
         e.guild_id,
-        " • Internal tie-breaks use ascending option-name order; a ballot tied at a counted first rank "
-        "abstains from that count, and one tied for last splits its elimination vote.",
+        " • Internal tie-breaks use ascending option-name order;"
+        if e.status == "closed" and e.tie_break_seed is None
+        else " • Internal tie-breaks use a random draw made when the poll closes;",
+    ) + _t(
+        e.guild_id,
+        " a ballot tied at a counted first rank abstains from that count, and one tied for last "
+        "splits its elimination vote.",
     )
     em.set_footer(text=footer + disclosure + tie_policy)
     if e.status == "cancelled":
@@ -1245,6 +1250,7 @@ def tally(e: Election) -> v.Outcome:
         [data for _, data in effective_ballots(e)],
         e.candidates,
         e.options,
+        seed=e.tie_break_seed,
     )
 
 
@@ -1253,7 +1259,7 @@ async def close_election(bot: commands.Bot, e: Election):
     async with lock:
         if not e.is_open:
             return
-        e.status = "closed"
+        services.close_election(e)
         refresh_task = _refresh_tasks.pop(e.id, None)
         if refresh_task is not None and refresh_task is not asyncio.current_task():
             refresh_task.cancel()
@@ -1983,7 +1989,10 @@ async def results(interaction: discord.Interaction, election_id: int, compare: b
             )
         else:
             res = await asyncio.to_thread(
-                v.compare_rankings, [data for _, data in ballots], e.candidates
+                v.compare_rankings,
+                [data for _, data in ballots],
+                e.candidates,
+                seed=e.tie_break_seed,
             )
             comparison = compare_embed(e, res)
         await interaction.followup.send(embed=comparison)
@@ -2329,6 +2338,8 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
         )
     chunks: list[str] = []
     current = header
+    if e.tie_break_seed is not None:
+        current += "\n" + _t(e.guild_id, "Tie-break seed: `{seed}`", seed=e.tie_break_seed)
     for line in lines:
         parts = [line[i : i + 1800] for i in range(0, len(line), 1800)] or [line]
         for part in parts:

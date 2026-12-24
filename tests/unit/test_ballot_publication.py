@@ -107,3 +107,15 @@ def test_closing_persists_order_and_identified_export_requires_public_setting(
     interaction = _interaction()
     asyncio.run(bot.ballots.callback(interaction, election.id, identified=True))
     assert "only be published when" in interaction.response.send_message.call_args.args[0]
+
+
+def test_publication_includes_the_tie_break_seed(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)  # restored afterwards; _publish() doesn't
+    election = _election(store, {"v1": "Alpha"})
+
+    assert "seed" not in _publish(store, election)
+    election.tie_break_seed = "4821"
+    assert "Tie-break seed: `4821`" in _publish(store, election)
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    assert "Graine du tirage au sort : `4821`" in _publish(store, election)

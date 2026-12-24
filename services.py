@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import time
 from datetime import datetime
 
@@ -148,3 +149,12 @@ def start_election(election: Election, *, now: float | None = None) -> None:
     )
     election.starts_at = None
     election.status = "open"
+
+
+def close_election(election: Election) -> None:
+    """Stop the vote and draw the seed that settles ties inside the voting method.
+
+    Drawing it any earlier would let someone who can read it predict who wins ties.
+    """
+    election.tie_break_seed = secrets.token_hex(16)
+    election.status = "closed"

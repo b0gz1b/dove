@@ -4,6 +4,7 @@ No Discord code in here, so it can be tested on its own.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field, replace
@@ -16,7 +17,9 @@ from whalrus.utils.utils import cached_property  # Rule.delete_cache() only clea
 
 logging.getLogger().setLevel(logging.ERROR)  # whalrus warns about partial ballots
 
-ASC = w.Priority.ASCENDING  # deterministic (alphabetical) internal tie-breaks
+# Internal tie-breaks. Options reach whalrus as "00", "01"… in tie_break_order(), so this
+# follows the poll's random draw, or the alphabetical order of names without one.
+ASC = w.Priority.ASCENDING
 
 
 class BallotError(ValueError):
@@ -371,7 +374,7 @@ class Outcome:
     winners: list[str]               # all co-winners (len > 1  => tie)
     order: list[list[str]]           # weak order, best first
     scores: dict[str, str] | None    # printable scores if the rule has numeric ones
-    tie_broken_to: str | None = None # deterministic tie-break winner (alphabetical)
+    tie_broken_to: str | None = None # co-winner that comes first in tie_break_order()
     error: str | None = None
     rounds: list[RoundResult] = field(default_factory=list)
 
@@ -380,18 +383,49 @@ def _fmt_score(x) -> str:
     return str(x)
 
 
-def _run(rule_key: str, builder, wballots: list, candidates: list[str]) -> Outcome:
+def tie_break_order(candidates: list[str], seed: str | None) -> list[str]:
+    """Order used to settle ties inside a method; whoever comes first is favoured.
+
+    Anyone can recompute it from the published seed, so the formula must never change.
+    Polls closed before seeds existed have none and keep the alphabetical order.
+    """
+    if seed is None:
+        return sorted(candidates)
+    return sorted(candidates, key=lambda c: hashlib.sha256(f"{seed}\0{c}".encode()).digest())
+
+
+def _rename(data: Any, aliases: dict[str, str]) -> Any:
+    """Apply `aliases` to the option names of a stored ballot, whatever its kind."""
+    if isinstance(data, dict):
+        return {aliases[c]: grade for c, grade in data.items()}
+    if isinstance(data, list):
+        return [_rename(item, aliases) for item in data]
+    return aliases[data]
+
+
+def _prepare(kind: str, raw_ballots: list, order: list[str]) -> tuple[list, dict[str, str]]:
+    """Return whalrus ballots in which options are named by their rank in `order`,
+    and the mapping from these aliases to the real names."""
+    names = {f"{i:02d}": c for i, c in enumerate(order)}
+    aliases = {c: alias for alias, c in names.items()}
+    return [to_whalrus_ballot(kind, _rename(b, aliases), list(names)) for b in raw_ballots], names
+
+
+def _run(rule_key: str, builder, wballots: list, names: dict[str, str]) -> Outcome:
+    def real(level) -> list[str]:
+        return sorted(names[alias] for alias in level)
+
     try:
-        rule = builder(wballots, set(candidates))
-        order = [sorted(level) for level in rule.order_]
-        winners = sorted(rule.cowinners_)
+        rule = builder(wballots, set(names))
+        order = [real(level) for level in rule.order_]
+        winners = real(rule.cowinners_)
         scores = None
         if rule_key != "majority_judgment":  # its "scores" are opaque tuples
             try:
-                scores = {c: _fmt_score(x) for c, x in dict(rule.scores_).items()}
+                scores = {names[c]: _fmt_score(x) for c, x in dict(rule.scores_).items()}
             except Exception:
                 scores = None
-        tie_to = rule.winner_ if len(winners) > 1 else None
+        tie_to = names[rule.winner_] if len(winners) > 1 else None
         rounds = []
         if rule_key == "two_round":
             first_round = (
@@ -407,8 +441,8 @@ def _run(rule_key: str, builder, wballots: list, candidates: list[str]) -> Outco
                 rounds.append(
                     RoundResult(
                         stage,
-                        [sorted(level) for level in round_rule.order_],
-                        {candidate: _fmt_score(score) for candidate, score in round_scores.items()},
+                        [real(level) for level in round_rule.order_],
+                        {names[c]: _fmt_score(score) for c, score in round_scores.items()},
                     )
                 )
         return Outcome(rule_key, winners, order, scores, tie_to, rounds=rounds)
@@ -417,13 +451,13 @@ def _run(rule_key: str, builder, wballots: list, candidates: list[str]) -> Outco
 
 
 def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
-             options: dict | None = None) -> Outcome:
+             options: dict | None = None, seed: str | None = None) -> Outcome:
     spec = RULES[rule_key]
     options = options or {}
     if not raw_ballots:
         return Outcome(rule_key, [], [], None, error="No ballots were cast.")
-    wballots = [to_whalrus_ballot(kind, b, candidates) for b in raw_ballots]
-    return _run(rule_key, lambda b, c: spec.build(b, c, options), wballots, candidates)
+    wballots, names = _prepare(kind, raw_ballots, tie_break_order(candidates, seed))
+    return _run(rule_key, lambda b, c: spec.build(b, c, options), wballots, names)
 
 
 # Extra rules that can be derived from *ranked* ballots in "compare" mode
@@ -436,17 +470,18 @@ _DERIVED = {
 }
 
 
-def compare_rankings(raw_ballots: list, candidates: list[str]) -> dict[str, Outcome]:
+def compare_rankings(raw_ballots: list, candidates: list[str],
+                     seed: str | None = None) -> dict[str, Outcome]:
     """Run every option-free rule on the same ranked ballots. Returns {label: Outcome}."""
     results: dict[str, Outcome] = {}
     if not raw_ballots:
         return results
-    wballots = [to_whalrus_ballot("ranking", b, candidates) for b in raw_ballots]
+    wballots, names = _prepare("ranking", raw_ballots, tie_break_order(candidates, seed))
     for key, (label, builder) in _DERIVED.items():
-        results[label] = _run(key, builder, wballots, candidates)
+        results[label] = _run(key, builder, wballots, names)
     for key in COMPARABLE_ON_RANKINGS:
         spec = RULES[key]
-        results[spec.label] = _run(key, lambda b, c, sp=spec: sp.build(b, c, {}), wballots, candidates)
+        results[spec.label] = _run(key, lambda b, c, sp=spec: sp.build(b, c, {}), wballots, names)
     return results
 
 

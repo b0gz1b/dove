@@ -185,3 +185,96 @@ def test_coombs_splits_an_elimination_vote_between_options_tied_for_last():
         "D": -1,
     }
     assert rule.eliminations_[0].eliminated_ == {"B"}
+
+
+INTERNAL_TIE_RULES = ["irv", "coombs", "baldwin", "ranked_pairs"]
+
+
+@pytest.mark.parametrize("rule_key", INTERNAL_TIE_RULES)
+def test_seed_settles_internal_ties_without_favouring_a_name(rule_key):
+    ballots = [_strict("A>B"), _strict("B>A")]
+
+    winners = [
+        voting.evaluate(rule_key, "ranking", ballots, ["A", "B"], seed=str(seed)).winners
+        for seed in range(200)
+    ]
+
+    assert 70 < winners.count(["A"]) < 130
+    assert winners.count(["A"]) + winners.count(["B"]) == 200
+
+
+@pytest.mark.parametrize("rule_key", INTERNAL_TIE_RULES)
+def test_without_a_seed_internal_ties_stay_alphabetical(rule_key):
+    ballots = [_strict("b>B>a"), _strict("a>B>b"), _strict("B>a>b"), _strict("b>a>B")]
+    aliases = {"B": "x", "a": "y", "b": "z"}  # same alphabetical order, other names
+
+    result = voting.evaluate(rule_key, "ranking", ballots, ["b", "a", "B"])
+    renamed = voting.evaluate(
+        rule_key, "ranking", [[[aliases[c]] for [c] in b] for b in ballots], ["x", "y", "z"]
+    )
+
+    assert [[aliases[c] for c in level] for level in result.order] == renamed.order
+    assert voting.evaluate(
+        rule_key, "ranking", [_strict("A>B"), _strict("B>A")], ["B", "A"]
+    ).winners == ["A"]
+
+
+def test_draw_order_is_stable_and_documented():
+    # sha256(seed + "\0" + name); this order is published, so it must never change.
+    assert voting.tie_break_order(["Alpha", "Beta", "Gamma", "Été"], "4821") == ["Gamma", "Été", "Alpha", "Beta"]
+    assert voting.tie_break_order(["b", "a", "B"], None) == ["B", "a", "b"]
+
+
+def test_seeded_result_ignores_the_order_of_ballots_and_options():
+    rng = random.Random(118)
+    for trial in range(50):
+        ballots = [[[c] for c in rng.sample("ABCDE", 5)] for _ in range(6)]
+        for rule_key in INTERNAL_TIE_RULES + ["two_round"]:
+            first = voting.evaluate(rule_key, "ranking", ballots, list("ABCDE"), seed=str(trial))
+            again = voting.evaluate(
+                rule_key, "ranking", ballots[::-1], list("DBEAC"), seed=str(trial)
+            )
+            assert first == again
+
+
+def test_seed_never_changes_methods_without_internal_ties():
+    rng = random.Random(80)
+    rules = set(voting.COMPARABLE_ON_RANKINGS) - set(INTERNAL_TIE_RULES) - {"two_round"}
+    for trial in range(40):
+        ballots = [
+            voting.parse_ranking(">".join(rng.sample("ABCD", rng.randint(1, 4))), list("ABCD"))
+            for _ in range(5)
+        ]
+        for rule_key in rules:
+            plain = voting.evaluate(rule_key, "ranking", ballots, list("ABCD"))
+            seeded = voting.evaluate(rule_key, "ranking", ballots, list("ABCD"), seed=str(trial))
+            assert (plain.winners, plain.order, plain.scores) == (
+                seeded.winners, seeded.order, seeded.scores
+            ), rule_key
+
+
+@pytest.mark.parametrize(
+    ("rule_key", "kind", "ballots"),
+    [
+        ("plurality", "single", ["B", "B", "A"]),
+        ("veto", "veto", ["C", "C", "A"]),
+        ("approval", "approval", [["A", "B"], ["B"], []]),
+        ("range", "grades", [{"A": 4, "B": 7, "C": 1}]),
+    ],
+)
+def test_seeded_results_use_the_original_option_names(rule_key, kind, ballots):
+    result = voting.evaluate(rule_key, kind, ballots, ["A", "B", "C"], seed="7")
+
+    assert result == voting.evaluate(rule_key, kind, ballots, ["A", "B", "C"])
+    assert result.winners == ["B"]
+    assert result.scores.keys() == {"A", "B", "C"}
+
+
+def test_comparison_uses_the_seed():
+    ballots = [_strict("A>B"), _strict("B>A")]
+    label = voting.RULES["irv"].label
+
+    for seed in map(str, range(10)):
+        expected = voting.evaluate("irv", "ranking", ballots, ["A", "B"], seed=seed).winners
+        compared = voting.compare_rankings(ballots, ["A", "B"], seed=seed)
+        assert compared[label].winners == expected

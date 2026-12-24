@@ -200,6 +200,8 @@ class Election:
     created_at: float = field(default_factory=time.time)
     starts_at: float | None = None
     closes_at: float | None = None
+    # Drawn when the poll closes. None: still open, or closed before seeds existed.
+    tie_break_seed: str | None = None
     proposal_message_ids: list[int] = field(default_factory=list)
     dummy: bool = False
     procurations: dict[str, str] = field(default_factory=dict)

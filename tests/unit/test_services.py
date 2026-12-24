@@ -235,3 +235,23 @@ def test_create_election_rejects_invalid_input_without_persisting(
 
     assert store.elections == {}
     assert store.next_id == 1
+
+
+def test_close_election_draws_a_new_seed_only_when_the_poll_closes(tmp_path):
+    store = Store(str(tmp_path / "elections.db"))
+
+    async def create():
+        return await services.create_election(
+            store, guild_id=1, channel_id=10, creator_id=99, title="Seed", rule_key="irv",
+            candidates="A, B",
+        )
+
+    first, second = asyncio.run(create()), asyncio.run(create())
+    assert first.tie_break_seed is None
+
+    services.close_election(first)
+    services.close_election(second)
+
+    assert first.status == "closed"
+    assert len(first.tie_break_seed) == 32
+    assert first.tie_break_seed != second.tie_break_seed

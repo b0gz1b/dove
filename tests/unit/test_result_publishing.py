@@ -133,3 +133,76 @@ def test_each_close_route_publishes_results_once(tmp_path, monkeypatch, route):
     assert election.status == "closed"
     assert channel.send.await_count == 1
     _assert_embeds_within_limits([channel.send.await_args.kwargs["embed"]])
+
+
+def _tied_irv_election(store, title="Tied"):
+    election = asyncio.run(
+        store.create(
+            guild_id=1, channel_id=10, creator_id=99, title=title, rule_key="irv",
+            ballot_kind="ranking", candidates=["A", "B"], options={},
+        )
+    )
+    election.message_id = 123
+    election.ballots = {"1": [["A"], ["B"]], "2": [["B"], ["A"]]}
+    return election
+
+
+def test_saved_seed_gives_the_same_result_after_a_restart(tmp_path, monkeypatch):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    monkeypatch.setattr(bot, "store", store)
+    winners = set()
+    for index in range(30):
+        election = _tied_irv_election(store, str(index))
+        client, channel, _ = _client_and_channel()
+        asyncio.run(bot.close_election(client, election))
+        published = channel.send.await_args_list[0].kwargs["embed"]
+
+        reloaded = Store(path).get(election.id)
+        assert reloaded.tie_break_seed == election.tie_break_seed is not None
+        assert bot.results_embed(reloaded, bot.tally(reloaded)).to_dict() == published.to_dict()
+        winners.update(bot.tally(reloaded).winners)
+    assert winners == {"A", "B"}
+
+
+def test_polls_closed_without_a_seed_keep_alphabetical_tie_breaks(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)
+    election = _tied_irv_election(store)
+    assert "random draw" in bot.poll_embed(election).footer.text
+
+    election.status = "closed"
+    interaction = MagicMock(guild_id=1)
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    asyncio.run(bot.results.callback(interaction, election.id, compare=True))
+
+    assert election.tie_break_seed is None
+    assert bot.tally(election).winners == ["A"]
+    assert "option-name order" in bot.poll_embed(election).footer.text
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    assert "ordre lexicographique" in bot.poll_embed(election).footer.text
+    election.tie_break_seed = "4821"
+    assert "tirage au sort" in bot.poll_embed(election).footer.text
+
+
+def test_comparison_command_uses_the_saved_seed(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.db"))
+    monkeypatch.setattr(bot, "store", store)
+    election = _tied_irv_election(store)
+    election.status = "closed"
+    election.tie_break_seed = next(
+        seed for seed in map(str, range(100))
+        if voting.tie_break_order(["A", "B"], seed) == ["B", "A"]
+    )
+    interaction = MagicMock(guild_id=1)
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+
+    asyncio.run(bot.results.callback(interaction, election.id, compare=True))
+
+    result, comparison = [call.kwargs["embed"] for call in interaction.followup.send.await_args_list]
+    assert "**B**" in result.description
+    irv_label = voting.RULES["irv"].label
+    field = next(field for field in comparison.fields if irv_label in field.value)
+    assert field.name.startswith("B ")
