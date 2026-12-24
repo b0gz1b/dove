@@ -1,1 +1,185 @@
-FULL_CONTENT_FROM_TMP_README_FR_MD_HERE
+# DOVE
+
+[English](README.md) | Français
+
+[![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![Licence](https://img.shields.io/github/license/b0gz1b/dove?label=Licence)](LICENSE)
+
+**Discord Options & Voting Engine** est un bot Discord qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les messages sont disponibles en français et en anglais, au choix de chaque serveur.
+
+**[Ajouter DOVE à votre serveur](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, ou [l'héberger vous-même](#héberger-le-bot).
+
+![Un sondage ouvert intitulé « Sortie de samedi », avec quatre options à classer et des boutons pour voter, à côté de ses résultats : Cinéma gagne au vote alternatif, alors que Jeux de société avait le plus de premiers choix.](docs/poll-fr.png)
+
+*Image créée à partir des vrais messages du bot, avec des bulletins fictifs. L'affichage dans Discord peut légèrement différer.*
+
+DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise à jour peut modifier son fonctionnement.
+
+- [Méthodes de vote](#méthodes-de-vote)
+- [Utilisation](#utilisation)
+- [Héberger le bot](#héberger-le-bot)
+- [Données et confidentialité](#données-et-confidentialité)
+- [Développement](#développement)
+- [Aide et contribution](#aide-et-contribution)
+
+## Méthodes de vote
+
+| Bulletin | Méthodes |
+|---|---|
+| Choisir une option | Pluralité |
+| Voter contre une option | Veto (anti-pluralité) |
+| Approuver autant d'options que voulu | Approbation |
+| Noter chaque option | Vote par notes, jugement majoritaire |
+| Classer les options | **Positionnelles :** Borda, k-approbation, barème personnalisé, Bucklin (instantanée), Bucklin (par tours)<br>**Élimination :** vote alternatif, deux tours, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet :** Condorcet, Copeland, Maximin, Schulze, Tideman (paires classées), Black, Dodgson simplifiée |
+
+`/election learn` explique chaque méthode dans Discord.
+
+**Syntaxe des classements.** `2 > 1 = 3` place l'option 2 en tête et les options 1 et 3 ex æquo. Les options s'écrivent par numéro ou par nom, et `~` indique aussi une égalité. Les options omises sont ex æquo à la dernière place, sauf avec Bucklin (par tours), où elles ne reçoivent aucun soutien de ce bulletin. La k-approbation et le barème personnalisé exigent un classement complet, sans égalité.
+
+**Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à la clôture et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas, et elle est publiée avec les bulletins, donc chacun peut vérifier le départage. Les résultats signalent lorsqu'un tel départage a décidé du gagnant. Pour la méthode de Tideman (paires classées), les duels de force égale sont pris dans l'ordre de leur gagnant, et les duels exactement ex æquo sont inclus.
+
+**Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
+
+## Utilisation
+
+Créez un sondage avec `/election create` : indiquez un titre, une méthode et 2 à 25 options séparées par des virgules. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
+
+Réglages facultatifs de `/election create` :
+
+| Réglage | Effet |
+|---|---|
+| `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes |
+| `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote. `/election edit` compte à partir du moment où elle est utilisée, donc un sondage ouvert peut durer plus longtemps |
+| `reminder_minutes` | Publie un rappel ce nombre de minutes avant la clôture |
+| `start_at` | Ouvre le vote à une date ISO 8601 avec fuseau horaire, comme `2030-01-31T18:00+00:00` |
+| `manual_start` | Garde le sondage à l'état d'ébauche jusqu'à `/election start` |
+| `open_submissions`, `max_suggestions` | Laisse les membres proposer des options à valider avant l'ouverture du vote, avec une limite de propositions en attente par membre (5 par défaut) |
+| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables. Un membre sans le rôle peut quand même être choisi comme mandataire et voter pour quelqu'un qui a le rôle |
+| `public_ballots` | Autorise la publication des bulletins avec les noms |
+| `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins |
+
+### Commandes
+
+Les commandes marquées * sont réservées au créateur du sondage et aux membres ayant la permission **Gérer le serveur**. Toutes les commandes `/settings` exigent **Gérer le serveur**. Les commandes ne trouvent que les sondages des salons que vous pouvez voir.
+
+| Usage | Commandes |
+|---|---|
+| Gérer un sondage | `/election create`, `start`\*, `edit`\*, `close`\*, `cancel`\*, `delete`\* |
+| Recueillir des options | `/election suggest`, `review_options`, `approve_option`\*, `reject_option`\*, `option_recap`, `candidates`\* |
+| Décrire les options | `/election option_info`, `describe_option`\* |
+| Déléguer son vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
+| Lire les résultats | `/election results`, `ballots`\*, `export`\* |
+| Parcourir | `/election list`, `rules`, `learn` |
+| Configurer le serveur | `/settings language`, `proxies`, `retention` |
+| Gérer ses données | `/privacy export`, `erase` |
+
+- **Modification :** une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.
+- **Résultats :** ils n'apparaissent qu'après la clôture. Pour les classements, `compare` montre ce qu'auraient donné les autres méthodes applicables. Quand une méthode change, les sondages existants gardent les règles en vigueur à leur création ; `recompute` recompte un sondage avec les règles actuelles, sans changer son résultat officiel.
+- **Publication :** `ballots` publie les bulletins dans le salon, et `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
+- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente, et doit pouvoir voir le sondage. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage, et un votant qui révoque la sienne ne peut plus en donner. Avec les réglages par défaut, un votant ne peut pas changer sa procuration, seulement la révoquer. `/settings proxies` modifie ces deux limites.
+
+## Héberger le bot
+
+### Bot déjà hébergé
+
+Le [bot hébergé](https://discord.com/oauth2/authorize?client_id=1582733083214483588) est ouvert à tout le monde et géré par [@b0gz1b](https://github.com/b0gz1b), qui maintient le projet. Consultez sa [politique de confidentialité](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) et ses [conditions d'utilisation](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). Il utilise toujours la dernière version du code de `main`.
+
+Pour héberger le vôtre, suivez les étapes ci-dessous.
+
+### Application Discord
+
+1. Créez une application dans le [portail développeur Discord](https://discord.com/developers/applications) et copiez le jeton du bot.
+2. Invitez-le avec les portées `bot` et `applications.commands` et ces permissions : **Voir le salon**, **Envoyer des messages**, **Intégrer des liens**, **Voir les anciens messages**, et **Envoyer des messages dans les fils** pour les sondages dans des fils. Aucun intent privilégié n'est requis.
+
+### Configuration
+
+À définir comme variables d'environnement ou dans un fichier `.env` :
+
+| Variable | Description |
+|---|---|
+| `DISCORD_TOKEN` | Jeton du bot (obligatoire) |
+| `BALLOTBOT_DB` | Chemin de la base SQLite. Par défaut : `elections.json` ; le conteneur utilise `/data/elections.json` |
+| `DEV_GUILD_ID` | Synchronise les commandes avec ce seul serveur, pour le développement. Sinon, elles sont synchronisées globalement, ce qui peut prendre du temps |
+
+### Depuis les sources
+
+Nécessite Python 3.13.
+
+```bash
+git clone https://github.com/b0gz1b/dove.git
+cd dove
+python -m venv .venv && . .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env   # puis renseignez DISCORD_TOKEN
+python bot.py
+```
+
+### Avec Docker
+
+`compose.yaml` lance `ghcr.io/b0gz1b/dove:latest`, lit le fichier `.env` de son propre répertoire et enregistre les données dans `../dove`. Le conteneur s'exécute avec l'UID/GID 10001, qui doit pouvoir écrire dans le répertoire de données.
+
+```bash
+sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0750 /opt/appdata/compose
+sudo install -d -o 10001 -g 10001 -m 0750 /opt/appdata/dove
+cp compose.yaml /opt/appdata/compose/
+cp .env.example /opt/appdata/compose/.env   # puis renseignez DISCORD_TOKEN
+chmod 600 /opt/appdata/compose/.env
+cd /opt/appdata/compose
+docker compose up -d
+```
+
+Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
+
+### Déploiement continu
+
+Le [workflow de publication](.github/workflows/release.yml) lance les vérifications et les tests sur Discord, puis publie l'image :
+
+- un push sur `main`, ou un lancement manuel sur `main`, publie `latest` et **la déploie** ;
+- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub.
+
+Le déploiement nécessite un runner auto-hébergé Linux x64 portant le label `dove-deploy`, avec Docker Compose, un accès en écriture à `/opt/appdata/compose`, et les répertoires et le fichier `.env` préparés comme ci-dessus. Le jeton reste sur cette machine. L'accès à Docker équivaut à un accès root : utilisez une machine ou une VM dédiée et n'y exécutez jamais de pull requests non fiables. Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
+
+## Données et confidentialité
+
+Les sondages, identifiants des votants, bulletins, propositions et procurations sont enregistrés sans chiffrement dans une base SQLite.
+
+- **Sauvegardes :** la base utilise le mode WAL. Sauvegardez-la avec un outil compatible SQLite, ou arrêtez le bot et copiez le fichier avec ses fichiers `-wal` et `-shm`.
+- **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
+- **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.
+- **Anonymat :** la publication sans les noms omet les identifiants des votants, mais le contexte peut permettre de deviner les choix. L'exploitant peut lire la base.
+
+[PRIVACY.md](PRIVACY.md) et [TERMS.md](TERMS.md) sont des modèles : complétez-les avant de proposer le bot à d'autres personnes.
+
+## Développement
+
+Les personnes qui contribuent ou participent au projet sont tenues de respecter le [code de conduite](CODE_OF_CONDUCT.md) (en anglais).
+
+```bash
+python -m pip install -r requirements-dev.txt
+make check   # lint, vérifications aléatoires, tests unitaires, Discord simulé
+make build   # construit l'image dove:local
+```
+
+| Fichier | Rôle |
+|---|---|
+| `voting.py` | Registre des méthodes, lecture des bulletins et dépouillement |
+| `services.py` | Déroulement des sondages, indépendant de Discord |
+| `store.py` | Modèle de données et persistance SQLite |
+| `bot.py` | Commandes, vues et embeds Discord |
+| `i18n.py` | Messages en anglais et en français |
+
+Les dépendances sont figées avec leurs empreintes. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock`, qui nécessite [uv](https://docs.astral.sh/uv/). Voir [README_TESTING.md](README_TESTING.md) pour les tests sur Discord et [ROADMAP.md](ROADMAP.md) pour la suite prévue (tous deux en anglais).
+
+## Aide et contribution
+
+Ces pages sont en anglais.
+
+- [Obtenir de l'aide](SUPPORT.md) : questions, idées et bogues.
+- [Contribuer](CONTRIBUTING.md) : installation, règles de code et pull requests.
+- [Politique de sécurité](SECURITY.md) : signaler une faille en privé.
+- [Gouvernance](GOVERNANCE.md) : qui décide.
+
+## Licence
+
+[GNU General Public License v3.0](LICENSE). whalrus est distribué séparément sous sa propre licence.
+
+La colombe figurant sur l'[image d'aperçu](.github/social-preview.png) du dépôt provient d'[OpenMoji](https://openmoji.org/) et est soumise à la licence [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.fr).
