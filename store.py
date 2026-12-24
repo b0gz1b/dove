@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
+from typing import get_args, get_origin, get_type_hints
+
+log = logging.getLogger("ballotbot")
 
 
 class _TrackedBallots(dict):
@@ -63,6 +67,8 @@ class OptionSubmission:
     reviewed_by: str | None = None
     review_status: str | None = None
     message_id: int | None = None
+    # Saved fields that only newer versions know. Kept for the next save.
+    _unknown: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
 
 @dataclass
@@ -117,6 +123,8 @@ class Election:
     _dirty_ballots: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # Counts of a closed poll, never saved. Kept here so that they go away with the poll.
     _counts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    # Saved fields that only newer versions know. Kept for the next save.
+    _unknown: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "_dirty_ballots", set())
@@ -134,6 +142,40 @@ class Election:
     @property
     def is_open(self) -> bool:
         return self.status == "open"
+
+
+def _has_type(value, kind) -> bool:
+    """Tell whether a saved value has the type declared for its field."""
+    args = get_args(kind)
+    if get_origin(kind) is dict:
+        return isinstance(value, dict) and all(_has_type(v, args[1]) for v in value.values())
+    if get_origin(kind) is list:
+        return isinstance(value, list) and all(_has_type(v, args[0]) for v in value)
+    if args:  # such as `int | None`
+        return any(_has_type(value, arg) for arg in args)
+    return isinstance(value, (int, float) if kind is float else kind)
+
+
+def _from_saved(kind, data: dict):
+    """Build a poll or a suggestion, setting aside the fields that only newer versions know.
+
+    Raises TypeError if a value has the wrong type: it would fail later, for other polls too.
+    """
+    known = {item.name for item in fields(kind) if item.init}
+    result = kind(**{name: value for name, value in data.items() if name in known})
+    result._unknown = {name: value for name, value in data.items() if name not in known}
+    for name in known & data.keys():
+        if not _has_type(data[name], _FIELD_TYPES[kind][name]):
+            raise TypeError(name)
+    return result
+
+
+_FIELD_TYPES = {kind: get_type_hints(kind) for kind in (Election, OptionSubmission)}
+
+
+def _to_save(item) -> dict:
+    """Return the fields of a poll or a suggestion, with those that only newer versions know."""
+    return item._unknown | {f.name: getattr(item, f.name) for f in fields(item) if f.init}
 
 
 class Store:
@@ -208,17 +250,11 @@ class Store:
 
     @staticmethod
     def _metadata(election: Election) -> str:
-        return json.dumps(
-            {
-                item.name: [asdict(submission) for submission in getattr(election, item.name)]
-                if item.name in ("pending_options", "option_submissions")
-                else getattr(election, item.name)
-                for item in fields(election)
-                if item.name not in ("ballots", "_dirty_ballots", "_counts")
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        data = _to_save(election)
+        del data["ballots"]
+        for name in ("pending_options", "option_submissions"):
+            data[name] = [_to_save(submission) for submission in data[name]]
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
     @staticmethod
     def _write_legacy_data(connection, raw):
@@ -254,44 +290,93 @@ class Store:
             ),
         )
 
+    def _load_next_id(self, connection, saved):
+        """Read the number of the next poll, which must be above those of all saved polls."""
+        try:
+            next_id = json.loads(saved or b"1")
+        except ValueError:
+            next_id = None
+        # Ballots without a poll count too: a new poll must not get them.
+        (highest,) = connection.execute(
+            "SELECT MAX(id) FROM (SELECT id FROM elections UNION ALL SELECT election_id "
+            "FROM ballots WHERE typeof(election_id) = 'integer')"
+        ).fetchone()
+        lowest = max(highest or 0, 0) + 1
+        self.next_id = max(next_id, lowest) if type(next_id) is int else lowest
+        if self.next_id != next_id:
+            log.warning("The saved number of the next election was wrong: using %d", self.next_id)
+        self._next_id_cache = json.dumps(next_id)  # so that the next save corrects it
+
+    @staticmethod
+    def _read_election(election_id: int, metadata: str, ballots) -> Election:
+        """Build a poll from its saved rows. Raises any exception if they are damaged."""
+        data = json.loads(metadata)
+        if data["id"] != election_id:
+            raise ValueError("wrong number")
+        data["ballots"] = {str(user_id, "utf-8"): json.loads(ballot) for user_id, ballot in ballots}
+        # Older versions saved the holder's ID as typed, so "010" never matched user 10.
+        data["procurations"] = {
+            giver: str(int(holder)) if holder.isdecimal() else holder
+            for giver, holder in data.get("procurations", {}).items()
+        }
+        submissions = [
+            _from_saved(OptionSubmission, submission)
+            for submission in data.get("option_submissions", [])
+        ]
+        by_id = {submission.id: submission for submission in submissions}
+        pending = []
+        for submission in data.get("pending_options", []):
+            item = by_id.get(submission["id"])
+            if item is None:
+                item = _from_saved(OptionSubmission, submission)
+                submissions.append(item)
+                by_id[item.id] = item
+            pending.append(item)
+        data["pending_options"] = pending
+        data["option_submissions"] = submissions
+        return _from_saved(Election, data)
+
     def _load(self, connection):
-        settings = dict(connection.execute("SELECT key, value FROM settings"))
-        self.next_id = json.loads(settings.get("next_id", "1"))
+        # Text is decoded below, so that a damaged one only affects its own poll.
+        connection.text_factory = bytes
+        settings = {
+            str(key, "utf-8", "replace"): value
+            for key, value in connection.execute("SELECT key, value FROM settings")
+        }
         self.guild_settings = json.loads(settings.get("guild_settings", "{}"))
-        self._next_id_cache = json.dumps(self.next_id)
         self._guild_settings_cache = json.dumps(
             self.guild_settings, ensure_ascii=False, separators=(",", ":")
         )
-        ballot_rows: dict[int, dict[str, object]] = {}
-        for election_id, user_id, ballot in connection.execute(
-            "SELECT election_id, user_id, ballot FROM ballots"
-        ):
-            ballot_rows.setdefault(election_id, {})[user_id] = json.loads(ballot)
+        self._load_next_id(connection, settings.get("next_id"))
         for election_id, metadata in connection.execute("SELECT id, metadata FROM elections"):
-            data = json.loads(metadata)
-            data["ballots"] = ballot_rows.get(election_id, {})
-            # Older versions saved the holder's ID as typed, so "010" never matched user 10.
-            data["procurations"] = {
-                giver: str(int(holder)) if holder.isdecimal() else holder
-                for giver, holder in data.get("procurations", {}).items()
-            }
-            submissions = [
-                OptionSubmission(**submission) for submission in data.get("option_submissions", [])
-            ]
-            by_id = {submission.id: submission for submission in submissions}
-            pending = []
-            for submission in data.get("pending_options", []):
-                item = by_id.get(submission["id"])
-                if item is None:
-                    item = OptionSubmission(**submission)
-                    submissions.append(item)
-                    by_id[item.id] = item
-                pending.append(item)
-            data["pending_options"] = pending
-            data["option_submissions"] = submissions
-            election = Election(**data)
-            self.elections[election.id] = election
+            ballots = connection.execute(
+                "SELECT user_id, ballot FROM ballots WHERE election_id = ? ORDER BY rowid",
+                (election_id,),
+            ).fetchall()
+            try:
+                metadata = str(metadata, "utf-8")
+                election = self._read_election(election_id, metadata, ballots)
+            except Exception as exc:
+                # Its rows stay as they are: only polls in `elections` are saved or deleted.
+                # The error itself could quote a ballot, so it isn't logged.
+                log.error(
+                    "Couldn't read election %d, so it is ignored: %s",
+                    election_id,
+                    type(exc).__name__,
+                )
+                continue
+            self.elections[election_id] = election
             self._metadata_cache[election_id] = metadata
+        unknown = {
+            name
+            for election in self.elections.values()
+            for item in (election, *election.option_submissions)
+            for name in item._unknown
+        }
+        if unknown:
+            log.warning(
+                "Saved polls have fields that this version ignores but keeps: %s", sorted(unknown)
+            )
 
     async def _write(self, function, *args):
         await asyncio.get_running_loop().run_in_executor(self._writer, function, *args)

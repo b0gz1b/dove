@@ -12,7 +12,6 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Safe deployments and data
 
-1. #162 with #191: both change `Store._load`. Must be released before anything that adds an `Election` field.
 2. #202, then #163 with #203. Ask the owner how production is set up before starting, because part of the work is on the host.
 3. #177, after #163: it describes the same backups and the way back.
 
@@ -58,7 +57,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Version 1.0
 
-Release it when the high and medium bugs are fixed (#162 to #175), backup and restore are documented (#177), and #181 and #183 are done. Until then, release a 0.x version after each finished group, once #202 is fixed.
+Release it when the high and medium bugs are fixed (#162 to #175), backup and restore are documented (#177), and #181 and #183 are done. Until then, release a 0.x version after each finished group, once #202 is fixed. The next one must come before anything that adds an `Election` field, so that there is a version to go back to (#162).
 
 ## 2. Decisions already made
 
@@ -76,7 +75,6 @@ The owner chose these on 24 December 2026. Follow them instead of the "For the o
 
 Defaults suggested by the audit, which the owner has not reviewed one by one:
 
-- **#162:** keep unknown fields for the next save instead of dropping them.
 - **#164:** a poll counts as closed as soon as its closing time passes, for ballots, proxies and edits.
 - **#167:** totals for points and votes, two decimals for averages, exact fractions in the export.
 - **#175:** `/privacy export` names the proxy holder the person chose, but not the people who gave them a proxy.

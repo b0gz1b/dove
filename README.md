@@ -129,6 +129,8 @@ docker compose up -d
 
 To update, run `docker compose pull && docker compose up -d`. To stay on a fixed version, set it in `.env`, for example `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. The [releases](https://github.com/b0gz1b/dove/releases) list what changed. Until 1.0, a new middle number (0.**2**.0) may need action from you, and a new last number (0.1.**1**) only brings fixes.
 
+**Going back to an earlier version** is possible, but only to versions released after 0.1.0. Back up the database first. The earlier version keeps the saved information it doesn't know, but ignores it: newer settings of a poll have no effect, `/privacy` doesn't cover them, and a poll that uses a newer voting method or newer counting rules may not work or may be counted differently. Version 0.1.0 may not start with a database used by a later version: restore a backup made with 0.1.0 instead.
+
 ### Continuous deployment
 
 The [release workflow](.github/workflows/release.yml) runs the checks and the live Discord tests, then publishes the image:
@@ -144,7 +146,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now dove-update.timer
 ```
 
-`journalctl -u dove-update` shows what it did. To go back to an older version, set `DOVE_IMAGE` in `.env`: the timer keeps to it. Changes to `compose.yaml` and to the files in `deploy/` must be copied to the host by hand. Don't register a self-hosted runner on this repository: it is public, so a pull request could run code on that machine.
+`journalctl -u dove-update` shows what it did. To go back to an older version, read [what to expect](#with-docker), then set `DOVE_IMAGE` in `.env`: the timer keeps to it. Changes to `compose.yaml` and to the files in `deploy/` must be copied to the host by hand. Don't register a self-hosted runner on this repository: it is public, so a pull request could run code on that machine.
 
 The live tests need the `TEST_BOT_TOKEN` and `TEST_GUILD_ID` secrets, described in [README_TESTING.md](README_TESTING.md).
 
@@ -154,6 +156,7 @@ Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one
 
 - **Erased data:** what is deleted is overwritten in the file. If you ran an older version from source, stop the bot and run `sqlite3 elections.json VACUUM` once to clean up what was left before.
 - **Backups:** the database uses WAL mode. Back it up with a SQLite-aware tool, or stop the bot and copy the file together with its `-wal` and `-shm` files.
+- **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or restore a backup.
 - **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls are deleted after 30 days unless the bot is invited back.
 - **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.
 - **Anonymity:** publishing without names omits voter IDs, but choices may still be guessed from context. The operator can read the database.
