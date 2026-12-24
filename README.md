@@ -1,1 +1,1 @@
-PLACEHOLDER
+See /tmp/README.md for full content -- this is a test
