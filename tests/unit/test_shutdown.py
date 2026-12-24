@@ -25,7 +25,9 @@ def test_shutdown_waits_for_closing_polls(monkeypatch):
 
 def test_shutdown_waits_for_a_scheduled_start(monkeypatch):
     async def scenario():
-        election = SimpleNamespace(id=1, status="scheduled", starts_at=1, closes_at=None)
+        election = SimpleNamespace(
+            id=1, status="scheduled", starts_at=1, closes_at=None, procurations={}
+        )
         fake_store = SimpleNamespace(open_elections=lambda: [election], save=AsyncMock())
         events = []
 
@@ -48,5 +50,28 @@ def test_shutdown_waits_for_a_scheduled_start(monkeypatch):
         await client._shutdown()
         await starting
         assert events == ["refreshed", "closed"]
+
+    asyncio.run(scenario())
+
+
+def test_shutdown_waits_for_proxy_notices(monkeypatch):
+    async def scenario():
+        events = []
+
+        async def notify(*_):
+            await asyncio.sleep(0.25)
+            events.append("notified")
+
+        async def close():
+            events.append("closed")
+
+        monkeypatch.setattr(bot, "_close_locks", {})
+        monkeypatch.setattr(bot, "_notify_proxy_holders", notify)
+        client = bot.BallotBot()
+        monkeypatch.setattr(client, "close", close)
+
+        bot._schedule_proxy_notices(client, SimpleNamespace(id=1, procurations={"100": "200"}))
+        await client._shutdown()
+        assert events == ["notified", "closed"]
 
     asyncio.run(scenario())

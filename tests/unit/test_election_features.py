@@ -1146,6 +1146,7 @@ def test_setup_hook_registers_option_review_dynamic_items(monkeypatch):
     assert registered.call_args.args == (
         bot.VoteButton,
         bot.MyBallotButton,
+        bot.ProxyButton,
         bot.CloseButton,
         bot.AcceptOptionButton,
         bot.RejectOptionButton,
@@ -1281,3 +1282,228 @@ def test_poll_footer_explains_split_elimination_votes_in_both_languages(tmp_path
     assert "splits its elimination vote" in bot.poll_embed(election).footer.text
     asyncio.run(store.set_guild_setting(1, "language", "fr"))
     assert "son vote d'élimination est réparti" in bot.poll_embed(election).footer.text
+
+
+@pytest.mark.parametrize(
+    ("status", "buttons"),
+    [
+        ("submitting", ["Give my proxy"]),
+        ("nominating", ["Give my proxy"]),
+        ("draft", ["Give my proxy"]),
+        ("scheduled", ["Give my proxy"]),
+        ("open", ["Vote", "My ballot", "Give my proxy", "Close & tally"]),
+        ("closed", None),
+        ("cancelled", None),
+    ],
+)
+def test_poll_buttons_follow_the_poll_status(tmp_path, monkeypatch, status, buttons):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status=status, message_id=77)
+    monkeypatch.setattr(bot, "store", store)
+    message = MagicMock()
+    message.edit = AsyncMock()
+    channel = MagicMock()
+    channel.fetch_message = AsyncMock(return_value=message)
+    client = MagicMock()
+    client.get_channel.return_value = channel
+
+    asyncio.run(bot._refresh_poll_message(client, election))
+
+    view = message.edit.await_args.kwargs["view"]
+    if buttons is None:
+        assert view is None
+    else:
+        assert [button.item.label for button in view.children] == buttons
+        assert view.is_persistent()
+
+
+@pytest.mark.parametrize(
+    ("status", "ending"),
+    [
+        ("draft", "Vous recevrez un message à l'ouverture du vote."),
+        ("open", "Cliquez sur **Voter** dans le sondage pour déposer son bulletin."),
+    ],
+)
+def test_proxy_direct_message_is_translated(tmp_path, monkeypatch, status, ending):
+    store = Store(str(tmp_path / "elections.json"))
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    election = _election(store, status=status)
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+
+    asyncio.run(bot.proxy.callback(interaction, election.id, _member(200)))
+
+    assert interaction.direct_messages[200][0].splitlines()[0] == (
+        f"User 100 vous a donné sa procuration pour le sondage **Feature test**. {ending}"
+    )
+
+
+@pytest.mark.parametrize("status", ["submitting", "draft", "scheduled", "open"])
+def test_proxy_button_gives_then_revokes_a_proxy(tmp_path, monkeypatch, status):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status=status)
+    monkeypatch.setattr(bot, "store", store)
+
+    async def give_then_revoke():
+        pressed = _interaction(100)
+        await bot.ProxyButton(election.id).callback(pressed)
+        reply = pressed.response.send_message.await_args
+        assert reply.args == ("Choose who votes for you in this poll.",)
+        assert reply.kwargs["ephemeral"] is True
+        (picker,) = reply.kwargs["view"].children
+        assert isinstance(picker, discord.ui.UserSelect)
+
+        picker._values = [_member(200)]
+        chosen = _interaction(100)
+        await picker.callback(chosen)
+        assert election.procurations == {"100": "200"}
+        told = chosen.direct_messages[200][0]
+        if status == "open":
+            assert "Press **Vote**" in told
+        else:
+            assert "You will get a message when voting opens." in told
+        done = chosen.edit_original_response.await_args.kwargs
+        assert done["content"] == "Your proxy has been given to user <@200>."
+        assert done["view"] is None
+
+        pressed = _interaction(100)
+        await bot.ProxyButton(election.id).callback(pressed)
+        reply = pressed.response.send_message.await_args
+        assert reply.args == ("<@200> has your proxy. Choose someone else or revoke it.",)
+        _, revoke = reply.kwargs["view"].children
+        revoked = _interaction(100)
+        await revoke.callback(revoked)
+        assert election.procurations == {}
+        assert "took back their proxy" in revoked.direct_messages[200][0]
+
+    asyncio.run(give_then_revoke())
+
+
+def test_proxy_button_applies_the_shared_checks(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status="draft")
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+
+    async def choose_a_bot():
+        view = bot.ProxyView(election, None)
+        view.select._values = [_member(200, bot=True)]
+        await view.select.callback(interaction)
+
+    asyncio.run(choose_a_bot())
+
+    assert election.procurations == {}
+    interaction.response.send_message.assert_awaited_once_with(
+        "You cannot give your proxy to a bot.", ephemeral=True
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "proxy_message", "vote_message"),
+    [
+        ("closed", "This election is closed.", "This election is closed."),
+        ("cancelled", "That election was cancelled.", "That election was cancelled."),
+        ("draft", None, "Voting has not started yet."),
+    ],
+)
+def test_buttons_say_why_the_poll_is_not_open(
+    tmp_path, monkeypatch, status, proxy_message, vote_message
+):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status=status)
+    monkeypatch.setattr(bot, "store", store)
+
+    if proxy_message:
+        interaction = _interaction(100)
+        asyncio.run(bot.ProxyButton(election.id).callback(interaction))
+        interaction.response.send_message.assert_awaited_once_with(proxy_message, ephemeral=True)
+
+    interaction = _interaction(100)
+    asyncio.run(bot.VoteButton(election.id).callback(interaction))
+    interaction.response.send_message.assert_awaited_once_with(vote_message, ephemeral=True)
+
+    interaction = _interaction(100)
+    assert not asyncio.run(bot._save_ballot(interaction, election, "Alpha"))
+    interaction.response.send_message.assert_awaited_once_with(vote_message, ephemeral=True)
+
+
+@pytest.mark.parametrize("start", ["draft", "submitting", "automatic"])
+def test_proxy_holders_are_told_when_voting_opens(tmp_path, monkeypatch, start):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(
+        store,
+        status="scheduled" if start == "automatic" else start,
+        starts_at=1 if start == "automatic" else None,
+        message_id=77,
+    )
+    election.procurations = {"100": "200", "101": "200", "102": "300"}
+    monkeypatch.setattr(bot, "store", store)
+    monkeypatch.setattr(bot, "_refresh_poll_message", AsyncMock())
+    interaction = _interaction(99)
+    interaction.refusing_direct_messages.add(300)
+    client = interaction.client
+    client.get_guild.return_value = interaction.guild
+
+    async def open_voting():
+        if start == "automatic":
+            await bot.BallotBot.auto_close.coro(client)
+        else:
+            await bot.start.callback(interaction, election.id)
+        await asyncio.gather(*bot._notice_tasks)
+
+    asyncio.run(open_voting())
+
+    assert election.is_open
+    link = "https://discord.com/channels/1/10/77"
+    assert interaction.direct_messages == {
+        200: [
+            "Voting is open in the poll **Feature test**. Press **Vote** on the poll to cast "
+            f"a ballot for: User 100, User 101.\n{link}"
+        ],
+        102: [
+            "Voting is open in the poll **Feature test**, but User 300 could not be told by "
+            f"direct message. Please tell them yourself.\n{link}"
+        ],
+    }
+
+
+@pytest.mark.parametrize("status", ["scheduled", "draft", "submitting"])
+def test_proxy_holders_are_told_even_if_the_poll_message_update_fails(
+    tmp_path, monkeypatch, status
+):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status=status, starts_at=1)
+    election.procurations = {"100": "200"}
+    monkeypatch.setattr(bot, "store", store)
+    monkeypatch.setattr(bot, "_refresh_poll_message", AsyncMock(side_effect=ConnectionResetError))
+    interaction = _interaction(99)
+    interaction.client.get_guild.return_value = interaction.guild
+
+    async def open_voting():
+        if status == "scheduled":
+            await bot.BallotBot.auto_close.coro(interaction.client)
+        else:
+            with pytest.raises(ConnectionResetError):
+                await bot.start.callback(interaction, election.id)
+        await asyncio.gather(*bot._notice_tasks)
+
+    asyncio.run(open_voting())
+
+    assert "Voting is open" in interaction.direct_messages[200][0]
+
+
+def test_opening_message_fits_when_someone_holds_many_proxies(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, title="*" * 150)
+    election.procurations = {str(giver): "200" for giver in range(1000, 1300)}
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(99)
+    interaction.client.get_guild.return_value = SimpleNamespace(
+        get_member=lambda _: SimpleNamespace(display_name="_" * 32)
+    )
+
+    asyncio.run(bot._notify_proxy_holders(interaction.client, election))
+
+    (text,) = interaction.direct_messages[200]
+    assert len(text) <= 2000
+    assert "(+280)" in text

@@ -333,3 +333,30 @@ def test_giving_the_same_proxy_again_keeps_the_ballot_already_cast():
 
     assert poll.proxy_ballots == {"200": {"100": "Alpha"}}
     assert i18n.ballot_error(error.value, "fr") == "Cette personne a déjà votre procuration."
+
+
+@pytest.mark.parametrize("status", ["submitting", "nominating", "draft", "scheduled"])
+def test_proxies_given_before_voting_carry_over_when_it_starts(tmp_path, status):
+    path = str(tmp_path / "elections.json")
+    store = Store(path)
+    poll = _poll(status=status)
+    store.elections[poll.id] = poll
+
+    services.give_proxy(poll, "100", "200")
+    services.give_proxy(poll, "300", "200")
+    services.revoke_proxy(poll, "300")
+    services.start_election(poll)
+    asyncio.run(store.save())
+
+    reopened = Store(path).get(poll.id)
+    assert reopened.is_open
+    assert reopened.procurations == {"100": "200"}
+
+
+def test_proxies_cannot_change_in_a_cancelled_poll():
+    poll = _poll(status="cancelled")
+
+    with pytest.raises(voting.BallotError, match="That election was cancelled.") as error:
+        services.give_proxy(poll, "100", "200")
+
+    assert i18n.ballot_error(error.value, "fr") == "Ce sondage a été annulé."

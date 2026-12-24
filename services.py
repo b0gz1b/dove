@@ -120,6 +120,10 @@ async def create_election(
     )
 
 
+def is_not_started(election: Election) -> bool:
+    return election.status in ("submitting", "nominating", "draft", "scheduled")
+
+
 def start_election(election: Election, *, now: float | None = None) -> None:
     if election.status in ("submitting", "nominating"):
         if election.pending_options:
@@ -177,7 +181,9 @@ def proxy_ballot_is_cast(election: Election, giver_id: str) -> bool:
 
 
 def check_proxies_can_change(election: Election) -> None:
-    if not election.is_open:
+    if election.status == "cancelled":
+        raise v.BallotError("That election was cancelled.")
+    if not election.is_open and not is_not_started(election):
         raise v.BallotError("This election is closed.")
 
 

@@ -178,7 +178,8 @@ async def main():
     )
     options_election = B.store.get(submission_election_id)
     assert options_election.status == "submitting"
-    assert "view" not in creator.response.send_message.call_args.kwargs
+    not_started_view = creator.response.send_message.call_args.kwargs["view"]
+    assert [button.item.label for button in not_started_view.children] == ["Give my proxy"]
     assert options_election.options["pending_k"] == 2
     assert options_election.options["duration_minutes"] == 10
     assert "Option submissions are open" in B.poll_embed(options_election).description
@@ -579,7 +580,7 @@ async def main():
     assert "Wikipédia" in french_poll.fields[1].value
     french_results = B.results_embed(e, B.tally(e))
     assert any("Soutien de premier choix" in field.name for field in french_results.fields)
-    assert B.poll_view(e).children[0].item.label == "Voter"
+    assert B.VoteButton(e.id).item.label == "Voter"
     veto_election = await B.store.create(
         guild_id=1,
         channel_id=10,

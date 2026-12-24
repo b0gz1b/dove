@@ -543,10 +543,7 @@ async def _refresh_poll_message(bot: commands.Bot, e: Election):
     try:
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
         msg = await channel.fetch_message(e.message_id)
-        if not e.is_open:
-            await msg.edit(embed=poll_embed(e), view=None)
-        else:
-            await msg.edit(embed=poll_embed(e), view=poll_view(e))
+        await msg.edit(embed=poll_embed(e), view=poll_view(e))
     except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
         log.warning("Couldn't update poll message for election %s: %s", e.id, exc)
 
@@ -582,6 +579,14 @@ def schedule_refresh(bot: commands.Bot, e: Election):
     _refresh_tasks[e.id] = task
 
 
+def _not_open_text(e: Election) -> str:
+    if services.is_not_started(e):
+        return _t(e.guild_id, "Voting has not started yet.")
+    if e.status == "cancelled":
+        return _t(e.guild_id, "That election was cancelled.")
+    return _t(e.guild_id, "This election is closed.")
+
+
 async def _save_ballot(
     interaction: discord.Interaction,
     e: Election,
@@ -589,9 +594,7 @@ async def _save_ballot(
     ballot_owner: str | None = None,
 ) -> bool:
     if not e.is_open:
-        await interaction.response.send_message(
-            _t(e.guild_id, "This election is closed."), ephemeral=True
-        )
+        await interaction.response.send_message(_not_open_text(e), ephemeral=True)
         return False
     user_id = str(interaction.user.id)
     if ballot_owner is not None:
@@ -816,8 +819,13 @@ async def _change_proxy(
     interaction: discord.Interaction,
     e: Election,
     holder: discord.User | discord.Member | None,
+    *,
+    edit: bool = False,
 ):
-    """Give the user's proxy to `holder`, or revoke it if None, then tell the holders."""
+    """Give the user's proxy to `holder`, or revoke it if None, then tell the holders.
+
+    With `edit`, the answer replaces the private message the user clicked on.
+    """
     giver_id = str(interaction.user.id)
     try:
         if holder is None:
@@ -835,7 +843,10 @@ async def _change_proxy(
             i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
         )
     await store.save()
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    if edit:
+        await interaction.response.defer()
+    else:
+        await interaction.response.defer(ephemeral=True, thinking=True)
 
     names = {
         "giver": discord.utils.escape_markdown(interaction.user.display_name),
@@ -854,7 +865,11 @@ async def _change_proxy(
         messages[str(holder.id)] = _t(
             e.guild_id,
             "{giver} gave you their proxy for the poll **{title}**. "
-            "Press **Vote** on the poll to cast their ballot.",
+            + (
+                "Press **Vote** on the poll to cast their ballot."
+                if e.is_open
+                else "You will get a message when voting opens."
+            ),
             **names,
         )
         lines = [
@@ -873,9 +888,83 @@ async def _change_proxy(
                     holder=f"<@{user_id}>",
                 )
             )
-    await interaction.followup.send(
-        "\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
-    )
+    content, no_ping = "\n".join(lines), discord.AllowedMentions.none()
+    if edit:
+        await interaction.edit_original_response(
+            content=content, view=None, allowed_mentions=no_ping
+        )
+    else:
+        await interaction.followup.send(content, ephemeral=True, allowed_mentions=no_ping)
+
+
+_notice_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_proxy_notices(client: discord.Client, e: Election):
+    """Tell proxy holders that voting is open, without delaying other polls."""
+    if e.procurations:
+        task = asyncio.create_task(_notify_proxy_holders(client, e))
+        _notice_tasks.add(task)
+        task.add_done_callback(_notice_tasks.discard)
+
+
+async def _notify_proxy_holders(client: discord.Client, e: Election):
+    max_names = 20  # keeps the message under Discord's 2000-character limit
+    guild = client.get_guild(e.guild_id)
+    title = discord.utils.escape_markdown(e.title)
+    by_holder: dict[str, list[str]] = {}
+    for giver, holder in e.procurations.items():
+        by_holder.setdefault(holder, []).append(giver)
+    for holder, givers in by_holder.items():
+        names = await asyncio.gather(
+            *(_display_name(guild, giver) for giver in givers[:max_names])
+        )
+        listed = ", ".join(discord.utils.escape_markdown(name) for name in names)
+        if len(givers) > max_names:
+            listed += f" (+{len(givers) - max_names})"
+        text = _t(
+            e.guild_id,
+            "Voting is open in the poll **{title}**. "
+            "Press **Vote** on the poll to cast a ballot for: {names}.",
+            title=title,
+            names=listed,
+        )
+        if await _send_dm(client, e, holder, text):
+            continue
+        warning = _t(
+            e.guild_id,
+            "Voting is open in the poll **{title}**, but {holder} could not be told by direct "
+            "message. Please tell them yourself.",
+            title=title,
+            holder=discord.utils.escape_markdown(await _display_name(guild, holder)),
+        )
+        for giver in givers:
+            await _send_dm(client, e, giver, warning)
+
+
+class ProxyView(discord.ui.View):
+    """Private menu to give a proxy, or to change or revoke the current one."""
+
+    def __init__(self, e: Election, holder_id: str | None):
+        super().__init__(timeout=300)
+        self.election_id = e.id
+        self.select = discord.ui.UserSelect(placeholder=_t(e.guild_id, "Choose a member"))
+        self.select.callback = self.on_select
+        self.add_item(self.select)
+        if holder_id is not None:
+            revoke = discord.ui.Button(
+                label=_t(e.guild_id, "Revoke my proxy"), style=discord.ButtonStyle.danger
+            )
+            revoke.callback = self.on_revoke
+            self.add_item(revoke)
+
+    async def on_select(self, interaction: discord.Interaction):
+        await _change_proxy(
+            interaction, store.get(self.election_id), self.select.values[0], edit=True
+        )
+
+    async def on_revoke(self, interaction: discord.Interaction):
+        await _change_proxy(interaction, store.get(self.election_id), None, edit=True)
 
 
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
@@ -1022,9 +1111,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
                 _t(interaction.guild_id, "Election not found."), ephemeral=True
             )
         if not e.is_open:
-            return await interaction.response.send_message(
-                _t(e.guild_id, "This election is closed."), ephemeral=True
-            )
+            return await interaction.response.send_message(_not_open_text(e), ephemeral=True)
         user_id = str(interaction.user.id)
         givers = [giver for giver, holder in e.procurations.items() if holder == user_id]
         if user_id in e.procurations and not givers:
@@ -1121,6 +1208,51 @@ class MyBallotButton(
         await interaction.response.send_message(text, ephemeral=True)
 
 
+class ProxyButton(
+    discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:proxy:(?P<id>[0-9]+)"
+):
+    def __init__(self, election_id: int):
+        e = store.get(election_id)
+        super().__init__(
+            discord.ui.Button(
+                label=_t(e.guild_id, "Give my proxy") if e else "Give my proxy",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"ballot:proxy:{election_id}",
+            )
+        )
+        self.election_id = election_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        e = store.get(self.election_id, interaction.guild_id)
+        if not e:
+            return await interaction.response.send_message(
+                _t(interaction.guild_id, "Election not found."), ephemeral=True
+            )
+        try:
+            services.check_proxies_can_change(e)
+        except v.BallotError as err:
+            return await interaction.response.send_message(
+                i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
+            )
+        holder_id = e.procurations.get(str(interaction.user.id))
+        await interaction.response.send_message(
+            _t(e.guild_id, "Choose who votes for you in this poll.")
+            if holder_id is None
+            else _t(
+                e.guild_id,
+                "{holder} has your proxy. Choose someone else or revoke it.",
+                holder=f"<@{holder_id}>",
+            ),
+            view=ProxyView(e, holder_id),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+
 class CloseButton(
     discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:close:(?P<id>[0-9]+)"
 ):
@@ -1207,11 +1339,16 @@ class RejectOptionButton(
         await _review_option(interaction, self.election_id, self.submission_id, accept=False)
 
 
-def poll_view(e: Election) -> discord.ui.View:
+def poll_view(e: Election) -> discord.ui.View | None:
+    if not e.is_open and not services.is_not_started(e):
+        return None
     view = discord.ui.View(timeout=None)
-    view.add_item(VoteButton(e.id))
-    view.add_item(MyBallotButton(e.id))
-    view.add_item(CloseButton(e.id))
+    if e.is_open:
+        view.add_item(VoteButton(e.id))
+        view.add_item(MyBallotButton(e.id))
+    view.add_item(ProxyButton(e.id))
+    if e.is_open:
+        view.add_item(CloseButton(e.id))
     return view
 
 
@@ -1425,11 +1562,13 @@ class BallotBot(commands.Bot):
 
     async def _shutdown(self):
         log.info("SIGTERM received, shutting down")
-        # Let polls being started or closed finish updating Discord.
+        # Let polls being started or closed finish updating Discord and telling proxy holders.
         # Stay under Docker's 10 s stop timeout.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 8
-        while any(lock.locked() for lock in _close_locks.values()) and loop.time() < deadline:
+        while (
+            _notice_tasks or any(lock.locked() for lock in _close_locks.values())
+        ) and loop.time() < deadline:
             await asyncio.sleep(0.1)
         # No await since the check above: auto_close can't start or close a poll we'd then cut off.
         self.auto_close.cancel()
@@ -1442,6 +1581,7 @@ class BallotBot(commands.Bot):
         self.add_dynamic_items(
             VoteButton,
             MyBallotButton,
+            ProxyButton,
             CloseButton,
             AcceptOptionButton,
             RejectOptionButton,
@@ -1481,6 +1621,7 @@ class BallotBot(commands.Bot):
                     async with _close_locks.setdefault(e.id, asyncio.Lock()):
                         services.start_election(e, now=now)
                         await store.save()
+                        _schedule_proxy_notices(self, e)
                         await _refresh_poll_message(self, e)
                 except Exception:
                     log.exception("scheduled start failed for %s", e.id)
@@ -1569,11 +1710,7 @@ async def create(
             ephemeral=True,
         )
 
-    embed = poll_embed(e)
-    if e.is_open:
-        await interaction.response.send_message(embed=embed, view=poll_view(e))
-    else:
-        await interaction.response.send_message(embed=embed)
+    await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))
     msg = await interaction.original_response()
     e.message_id = msg.id
     await store.save()
@@ -1986,6 +2123,7 @@ async def start(interaction: discord.Interaction, election_id: int):
         async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
             await interaction.response.defer(ephemeral=True)
             await store.save()
+            _schedule_proxy_notices(interaction.client, e)
             await _refresh_poll_message(interaction.client, e)
         return await interaction.followup.send(
             _t(e.guild_id, "Voting has started."), ephemeral=True
@@ -2024,6 +2162,7 @@ async def start(interaction: discord.Interaction, election_id: int):
                 pass  # Message already deleted or inaccessible
         e.proposal_message_ids = []
         await store.save()
+        _schedule_proxy_notices(interaction.client, e)
         await _refresh_poll_message(interaction.client, e)
     await interaction.followup.send(_t(e.guild_id, "Voting has started."), ephemeral=True)
 

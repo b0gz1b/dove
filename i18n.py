@@ -40,6 +40,15 @@ _FR = {
     "{giver} took back their proxy for the poll **{title}**. You no longer vote for them.": "{giver} a repris sa procuration pour le sondage **{title}**. Vous ne votez plus à sa place.",
     "{holder} could not be told by direct message. Please tell them yourself.": "{holder} n'a pas pu être prévenu par message privé. Prévenez cette personne vous-même.",
     "Proxy ballots you have not cast yet: {count}": "Bulletins par procuration que vous n'avez pas encore déposés : {count}",
+    "{giver} gave you their proxy for the poll **{title}**. You will get a message when voting opens.": "{giver} vous a donné sa procuration pour le sondage **{title}**. Vous recevrez un message à l'ouverture du vote.",
+    "Voting is open in the poll **{title}**. Press **Vote** on the poll to cast a ballot for: {names}.": "Le vote est ouvert pour le sondage **{title}**. Cliquez sur **Voter** dans le sondage pour déposer un bulletin au nom de : {names}.",
+    "Voting is open in the poll **{title}**, but {holder} could not be told by direct message. Please tell them yourself.": "Le vote est ouvert pour le sondage **{title}**, mais {holder} n'a pas pu être prévenu par message privé. Prévenez cette personne vous-même.",
+    "Give my proxy": "Donner ma procuration",
+    "Revoke my proxy": "Révoquer ma procuration",
+    "Choose a member": "Choisissez un membre",
+    "Choose who votes for you in this poll.": "Choisissez qui votera à votre place dans ce sondage.",
+    "{holder} has your proxy. Choose someone else or revoke it.": "{holder} a votre procuration. Choisissez quelqu'un d'autre ou révoquez-la.",
+    "Voting has not started yet.": "Le vote n'a pas encore commencé.",
     "Not cast yet": "Pas encore déposé",
     "Already cast": "Déjà déposé",
     "That proxy assignment would create a cycle.": "Cette procuration créerait une boucle.",
@@ -234,6 +243,7 @@ def ballot_error(error: Exception, language: str) -> str:
             key: _FR[key]
             for key in (
                 "This election is closed.",
+                "That election was cancelled.",
                 "You cannot give your proxy to yourself.",
                 "That user is not a member of this server.",
                 "You cannot give your proxy to a bot.",
