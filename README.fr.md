@@ -182,4 +182,4 @@ Ces pages sont en anglais.
 
 [GNU General Public License v3.0](LICENSE). whalrus est distribué séparément sous sa propre licence.
 
-La colombe figurant sur l'[image d'aperçu](.github/social-preview.svg) du dépôt provient d'[OpenMoji](https://openmoji.org/) et est soumise à la licence [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.fr).
+La colombe figurant sur l'[image d'aperçu](.github/social-preview.png) du dépôt provient d'[OpenMoji](https://openmoji.org/) et est soumise à la licence [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.fr).
