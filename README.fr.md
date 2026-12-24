@@ -2,6 +2,8 @@
 
 [English](README.md) | Français
 
+[![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![Licence](https://img.shields.io/github/license/b0gz1b/dove?label=Licence)](LICENSE)
+
 **Discord Options & Voting Engine** est un bot Discord à héberger soi-même, qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les messages sont disponibles en français et en anglais, au choix de chaque serveur.
 
 - [Méthodes de vote](#méthodes-de-vote)
@@ -9,6 +11,7 @@
 - [Héberger le bot](#héberger-le-bot)
 - [Données et confidentialité](#données-et-confidentialité)
 - [Développement](#développement)
+- [Aide et contribution](#aide-et-contribution)
 
 ## Méthodes de vote
 
@@ -149,6 +152,15 @@ make build   # construit l'image dove:local
 | `i18n.py` | Messages en anglais et en français |
 
 Les dépendances sont figées avec leurs empreintes. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock`, qui nécessite [uv](https://docs.astral.sh/uv/). Voir [README_TESTING.md](README_TESTING.md) pour les tests sur Discord et [ROADMAP.md](ROADMAP.md) pour la suite prévue (tous deux en anglais).
+
+## Aide et contribution
+
+Ces pages sont en anglais.
+
+- [Obtenir de l'aide](SUPPORT.md) : questions et bogues.
+- [Contribuer](CONTRIBUTING.md) : installation, règles de code et pull requests.
+- [Politique de sécurité](SECURITY.md) : signaler une faille en privé.
+- [Gouvernance](GOVERNANCE.md) : qui décide.
 
 ## Licence
 

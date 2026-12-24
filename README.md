@@ -2,6 +2,8 @@
 
 English | [Français](README.fr.md)
 
+[![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![License](https://img.shields.io/github/license/b0gz1b/dove?label=License)](LICENSE)
+
 **Discord Options & Voting Engine** is a self-hosted Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Messages are available in English and French, per server.
 
 - [Voting methods](#voting-methods)
@@ -9,6 +11,7 @@ English | [Français](README.fr.md)
 - [Running the bot](#running-the-bot)
 - [Data and privacy](#data-and-privacy)
 - [Development](#development)
+- [Help and contributing](#help-and-contributing)
 
 ## Voting methods
 
@@ -149,6 +152,13 @@ make build   # build the container image as dove:local
 | `i18n.py` | English and French messages |
 
 Dependencies are pinned with hashes. To change one, edit the matching `.in` file and run `make lock`, which requires [uv](https://docs.astral.sh/uv/). See [README_TESTING.md](README_TESTING.md) for the live Discord tests and [ROADMAP.md](ROADMAP.md) for planned work.
+
+## Help and contributing
+
+- [Getting help](SUPPORT.md): questions and bugs.
+- [Contributing](CONTRIBUTING.md): setup, code rules and pull requests.
+- [Security policy](SECURITY.md): report vulnerabilities privately.
+- [Governance](GOVERNANCE.md): who decides.
 
 ## License
 
