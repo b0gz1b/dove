@@ -133,10 +133,20 @@ Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour 
 
 Le [workflow de publication](.github/workflows/release.yml) lance les vérifications et les tests sur Discord, puis publie l'image :
 
-- un push sur `main`, ou un lancement manuel sur `main`, publie `latest` et **la déploie** ;
+- un push sur `main`, ou un lancement manuel sur `main`, publie `latest`, que le serveur de production **déploie ensuite de lui-même** ;
 - un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub.
 
-Le déploiement nécessite un runner auto-hébergé Linux x64 portant le label `dove-deploy`, avec Docker Compose, un accès en écriture à `/opt/appdata/compose`, et les répertoires et le fichier `.env` préparés comme ci-dessus. Le jeton reste sur cette machine. L'accès à Docker équivaut à un accès root : utilisez une machine ou une VM dédiée et n'y exécutez jamais de pull requests non fiables. Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
+GitHub n'a aucun accès au serveur. Un timer systemd y cherche une nouvelle image toutes les 5 minutes et redémarre le bot quand il y en a une. Une fois les répertoires et le fichier `.env` préparés comme ci-dessus, installez-le depuis une copie de ce dépôt :
+
+```bash
+sudo cp deploy/dove-update.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dove-update.timer
+```
+
+`journalctl -u dove-update` montre ce qu'il a fait. Pour revenir à une ancienne version, indiquez `DOVE_IMAGE` dans `.env` : le timer s'y tient. Les changements de `compose.yaml` et des fichiers de `deploy/` doivent être copiés à la main sur le serveur. N'enregistrez pas de runner auto-hébergé sur ce dépôt : il est public, et une pull request pourrait exécuter du code sur cette machine.
+
+Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
 
 ## Données et confidentialité
 

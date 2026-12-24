@@ -133,10 +133,20 @@ To update, run `docker compose pull && docker compose up -d`. To stay on a fixed
 
 The [release workflow](.github/workflows/release.yml) runs the checks and the live Discord tests, then publishes the image:
 
-- a push to `main`, or a manual run on `main`, publishes `latest` and **deploys it**;
+- a push to `main`, or a manual run on `main`, publishes `latest`, which the production host then **deploys by itself**;
 - a `vX.Y.Z` tag publishes a versioned image and creates a GitHub release.
 
-The deploy job needs a self-hosted Linux x64 runner labelled `dove-deploy`, with Docker Compose, write access to `/opt/appdata/compose`, and the directories and `.env` set up as above. The token stays on that host. Access to Docker is equivalent to root, so use a dedicated machine or VM and never run untrusted pull requests on it. The live tests need the `TEST_BOT_TOKEN` and `TEST_GUILD_ID` secrets, described in [README_TESTING.md](README_TESTING.md).
+GitHub has no access to the host. A systemd timer on the host looks for a new image every 5 minutes and restarts the bot when there is one. With the directories and `.env` set up as above, install it from a copy of this repository:
+
+```bash
+sudo cp deploy/dove-update.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dove-update.timer
+```
+
+`journalctl -u dove-update` shows what it did. To go back to an older version, set `DOVE_IMAGE` in `.env`: the timer keeps to it. Changes to `compose.yaml` and to the files in `deploy/` must be copied to the host by hand. Don't register a self-hosted runner on this repository: it is public, so a pull request could run code on that machine.
+
+The live tests need the `TEST_BOT_TOKEN` and `TEST_GUILD_ID` secrets, described in [README_TESTING.md](README_TESTING.md).
 
 ## Data and privacy
 
