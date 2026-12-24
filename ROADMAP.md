@@ -6,22 +6,27 @@ Written on 24 December 2026. Check it against `gh issue list` and `gh pr list` b
 
 ## 1. Open work
 
-- [#150](https://github.com/b0gz1b/dove/issues/150): live tests for `/election delete` and `/privacy erase`. Start here: they can't be undone.
-- [#153](https://github.com/b0gz1b/dove/issues/153): native review of the French texts.
-- [#151](https://github.com/b0gz1b/dove/issues/151): live tests for `edit`, `cancel` and `decline_proxy`.
-- [#152](https://github.com/b0gz1b/dove/issues/152): live tests for `export`, `/settings retention` and `/privacy export`.
+- #153: native review of the French texts.
+- #150, #151 and #152: live tests for the commands that have none. #158 covers them.
 
 ## 2. Decisions only the owner can make
 
-**#106** left out two optional parts: a minimum time on the server, and turnout in the results. Open a new issue if the owner wants them.
-
 `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 
-## Voting rules (#116, #117)
+## 3. Voting rules (#116, #117)
 
 - The owner's choices: split votes tied for first (IRV, two-round), no Bucklin support for options left out, median removal for Majority Judgment, "at or below the average" for Nanson, Coombs stops at a majority of first choices, Schulze keeps margins.
 - Each poll stores the `rules_version` it was created with, and `voting.py` keeps every version. To change a method again, raise `CURRENT_RULES` and list the method in `_CHANGED_RULES`. Never change how an existing version counts.
 - `tests/unit/test_voting_examples.py` has examples worked out by hand for all 23 methods, and `tests/unit/test_rule_versions.py` covers the cases where the versions differ.
+
+## 4. After merging to `main`
+
+Pull requests skip the publish and deploy jobs, so watch the run on `main` after each merge. If publish fails, nothing is deployed. If deploy fails, check that the bot is still running.
+
+## 5. Gaps left by `fix/closing-results`
+
+- **Live tests** don't call these commands: `edit`, `export`, `cancel`, `delete`, `decline_proxy`, `retention`, `/privacy export` and `/privacy erase`. They are only tested with a simulated Discord. Start with `delete` and `/privacy erase`, which can't be undone.
+- **#106** left out two optional parts: a minimum time on the server, and turnout in the results. Open a new issue if the owner wants them.
 
 ## Limits to know before adding a command
 
