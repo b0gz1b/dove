@@ -605,6 +605,12 @@ async def _save_ballot(
         await store.save()
         schedule_refresh(interaction.client, e)
         return True
+    # The voter may have given their proxy after opening this menu.
+    if user_id in e.procurations:
+        await interaction.response.send_message(
+            _t(e.guild_id, "Revoke your proxy before casting your own ballot."), ephemeral=True
+        )
+        return False
     # In dummy mode, accumulate multiple ballots per user; otherwise overwrite
     if e.dummy:
         e.ballots[user_id] = [*e.ballots.get(user_id, []), data]

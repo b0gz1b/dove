@@ -565,6 +565,28 @@ def test_proxy_voter_can_review_delegated_ballot_and_must_revoke_before_voting(
     assert "Revoke your proxy" in interaction.response.send_message.await_args.args[0]
 
 
+def test_voter_cannot_submit_an_open_menu_after_giving_their_proxy(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    monkeypatch.setattr(bot, "store", store)
+    monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
+    interaction = _interaction(200)
+
+    async def vote_after_delegating():
+        view = bot.PickOneView(election)
+        election.procurations["200"] = "100"
+        view.select._values = ["0"]
+        await view.on_select(interaction)
+
+    asyncio.run(vote_after_delegating())
+
+    assert election.ballots == {}
+    interaction.response.send_message.assert_awaited_once_with(
+        "Revoke your proxy before casting your own ballot.", ephemeral=True
+    )
+    interaction.response.edit_message.assert_not_awaited()
+
+
 def test_my_ballot_uses_only_the_voters_effective_proxy_ballot(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
     election = _election(store)
