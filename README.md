@@ -55,7 +55,7 @@ Optional settings of `/election create`:
 | `open_submissions`, `max_suggestions` | Lets members suggest options for approval before voting opens, with a limit on pending suggestions per member (5 by default) |
 | `eligible_role` | Only members with this role can vote or give a proxy. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
 | `public_ballots` | Allows ballots to be published with names |
-| `dummy` | Test poll: one person can cast several ballots |
+| `dummy` | Test poll: one person can cast several ballots, up to 100 including those cast by proxy |
 
 ### Commands
 

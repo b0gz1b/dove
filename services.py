@@ -11,6 +11,10 @@ import voting as v
 from store import Election, OptionSubmission, Store
 
 
+# Ballots one person can cast in a test poll. They all count, and long counts slow the bot down.
+MAX_TEST_BALLOTS = 100
+
+
 def _parse_start_at(value: str | None) -> float | None:
     if value is None:
         return None
@@ -350,6 +354,20 @@ def proxy_ballot_is_cast(election: Election, giver_id: str) -> bool:
     """Tell whether the proxy holder has cast this voter's ballot."""
     holder = election.procurations.get(giver_id)
     return giver_id in election.proxy_ballots.get(holder, {})
+
+
+def ballot_limit_reached(election: Election, user_id: str, giver_id: str | None = None) -> bool:
+    """Tell whether someone has no ballot left to cast in a test poll, for `giver_id` if given.
+
+    Their own ballots add up, and each proxy ballot they cast counts as one more. Casting a proxy
+    ballot again replaces it, so that is always allowed.
+    """
+    if not election.dummy:
+        return False
+    proxy_ballots = election.proxy_ballots.get(user_id, {})
+    if giver_id in proxy_ballots:
+        return False
+    return len(election.ballots.get(user_id, [])) + len(proxy_ballots) >= MAX_TEST_BALLOTS
 
 
 def check_proxies_can_change(election: Election) -> None:

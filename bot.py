@@ -687,6 +687,22 @@ async def _poll_or_reply(interaction: discord.Interaction, election_id: int) -> 
     return e
 
 
+async def _refuse_over_limit(
+    interaction: discord.Interaction, e: Election, ballot_owner: str | None = None
+) -> bool:
+    if not services.ballot_limit_reached(e, str(interaction.user.id), ballot_owner):
+        return False
+    await interaction.response.send_message(
+        _t(
+            e.guild_id,
+            "You can cast at most {limit} ballots in a test poll, proxies included.",
+            limit=services.MAX_TEST_BALLOTS,
+        ),
+        ephemeral=True,
+    )
+    return True
+
+
 async def _save_ballot(
     interaction: discord.Interaction,
     e: Election,
@@ -714,6 +730,8 @@ async def _save_ballot(
                 refusal, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
             )
             return False
+        if await _refuse_over_limit(interaction, e, ballot_owner):
+            return False
         e.proxy_ballots.setdefault(user_id, {})[ballot_owner] = data
         await store.save(e)
         schedule_refresh(interaction.client, e)
@@ -728,6 +746,8 @@ async def _save_ballot(
         await interaction.response.send_message(
             _not_eligible_text(e), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
         )
+        return False
+    if await _refuse_over_limit(interaction, e):
         return False
     # In dummy mode, accumulate multiple ballots per user; otherwise overwrite
     if e.dummy:
