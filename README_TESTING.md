@@ -23,9 +23,11 @@ Election creation and rule-option validation live in `services.py`. The service 
 
 The integration test starts the bot against Discord, syncs its application commands to the configured test guild, checks the complete registered command surface, and verifies guild/channel/message API access. It exercises language settings and the open-poll workflow, including option descriptions, proposals, review/privacy, approval and rejection, proposal recaps, starting the poll, and identifying approved-option submitters. It then drives single-choice, veto, approval, grade, ranking, and repeat-ballot voting; checks ballot review, proxy delegation and proxy listings, closed results and ranked-method comparison; and verifies anonymous/identified ballot publication rules. Persisted state and the actual Discord poll, proposal, result, and publication messages are checked. Interaction objects are mocked because a bot token cannot create genuine user slash-command interactions; command registration and the resulting Discord message operations use the live API.
 
-The test creates a uniquely named temporary text channel and messages and deletes them in a `finally` cleanup block. The two-round smoke election submits ranked ballots that produce a different first-round favorite and runoff winner, then checks that both round tallies are published.
+`test_discord_data_commands.py` covers the commands that change, export or erase a poll's data: `delete`, `/privacy erase`, `/privacy export`, `/settings retention`, `cancel`, `edit`, `export` and `decline_proxy`. For those that erase data, it reads the test's temporary database directly and checks what is kept as well as what is removed.
 
-1. Create a dedicated Discord application and bot in the Discord Developer Portal. Invite it only to a disposable test server with the `bot` and `applications.commands` scopes. Grant it **Manage Channels**, **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History** permissions.
+Each test creates a uniquely named temporary text channel and messages and deletes them in a `finally` cleanup block. The two-round smoke election submits ranked ballots that produce a different first-round favorite and runoff winner, then checks that both round tallies are published.
+
+1. Create a dedicated Discord application and bot in the Discord Developer Portal. Invite it only to a disposable test server with the `bot` and `applications.commands` scopes. Grant it **Manage Channels**, **View Channel**, **Send Messages**, **Embed Links**, **Attach Files**, and **Read Message History** permissions.
 2. Set the bot token and test server ID locally:
 
    ```bash

@@ -26,10 +26,10 @@ The five GitHub Actions updates are combined in one pull request. Every action n
 
 Pull requests skip the publish and deploy jobs, so watch the first run on `main` after the merge. If publish fails, nothing is deployed. If deploy fails, check that the bot is still running.
 
-## 5. Gaps left by `fix/closing-results`
+## 5. Gaps left by `fix/closing-results` (live tests done)
 
-- **Live tests** don't call these commands: `edit`, `export`, `cancel`, `delete`, `decline_proxy`, `retention`, `/privacy export` and `/privacy erase`. They are only tested with a simulated Discord. Start with `delete` and `/privacy erase`, which can't be undone.
-- **#106** left out two optional parts: a minimum time on the server, and turnout in the results. Open a new issue if the owner wants them.
+- `tests/integration/test_discord_data_commands.py` covers the commands the live tests didn't call: `edit`, `export`, `cancel`, `delete`, `decline_proxy`, `/settings retention`, `/privacy export` and `/privacy erase`. One thing stays untested against Discord: direct messages that are delivered, because the test members don't exist.
+- **For the owner:** #106 left out two optional parts, a minimum time on the server and turnout in the results. Open a new issue if you want them.
 
 ## Limits to know before adding a command
 
