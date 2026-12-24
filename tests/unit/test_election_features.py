@@ -8,6 +8,7 @@ import discord
 import pytest
 
 import bot
+import services
 from store import OptionSubmission, Store
 
 
@@ -628,6 +629,7 @@ def test_proxy_rejects_bots(tmp_path, monkeypatch, language, expected):
 
 def test_proxy_holder_is_told_by_direct_message(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
+    asyncio.run(store.set_guild_setting(1, "max_proxy_revocations", 3))
     election = _election(store, message_id=77)
     monkeypatch.setattr(bot, "store", store)
 
@@ -675,6 +677,7 @@ def test_proxy_holder_is_told_by_direct_message(tmp_path, monkeypatch):
 def test_giver_is_told_when_the_direct_message_fails(tmp_path, monkeypatch, language, warning):
     store = Store(str(tmp_path / "elections.json"))
     asyncio.run(store.set_guild_setting(1, "language", language))
+    asyncio.run(store.set_guild_setting(1, "max_proxy_revocations", 2))
     election = _election(store)
     monkeypatch.setattr(bot, "store", store)
 
@@ -1369,8 +1372,10 @@ def test_proxy_button_gives_then_revokes_a_proxy(tmp_path, monkeypatch, status):
         pressed = _interaction(100)
         await bot.ProxyButton(election.id).callback(pressed)
         reply = pressed.response.send_message.await_args
-        assert reply.args == ("<@200> has your proxy. Choose someone else or revoke it.",)
-        _, revoke = reply.kwargs["view"].children
+        assert reply.args == (
+            "<@200> has your proxy. If you revoke it, you can't give a proxy again in this poll.",
+        )
+        (revoke,) = reply.kwargs["view"].children
         revoked = _interaction(100)
         await revoke.callback(revoked)
         assert election.procurations == {}
@@ -1507,3 +1512,67 @@ def test_opening_message_fits_when_someone_holds_many_proxies(tmp_path, monkeypa
     (text,) = interaction.direct_messages[200]
     assert len(text) <= 2000
     assert "(+280)" in text
+
+
+def test_proxies_setting_changes_the_limits(tmp_path, monkeypatch):
+    path = str(tmp_path / "elections.json")
+    store = Store(path)
+    election = _election(store)
+    monkeypatch.setattr(bot, "store", store)
+
+    denied = _interaction(100)
+    asyncio.run(bot.set_proxies.callback(denied, 5, 5))
+    assert "Only someone with **Manage Server**" in denied.response.send_message.await_args.args[0]
+    assert services.proxy_limits(store, 1) == {"max_received": 1, "max_revocations": 1}
+
+    asyncio.run(bot.proxy.callback(_interaction(100), election.id, _member(200)))
+    refused = _interaction(101)
+    asyncio.run(bot.proxy.callback(refused, election.id, _member(200)))
+    assert "maximum number of proxies" in refused.response.send_message.await_args.args[0]
+    assert refused.direct_messages == {}
+
+    admin = _interaction(99, manage_guild=True)
+    asyncio.run(bot.set_proxies.callback(admin, 2, None))
+    assert services.proxy_limits(Store(path), 1) == {"max_received": 2, "max_revocations": 1}
+    assert admin.response.send_message.await_args.args[0].splitlines() == [
+        "Proxies one person can hold in a poll: 2",
+        "Times a voter can revoke in a poll before they can't give a proxy again: 1",
+    ]
+
+    asyncio.run(bot.proxy.callback(_interaction(101), election.id, _member(200)))
+    assert election.procurations == {"100": "200", "101": "200"}
+
+
+def test_voter_is_told_when_they_cannot_give_a_proxy_again(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    election.procurations = {"100": "200"}
+    monkeypatch.setattr(bot, "store", store)
+
+    revoked = _interaction(100)
+    asyncio.run(bot.revoke_proxy.callback(revoked, election.id))
+    assert revoked.followup.send.await_args.args[0].splitlines()[1:] == [
+        "You can't give a proxy again in this poll."
+    ]
+
+    pressed = _interaction(100)
+    asyncio.run(bot.ProxyButton(election.id).callback(pressed))
+    pressed.response.send_message.assert_awaited_once_with(
+        "You can no longer give a proxy in this poll, because you already revoked yours.",
+        ephemeral=True,
+    )
+
+
+def test_proxy_button_lets_the_holder_be_changed_when_the_server_allows_it(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    asyncio.run(store.set_guild_setting(1, "max_proxy_revocations", 2))
+    election = _election(store)
+    election.procurations = {"100": "200"}
+    monkeypatch.setattr(bot, "store", store)
+    pressed = _interaction(100)
+
+    asyncio.run(bot.ProxyButton(election.id).callback(pressed))
+
+    reply = pressed.response.send_message.await_args
+    assert reply.args == ("<@200> has your proxy. Choose someone else or revoke it.",)
+    assert len(reply.kwargs["view"].children) == 2

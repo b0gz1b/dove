@@ -468,6 +468,10 @@ async def _run_comprehensive(token, guild_id, database_path):
         proxy_poll = await proxy_creator.original_response()
         messages.append(proxy_poll)
 
+        # Two people delegate to the same holder, which the default limit refuses
+        await ballot_bot.set_proxies.callback(
+            _SmokeInteraction(client, channel, guild_id, 67001, manage_guild=True), 2, None
+        )
         # User 67002 delegates to 67001
         await ballot_bot.proxy.callback(
             _SmokeInteraction(client, channel, guild_id, 67002), proxy_id, _member(67001)

@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.2 — **Date d'entrée en vigueur :** 22 décembre 2026
+**Version :** 1.3 — **Date d'entrée en vigueur :** 24 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -16,11 +16,13 @@ Pour faire fonctionner les élections, DOVE enregistre les données dans une bas
 
 - les identifiants Discord du serveur, du salon, de l'élection, de son créateur, des votants et des auteurs ou réviseurs de propositions ;
 - le titre de l'élection, les options, les descriptions facultatives, la règle et ses paramètres, les dates, l'état et l'identifiant du message de sondage ;
-- les bulletins (choix, classement, approbations ou notes), les procurations et les bulletins déposés par un mandataire pour chaque votant, ainsi que les paramètres de langue du serveur.
+- les bulletins (choix, classement, approbations ou notes), les procurations, le nombre de fois où chaque votant a révoqué la sienne et les bulletins déposés par un mandataire pour chaque votant, ainsi que les paramètres de langue et de procuration du serveur.
 
 Les bulletins sont associés aux identifiants des votants afin d'empêcher les votes multiples et de permettre à chacun de consulter son bulletin. SQLite utilise le mode WAL : les fichiers `-wal` et `-shm` associés peuvent contenir des données et doivent être protégés avec la base. Pour une sauvegarde cohérente, utiliser une méthode compatible avec SQLite ou arrêter le bot, et conserver ensemble la base et ses fichiers WAL/SHM. Le bot ne chiffre pas ces fichiers ; l'exploitant doit protéger l'accès au serveur, à la base et aux sauvegardes. Le bot n'a besoin d'aucun intent privilégié et le code ne met en place ni publicité, ni profilage, ni suivi analytique. Discord et l'hébergeur peuvent toutefois traiter des données selon leurs propres politiques.
 
 Pour les élections avec une phase de propositions, DOVE conserve l'identifiant Discord de l'auteur avec chaque option soumise. Les identifiants des propositions en attente sont visibles uniquement dans la liste privée accessible au créateur du sondage et aux membres ayant la permission **Gérer le serveur** ; après approbation, l'identité reste consultable par ces personnes via `/election candidates`. Le sondage public n'affiche jamais ces identifiants. Les descriptions d'options sont publiques via `/election option_info`.
+
+Lorsqu'une procuration est donnée ou révoquée, et à l'ouverture du vote, DOVE envoie au mandataire un message privé Discord contenant le nom affiché du votant, le titre du sondage et un lien vers celui-ci. Si le message envoyé à l'ouverture ne peut pas être remis, le votant reçoit un message privé contenant le nom affiché du mandataire. Ces messages ne contiennent aucun bulletin et restent dans Discord ; DOVE n'en conserve pas de copie.
 
 ### Finalités et base juridique
 
@@ -58,7 +60,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.2 — **Effective date:** 22 December 2026
+**Version:** 1.3 — **Effective date:** 24 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -72,11 +74,13 @@ To operate elections, DOVE stores data in a SQLite database at the path configur
 
 - Discord server, channel, election, creator, voter, and option submitter or reviewer identifiers;
 - election title, choices, optional descriptions, rule and parameters, timestamps, status, and poll-message identifier;
-- ballots (choices, rankings, approvals, or grades), proxy assignments and ballots cast by a proxy holder for each voter, and the server language setting.
+- ballots (choices, rankings, approvals, or grades), proxy assignments, how many times each voter revoked theirs, ballots cast by a proxy holder for each voter, and the server's language and proxy settings.
 
 Ballots are associated with voter identifiers to prevent duplicate voting and let users view their own ballot. SQLite uses write-ahead logging (WAL); the related `-wal` and `-shm` files may contain data and must be protected along with the database. For a consistent backup, use a SQLite-aware method or stop the bot, and keep the database and its WAL/SHM files together. The bot does not encrypt these files; the operator must protect access to the server, database, and backups. The bot does not require privileged Discord intents and the code does not implement advertising, profiling, or analytics tracking. Discord and the hosting provider may process data under their own policies.
 
 For elections with an option-submission phase, DOVE stores each submitter's Discord ID with their proposed option. IDs for pending submissions are visible only in the private review list available to the poll creator and members with **Manage Server**; after approval, those administrators can still look up submitter IDs with `/election candidates`. The public poll never displays submitter IDs. Option descriptions are publicly available through `/election option_info`.
+
+When a proxy is given or revoked, and when voting opens, DOVE sends the holder a Discord direct message with the voter's display name, the poll title, and a link to the poll. If the message sent when voting opens cannot be delivered, the voter receives a direct message with the holder's display name. These messages never contain ballots and remain in Discord; DOVE does not keep a copy.
 
 ### Purposes and legal basis
 

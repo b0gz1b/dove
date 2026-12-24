@@ -124,3 +124,19 @@ def test_store_roundtrips_ballots_for_100_large_guilds(tmp_path):
     assert len(reopened.elections) == 100
     assert sum(len(election.ballots) for election in reopened.elections.values()) == 100_000
     assert reopened.get(100, guild_id=100).ballots["999"] == "Alpha"
+
+
+def test_store_loads_elections_saved_before_proxy_limits(tmp_path):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    election = _create_election(store)
+    election.procurations = {"100": "300", "200": "300"}
+    asyncio.run(store.save())
+    with sqlite3.connect(path) as connection:
+        metadata = json.loads(connection.execute("SELECT metadata FROM elections").fetchone()[0])
+        del metadata["proxy_revocations"]
+        connection.execute("UPDATE elections SET metadata = ?", (json.dumps(metadata),))
+
+    reopened = Store(path).get(election.id)
+    assert reopened.proxy_revocations == {}
+    assert reopened.procurations == {"100": "300", "200": "300"}

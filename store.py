@@ -205,6 +205,8 @@ class Election:
     proposal_message_ids: list[int] = field(default_factory=list)
     dummy: bool = False
     procurations: dict[str, str] = field(default_factory=dict)
+    # How many times each voter revoked or changed their proxy.
+    proxy_revocations: dict[str, int] = field(default_factory=dict)
     proxy_ballots: _TrackedProxyBallots = field(
         default_factory=lambda: _TrackedProxyBallots({}, lambda _: None)
     )

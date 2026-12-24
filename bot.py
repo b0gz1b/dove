@@ -827,6 +827,7 @@ async def _change_proxy(
     With `edit`, the answer replaces the private message the user clicked on.
     """
     giver_id = str(interaction.user.id)
+    limits = services.proxy_limits(store, e.guild_id)
     try:
         if holder is None:
             previous = services.revoke_proxy(e, giver_id)
@@ -837,6 +838,7 @@ async def _change_proxy(
                 str(holder.id),
                 is_member=isinstance(holder, discord.Member),
                 is_bot=holder.bot,
+                **limits,
             )
     except v.BallotError as err:
         return await interaction.response.send_message(
@@ -861,6 +863,8 @@ async def _change_proxy(
         )
     if holder is None:
         lines = [_t(e.guild_id, "Your proxy has been revoked. Your vote is now your own again.")]
+        if not services.can_give_proxy(e, giver_id, limits["max_revocations"]):
+            lines.append(_t(e.guild_id, "You can't give a proxy again in this poll."))
     else:
         messages[str(holder.id)] = _t(
             e.guild_id,
@@ -945,12 +949,13 @@ async def _notify_proxy_holders(client: discord.Client, e: Election):
 class ProxyView(discord.ui.View):
     """Private menu to give a proxy, or to change or revoke the current one."""
 
-    def __init__(self, e: Election, holder_id: str | None):
+    def __init__(self, e: Election, holder_id: str | None, can_give: bool = True):
         super().__init__(timeout=300)
         self.election_id = e.id
-        self.select = discord.ui.UserSelect(placeholder=_t(e.guild_id, "Choose a member"))
-        self.select.callback = self.on_select
-        self.add_item(self.select)
+        if can_give:
+            self.select = discord.ui.UserSelect(placeholder=_t(e.guild_id, "Choose a member"))
+            self.select.callback = self.on_select
+            self.add_item(self.select)
         if holder_id is not None:
             revoke = discord.ui.Button(
                 label=_t(e.guild_id, "Revoke my proxy"), style=discord.ButtonStyle.danger
@@ -1232,22 +1237,30 @@ class ProxyButton(
             return await interaction.response.send_message(
                 _t(interaction.guild_id, "Election not found."), ephemeral=True
             )
+        user_id = str(interaction.user.id)
+        holder_id = e.procurations.get(user_id)
+        max_revocations = services.proxy_limits(store, e.guild_id)["max_revocations"]
+        can_give = services.can_give_proxy(e, user_id, max_revocations)
         try:
             services.check_proxies_can_change(e)
+            if holder_id is None:
+                services.check_can_give_proxy(e, user_id, max_revocations)
         except v.BallotError as err:
             return await interaction.response.send_message(
                 i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
             )
-        holder_id = e.procurations.get(str(interaction.user.id))
         await interaction.response.send_message(
             _t(e.guild_id, "Choose who votes for you in this poll.")
             if holder_id is None
             else _t(
                 e.guild_id,
-                "{holder} has your proxy. Choose someone else or revoke it.",
+                "{holder} has your proxy. Choose someone else or revoke it."
+                if can_give
+                else "{holder} has your proxy. If you revoke it, you can't give a proxy again in "
+                "this poll.",
                 holder=f"<@{holder_id}>",
             ),
-            view=ProxyView(e, holder_id),
+            view=ProxyView(e, holder_id, can_give),
             ephemeral=True,
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -2607,6 +2620,48 @@ async def set_language(interaction: discord.Interaction, language: app_commands.
             interaction.guild_id,
             "Server language updated to **{language}**.",
             language=_t(interaction.guild_id, language_name),
+        ),
+        ephemeral=True,
+    )
+
+
+@settings.command(
+    name="proxies", description="Show or change the proxy limits / Voir ou régler les procurations"
+)
+@app_commands.describe(
+    max_received="Proxies one person can hold in a poll / Procurations par personne et par sondage",
+    max_revocations="Revocations before a voter can't give a proxy again / Révocations autorisées",
+)
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+async def set_proxies(
+    interaction: discord.Interaction,
+    max_received: app_commands.Range[int, 1, 1000] | None = None,
+    max_revocations: app_commands.Range[int, 1, 1000] | None = None,
+):
+    guild_id = interaction.guild_id
+    if not interaction.permissions.manage_guild:
+        return await interaction.response.send_message(
+            _t(guild_id, "Only someone with **Manage Server** can change this setting."),
+            ephemeral=True,
+        )
+    if max_received is not None:
+        await store.set_guild_setting(guild_id, "max_proxies_received", max_received)
+    if max_revocations is not None:
+        await store.set_guild_setting(guild_id, "max_proxy_revocations", max_revocations)
+    limits = services.proxy_limits(store, guild_id)
+    await interaction.response.send_message(
+        _t(
+            guild_id,
+            "Proxies one person can hold in a poll: {received}",
+            received=limits["max_received"],
+        )
+        + "\n"
+        + _t(
+            guild_id,
+            "Times a voter can revoke in a poll before they can't give a proxy again: "
+            "{revocations}",
+            revocations=limits["max_revocations"],
         ),
         ephemeral=True,
     )

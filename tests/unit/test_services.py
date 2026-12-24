@@ -298,7 +298,7 @@ def test_give_proxy_to_someone_else_drops_the_previous_holders_ballot():
         proxy_ballots={"200": {"100": "Alpha", "300": "Beta"}},
     )
 
-    assert services.give_proxy(poll, "100", "400") == "200"
+    assert services.give_proxy(poll, "100", "400", max_revocations=2) == "200"
     assert poll.procurations == {"100": "400", "300": "200"}
     assert poll.proxy_ballots == {"200": {"300": "Beta"}}
 
@@ -343,7 +343,7 @@ def test_proxies_given_before_voting_carry_over_when_it_starts(tmp_path, status)
     store.elections[poll.id] = poll
 
     services.give_proxy(poll, "100", "200")
-    services.give_proxy(poll, "300", "200")
+    services.give_proxy(poll, "300", "400")
     services.revoke_proxy(poll, "300")
     services.start_election(poll)
     asyncio.run(store.save())
@@ -360,3 +360,66 @@ def test_proxies_cannot_change_in_a_cancelled_poll():
         services.give_proxy(poll, "100", "200")
 
     assert i18n.ballot_error(error.value, "fr") == "Ce sondage a été annulé."
+
+
+def test_one_person_holds_one_proxy_by_default(tmp_path):
+    poll = _poll()
+    services.give_proxy(poll, "100", "200")
+
+    message = "This person already holds the maximum number of proxies for this poll."
+    with pytest.raises(voting.BallotError, match=message) as error:
+        services.give_proxy(poll, "300", "200")
+
+    assert poll.procurations == {"100": "200"}
+    assert i18n.ballot_error(error.value, "fr") == i18n._FR[message]
+    services.give_proxy(poll, "300", "200", max_received=2)
+    assert poll.procurations == {"100": "200", "300": "200"}
+
+
+def test_proxy_cannot_be_given_again_after_the_last_revocation(tmp_path):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    poll = _poll()
+    store.elections[poll.id] = poll
+    services.give_proxy(poll, "100", "200")
+    services.revoke_proxy(poll, "100")
+    asyncio.run(store.save())
+
+    poll = Store(path).get(poll.id)
+    message = "You can no longer give a proxy in this poll, because you already revoked yours."
+    with pytest.raises(voting.BallotError, match=message) as error:
+        services.give_proxy(poll, "100", "300")
+    assert poll.procurations == {}
+    assert i18n.ballot_error(error.value, "fr") == i18n._FR[message]
+
+    services.give_proxy(poll, "100", "300", max_revocations=2)
+    services.revoke_proxy(poll, "100")
+    with pytest.raises(voting.BallotError, match=message):
+        services.give_proxy(poll, "100", "300", max_revocations=2)
+    # Another voter is not affected.
+    services.give_proxy(poll, "101", "300")
+
+
+def test_changing_the_holder_counts_as_a_revocation():
+    poll = _poll()
+    services.give_proxy(poll, "100", "200")
+
+    message = "You can't change who holds your proxy in this poll. You can only revoke it."
+    with pytest.raises(voting.BallotError, match=message) as error:
+        services.give_proxy(poll, "100", "300")
+    assert poll.procurations == {"100": "200"}
+    assert i18n.ballot_error(error.value, "fr") == i18n._FR[message]
+
+    services.give_proxy(poll, "100", "300", max_revocations=2)
+    with pytest.raises(voting.BallotError, match=message):
+        services.give_proxy(poll, "100", "200", max_revocations=2)
+    assert services.revoke_proxy(poll, "100") == "300"
+
+
+def test_proxies_above_the_limit_stay_and_can_be_revoked():
+    poll = _poll(procurations={"100": "200", "101": "200"})
+
+    with pytest.raises(voting.BallotError):
+        services.give_proxy(poll, "102", "200")
+    assert services.revoke_proxy(poll, "101") == "200"
+    assert poll.procurations == {"100": "200"}

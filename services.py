@@ -167,11 +167,45 @@ def close_election(election: Election) -> None:
 def _drop_proxy(election: Election, giver_id: str) -> str | None:
     """Remove a voter's proxy, with any ballot its holder cast. Return the holder."""
     holder = election.procurations.pop(giver_id, None)
+    if holder is not None:
+        revocations = election.proxy_revocations.get(giver_id, 0)
+        election.proxy_revocations[giver_id] = revocations + 1
     if holder is not None and holder in election.proxy_ballots:
         election.proxy_ballots[holder].pop(giver_id, None)
         if not election.proxy_ballots[holder]:
             del election.proxy_ballots[holder]
     return holder
+
+
+def proxy_limits(election_store: Store, guild_id: int) -> dict[str, int]:
+    """Return a server's limits, as keyword arguments for `give_proxy`."""
+    return {
+        "max_received": election_store.guild_setting(guild_id, "max_proxies_received", 1),
+        "max_revocations": election_store.guild_setting(guild_id, "max_proxy_revocations", 1),
+    }
+
+
+def can_give_proxy(election: Election, giver_id: str, max_revocations: int) -> bool:
+    """Tell whether the voter may give a proxy, or change the one they gave.
+
+    Changing it counts as a revocation, so that it doesn't get around the limit.
+    """
+    revocations = election.proxy_revocations.get(giver_id, 0)
+    if giver_id in election.procurations:
+        revocations += 1
+    return revocations < max_revocations
+
+
+def check_can_give_proxy(election: Election, giver_id: str, max_revocations: int) -> None:
+    if can_give_proxy(election, giver_id, max_revocations):
+        return
+    if giver_id in election.procurations:
+        raise v.BallotError(
+            "You can't change who holds your proxy in this poll. You can only revoke it."
+        )
+    raise v.BallotError(
+        "You can no longer give a proxy in this poll, because you already revoked yours."
+    )
 
 
 def proxy_ballot_is_cast(election: Election, giver_id: str) -> bool:
@@ -194,6 +228,8 @@ def give_proxy(
     *,
     is_member: bool = True,
     is_bot: bool = False,
+    max_received: int = 1,
+    max_revocations: int = 1,
 ) -> str | None:
     """Give a voter's proxy to someone. Return the previous holder, if there was one."""
     check_proxies_can_change(election)
@@ -205,6 +241,11 @@ def give_proxy(
         raise v.BallotError("You cannot give your proxy to a bot.")
     if election.procurations.get(giver_id) == holder_id:
         raise v.BallotError("This person already has your proxy.")
+    check_can_give_proxy(election, giver_id, max_revocations)
+    if list(election.procurations.values()).count(holder_id) >= max_received:
+        raise v.BallotError(
+            "This person already holds the maximum number of proxies for this poll."
+        )
     seen = {giver_id}
     current = holder_id
     while current is not None:
