@@ -129,6 +129,8 @@ docker compose up -d
 
 Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
 
+**Revenir à une version précédente** est possible, mais seulement vers une version sortie après la 0.1.0. Sauvegardez d'abord la base. La version précédente garde les informations enregistrées qu'elle ne connaît pas, mais elle les ignore : les réglages plus récents d'un sondage n'ont pas d'effet, `/privacy` ne les prend pas en compte, et un sondage qui utilise une méthode de vote ou des règles de dépouillement plus récentes peut ne pas fonctionner ou être compté autrement. La version 0.1.0 peut ne pas démarrer avec une base utilisée par une version ultérieure : restaurez plutôt une sauvegarde faite avec la 0.1.0.
+
 ### Déploiement continu
 
 Le [workflow de publication](.github/workflows/release.yml) lance les vérifications et les tests sur Discord, puis publie l'image :
@@ -144,7 +146,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now dove-update.timer
 ```
 
-`journalctl -u dove-update` montre ce qu'il a fait. Pour revenir à une ancienne version, indiquez `DOVE_IMAGE` dans `.env` : le timer s'y tient. Les changements de `compose.yaml` et des fichiers de `deploy/` doivent être copiés à la main sur le serveur. N'enregistrez pas de runner auto-hébergé sur ce dépôt : il est public, et une pull request pourrait exécuter du code sur cette machine.
+`journalctl -u dove-update` montre ce qu'il a fait. Pour revenir à une ancienne version, lisez [ce qu'il faut savoir](#avec-docker), puis indiquez `DOVE_IMAGE` dans `.env` : le timer s'y tient. Les changements de `compose.yaml` et des fichiers de `deploy/` doivent être copiés à la main sur le serveur. N'enregistrez pas de runner auto-hébergé sur ce dépôt : il est public, et une pull request pourrait exécuter du code sur cette machine.
 
 Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_ID`, décrits dans [README_TESTING.md](README_TESTING.md) (en anglais).
 

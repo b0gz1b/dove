@@ -40,6 +40,7 @@ if __name__ == "__main__":  # before the settings below are read; tests must not
         from dotenv import load_dotenv
 
         load_dotenv()
+    logging.basicConfig(level=logging.INFO)  # now, to show the warnings of the store below
 
 store = Store(os.environ.get("BALLOTBOT_DB", "elections.json"))
 _option_approval_locks: dict[int, asyncio.Lock] = {}
@@ -3690,7 +3691,6 @@ def main():
     token = os.environ.get("DISCORD_TOKEN")
     if not token:
         raise SystemExit("Set DISCORD_TOKEN (environment variable or .env file).")
-    logging.basicConfig(level=logging.INFO)
     bot.run(token, log_handler=None)
 
 

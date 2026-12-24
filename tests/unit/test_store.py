@@ -1,12 +1,18 @@
 import asyncio
 import json
+import logging
+import os
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from contextlib import closing
 from unittest.mock import MagicMock
 
 import pytest
 
 import services
-from store import Election, Store
+from store import Election, OptionSubmission, Store
 
 
 def _create_election(store):
@@ -21,6 +27,38 @@ def _create_election(store):
             candidates=["Alpha", "Beta"],
         )
     )
+
+
+def _saved_metadata(path, election_id):
+    with closing(sqlite3.connect(path)) as connection:
+        return json.loads(
+            connection.execute(
+                "SELECT metadata FROM elections WHERE id = ?", (election_id,)
+            ).fetchone()[0]
+        )
+
+
+def _execute(path, sql, *values):
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(sql, values)
+
+
+def _poll_with_unknown_fields(path):
+    """Save a poll and its suggestions as a newer version would."""
+    store = Store(path)
+    election = _create_election(store)
+    election.option_submissions = [
+        OptionSubmission(1, "Gamma", "", "100", "303", "approved"),
+        OptionSubmission(2, "Delta", "", "200"),
+    ]
+    election.pending_options = election.option_submissions[1:]
+    asyncio.run(store.save(election))
+    metadata = _saved_metadata(path, election.id)
+    metadata["quorum"] = {"voters": 12345}
+    for submission in metadata["option_submissions"] + metadata["pending_options"]:
+        submission["emoji"] = f"secret-{submission['id']}"
+    _execute(path, "UPDATE elections SET metadata = ?", json.dumps(metadata))
+    return election.id
 
 
 def test_store_persists_only_changed_ballots_and_reopens(tmp_path):
@@ -221,3 +259,81 @@ def test_erased_identities_are_overwritten_in_the_file(tmp_path, monkeypatch):
     asyncio.run(store.save(*services.erase_member(store, voter)))
 
     assert not any(voter.encode() in file.read_bytes() for file in tmp_path.iterdir())
+
+
+def test_fields_of_newer_versions_are_kept_for_the_next_save(tmp_path, caplog):
+    path = str(tmp_path / "elections.db")
+    election_id = _poll_with_unknown_fields(path)
+
+    with caplog.at_level(logging.WARNING):
+        store = Store(path)
+
+    assert "quorum" in caplog.text and "emoji" in caplog.text
+    assert "12345" not in caplog.text and "secret" not in caplog.text
+    election = store.get(election_id)
+    assert election.title == "Choose"
+    assert election.pending_options == [OptionSubmission(2, "Delta", "", "200")]
+    assert election.pending_options[0] is election.option_submissions[1]
+    assert "secret" not in repr(election) and "12345" not in repr(election)
+
+    election.title = "Changed"
+    election.pending_options.pop().review_status = "rejected"
+    asyncio.run(store.save(election))
+
+    saved = _saved_metadata(path, election_id)
+    assert saved["title"] == "Changed"
+    assert saved["quorum"] == {"voters": 12345}
+    assert saved["pending_options"] == []
+    assert [(item["emoji"], item["review_status"]) for item in saved["option_submissions"]] == [
+        ("secret-1", "approved"),
+        ("secret-2", "rejected"),
+    ]
+
+
+def test_unknown_fields_of_json_data_are_kept_too(tmp_path):
+    path = tmp_path / "elections.json"
+    poll = {
+        "id": 1,
+        "guild_id": 101,
+        "channel_id": 202,
+        "creator_id": 303,
+        "title": "Choose",
+        "rule_key": "plurality",
+        "ballot_kind": "single",
+        "candidates": ["Alpha", "Beta"],
+        "pending_options": [
+            {"id": 1, "name": "Gamma", "description": "", "user_id": "100", "emoji": "x"}
+        ],
+        "quorum": 5,
+    }
+    path.write_text(json.dumps({"next_id": 2, "elections": {"1": poll}}), encoding="utf-8")
+
+    store = Store(str(path))
+    store.get(1).title = "Changed"
+    asyncio.run(store.save())
+
+    saved = _saved_metadata(path, 1)
+    assert (saved["title"], saved["quorum"]) == ("Changed", 5)
+    assert saved["pending_options"][0]["emoji"] == "x"
+    assert saved["option_submissions"][0]["emoji"] == "x"
+
+
+def test_starting_the_bot_shows_the_warnings_of_the_store(tmp_path):
+    path = str(tmp_path / "elections.db")
+    _poll_with_unknown_fields(path)
+    # Without a token, the bot stops after opening the database. Never read a real .env here.
+    code = (
+        "import runpy, sys; sys.modules['dotenv'] = None; "
+        "runpy.run_path('bot.py', run_name='__main__')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parents[2],
+        env=os.environ | {"BALLOTBOT_DB": path, "DISCORD_TOKEN": "", "PYTHONUTF8": "1"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+    assert "Set DISCORD_TOKEN" in result.stderr
+    assert "WARNING:ballotbot:Saved polls have fields" in result.stderr

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
+
+log = logging.getLogger("ballotbot")
 
 
 class _TrackedBallots(dict):
@@ -63,6 +66,8 @@ class OptionSubmission:
     reviewed_by: str | None = None
     review_status: str | None = None
     message_id: int | None = None
+    # Saved fields that only newer versions know. Kept for the next save.
+    _unknown: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
 
 @dataclass
@@ -117,6 +122,8 @@ class Election:
     _dirty_ballots: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # Counts of a closed poll, never saved. Kept here so that they go away with the poll.
     _counts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    # Saved fields that only newer versions know. Kept for the next save.
+    _unknown: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "_dirty_ballots", set())
@@ -134,6 +141,19 @@ class Election:
     @property
     def is_open(self) -> bool:
         return self.status == "open"
+
+
+def _from_saved(kind, data: dict):
+    """Build a poll or a suggestion, setting aside the fields that only newer versions know."""
+    known = {item.name for item in fields(kind) if item.init}
+    result = kind(**{name: value for name, value in data.items() if name in known})
+    result._unknown = {name: value for name, value in data.items() if name not in known}
+    return result
+
+
+def _to_save(item) -> dict:
+    """Return the fields of a poll or a suggestion, with those that only newer versions know."""
+    return item._unknown | {f.name: getattr(item, f.name) for f in fields(item) if f.init}
 
 
 class Store:
@@ -208,17 +228,11 @@ class Store:
 
     @staticmethod
     def _metadata(election: Election) -> str:
-        return json.dumps(
-            {
-                item.name: [asdict(submission) for submission in getattr(election, item.name)]
-                if item.name in ("pending_options", "option_submissions")
-                else getattr(election, item.name)
-                for item in fields(election)
-                if item.name not in ("ballots", "_dirty_ballots", "_counts")
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        data = _to_save(election)
+        del data["ballots"]
+        for name in ("pending_options", "option_submissions"):
+            data[name] = [_to_save(submission) for submission in data[name]]
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
     @staticmethod
     def _write_legacy_data(connection, raw):
@@ -276,22 +290,33 @@ class Store:
                 for giver, holder in data.get("procurations", {}).items()
             }
             submissions = [
-                OptionSubmission(**submission) for submission in data.get("option_submissions", [])
+                _from_saved(OptionSubmission, submission)
+                for submission in data.get("option_submissions", [])
             ]
             by_id = {submission.id: submission for submission in submissions}
             pending = []
             for submission in data.get("pending_options", []):
                 item = by_id.get(submission["id"])
                 if item is None:
-                    item = OptionSubmission(**submission)
+                    item = _from_saved(OptionSubmission, submission)
                     submissions.append(item)
                     by_id[item.id] = item
                 pending.append(item)
             data["pending_options"] = pending
             data["option_submissions"] = submissions
-            election = Election(**data)
+            election = _from_saved(Election, data)
             self.elections[election.id] = election
             self._metadata_cache[election_id] = metadata
+        unknown = {
+            name
+            for election in self.elections.values()
+            for item in (election, *election.option_submissions)
+            for name in item._unknown
+        }
+        if unknown:
+            log.warning(
+                "Saved polls have fields that this version ignores but keeps: %s", sorted(unknown)
+            )
 
     async def _write(self, function, *args):
         await asyncio.get_running_loop().run_in_executor(self._writer, function, *args)
