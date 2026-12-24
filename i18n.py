@@ -40,6 +40,7 @@ _FR = {
     "{giver} gave you their proxy for the poll **{title}**. You will get a message when voting opens.": "{giver} vous a donné sa procuration pour le sondage **{title}**. Vous recevrez un message à l'ouverture du vote.",
     "Voting is open in the poll **{title}**. Press **Vote** on the poll to cast a ballot for: {names}.": "Le vote est ouvert pour le sondage **{title}**. Cliquez sur **Voter** dans le sondage pour déposer un bulletin au nom de : {names}.",
     "Voting is open in the poll **{title}**, but {holder} could not be told by direct message. Please tell them yourself.": "Le vote est ouvert pour le sondage **{title}**, mais {holder} n'a pas pu être prévenu par message privé. Prévenez cette personne vous-même.",
+    "Voting is open in the poll **{title}**, but {holder} was not told: they can't see the poll, or this could not be checked. Make sure they can see it, or take back your proxy to vote yourself.": "Le vote est ouvert pour le sondage **{title}**, mais {holder} n'a pas été prévenu : cette personne ne peut pas voir le sondage, ou la vérification a échoué. Assurez-vous qu'elle peut le voir, ou reprenez votre procuration pour voter vous-même.",
     "Give my proxy": "Donner ma procuration",
     "Revoke my proxy": "Révoquer ma procuration",
     "Choose a member": "Choisissez un membre",

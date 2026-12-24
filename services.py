@@ -502,7 +502,11 @@ def note_present_guilds(election_store: Store, present: set[int], now: float) ->
 
 
 def member_data(election_store: Store, user_id: str) -> dict:
-    """Return everything stored about someone, without revealing who else is involved."""
+    """Return everything stored about someone, without revealing who else is involved.
+
+    The title is left out if all they did is receive or decline proxies: they may never have been
+    able to see the poll.
+    """
     polls = []
     for election in election_store.elections.values():
         data = {
@@ -532,11 +536,15 @@ def member_data(election_store: Store, user_id: str) -> dict:
         }
         data = {key: value for key, value in data.items() if value is not None}
         if data:
+            took_part = (
+                data.keys() - {"proxies_received", "proxies_declined"}
+                or user_id in election.proxy_ballots
+            )
             polls.append(
                 {
                     "server_id": str(election.guild_id),
                     "poll": election.id,
-                    "title": election.title,
+                    **({"title": election.title} if took_part else {}),
                     "status": election.status,
                     **data,
                 }
