@@ -10,7 +10,7 @@ Decisions are discussed and recorded in [issues](https://github.com/b0gz1b/dove/
 
 ## Scope
 
-DOVE is a self-hosted Discord bot that runs polls with several voting methods, in English and French. Propose anything new in an issue first.
+DOVE is a Discord bot, hosted by the maintainer or by yourself, that runs polls with several voting methods, in English and French. Propose anything new in an issue first.
 
 ## Access and credit
 

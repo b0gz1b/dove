@@ -4,7 +4,15 @@ English | [Français](README.fr.md)
 
 [![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![License](https://img.shields.io/github/license/b0gz1b/dove?label=License)](LICENSE)
 
-**Discord Options & Voting Engine** is a self-hosted Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Messages are available in English and French, per server.
+**Discord Options & Voting Engine** is a Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Messages are available in English and French, per server.
+
+**[Add DOVE to your server](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, or [host it yourself](#running-the-bot).
+
+![An open poll called "Saturday outing" with four options to rank and buttons to vote, next to its results: Cinema wins by instant-runoff, although Board games had the most first choices.](docs/poll-en.png)
+
+*Drawn from the bot's real messages, with made-up ballots. Discord's display may differ slightly.*
+
+DOVE is in use but still young: until version 1.0, an update may change how it works.
 
 - [Voting methods](#voting-methods)
 - [Usage](#usage)
@@ -71,6 +79,12 @@ Commands marked with * are limited to the poll creator and members with **Manage
 
 ## Running the bot
 
+### Hosted bot
+
+The [hosted bot](https://discord.com/oauth2/authorize?client_id=1582733083214483588) is open to everyone and is run by the maintainer, [@b0gz1b](https://github.com/b0gz1b). See its [privacy policy](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) and [terms of service](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). It always runs the latest code from `main`.
+
+To run your own instead, follow the steps below.
+
 ### Discord application
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and copy its bot token.
@@ -113,7 +127,7 @@ cd /opt/appdata/compose
 docker compose up -d
 ```
 
-To update, run `docker compose pull && docker compose up -d`. To use another image or a fixed version, set `DOVE_IMAGE` in `.env`.
+To update, run `docker compose pull && docker compose up -d`. To stay on a fixed version, set it in `.env`, for example `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. The [releases](https://github.com/b0gz1b/dove/releases) list what changed. Until 1.0, a new middle number (0.**2**.0) may need action from you, and a new last number (0.1.**1**) only brings fixes.
 
 ### Continuous deployment
 
@@ -155,7 +169,7 @@ Dependencies are pinned with hashes. To change one, edit the matching `.in` file
 
 ## Help and contributing
 
-- [Getting help](SUPPORT.md): questions and bugs.
+- [Getting help](SUPPORT.md): questions, ideas and bugs.
 - [Contributing](CONTRIBUTING.md): setup, code rules and pull requests.
 - [Security policy](SECURITY.md): report vulnerabilities privately.
 - [Governance](GOVERNANCE.md): who decides.
