@@ -1,0 +1,16 @@
+[Unit]
+Description=Update DOVE to the image published last
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/appdata/compose
+# If the download fails, the running container is left alone.
+ExecStart=/usr/bin/docker compose pull --quiet
+# Restarts the bot only if the image or compose.yaml changed.
+ExecStart=/usr/bin/docker compose up --detach --remove-orphans
+# Old DOVE images only, once they are a week old.
+ExecStartPost=-/usr/bin/docker image prune --all --force --filter label=org.opencontainers.image.source=https://github.com/b0gz1b/dove --filter until=168h
+TimeoutStartSec=10min

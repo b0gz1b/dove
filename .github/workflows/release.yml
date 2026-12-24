@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 
-# One run per ref at a time, so a slower older run of main can't deploy after a newer one.
+# One run per ref at a time, so a slower older run of main can't publish after a newer one.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -73,8 +73,6 @@ jobs:
     # A failed integration job skips this one, which blocks the release and the deploy.
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    outputs:
-      image_digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -96,7 +94,6 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: build
         with:
           context: .
           push: true
@@ -117,26 +114,3 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh release create "$GITHUB_REF_NAME" --generate-notes
-
-  deploy:
-    needs: publish
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: [self-hosted, linux, x64, dove-deploy]
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Pull and restart DOVE
-        env:
-          DOVE_IMAGE: ghcr.io/${{ github.repository }}@${{ needs.publish.outputs.image_digest }}
-        run: |
-          install -m 0644 compose.yaml /opt/appdata/compose/compose.yaml
-          cd /opt/appdata/compose
-          docker compose pull
-          docker compose up -d --remove-orphans

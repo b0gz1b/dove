@@ -97,7 +97,7 @@ Defaults suggested by the audit, which the owner has not reviewed one by one:
 
 ## 5. After merging to `main`
 
-Pull requests skip the publish and deploy jobs, so watch the run on `main` after each merge. If publish fails, nothing is deployed. If deploy fails, check that the bot is still running.
+Pull requests skip the publish job, so watch the run on `main` after each merge. If publish fails, nothing is deployed. Otherwise the production host fetches the new image within about 5 minutes. GitHub doesn't show whether that worked: check on the host with `journalctl -u dove-update` and `docker ps`. A change to `compose.yaml` or `deploy/` must be copied to the host by hand.
 
 ## 6. What the live tests don't cover
 
