@@ -179,3 +179,5 @@ Dependencies are pinned with hashes. To change one, edit the matching `.in` file
 ## License
 
 [GNU General Public License v3.0](LICENSE). whalrus is distributed separately under its own license.
+
+The dove in the repository's [preview image](.github/social-preview.png) comes from [OpenMoji](https://openmoji.org/), under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
