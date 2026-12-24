@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# One run per ref at a time, so a slower older run of main can't deploy after a newer one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -23,8 +28,37 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: make check
 
-  docker:
+  integration:
     needs: test
+    # main and release tags.
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    # Every run shares the same Discord test server.
+    concurrency:
+      group: discord-integration
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Run dedicated Discord server smoke test
+        env:
+          TEST_BOT_TOKEN: ${{ secrets.TEST_BOT_TOKEN }}
+          TEST_GUILD_ID: ${{ secrets.TEST_GUILD_ID }}
+        run: |
+          test -n "$TEST_BOT_TOKEN" || (echo "TEST_BOT_TOKEN secret is required" >&2; exit 1)
+          test -n "$TEST_GUILD_ID" || (echo "TEST_GUILD_ID secret is required" >&2; exit 1)
+          DEV_GUILD_ID="$TEST_GUILD_ID" python -m pytest -m integration
+
+  docker:
+    needs: [test, integration]
+    # integration is skipped on pull requests and tags; a failure blocks publishing and deploying.
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.integration.result == 'success' || needs.integration.result == 'skipped')
     runs-on: ubuntu-latest
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}

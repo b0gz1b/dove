@@ -44,4 +44,4 @@ The test bot is started and stopped by the suite. Ensure the bot is not already 
 
 ## GitHub Actions
 
-The `unit` job runs on every push and pull request. The `integration` job runs only for pushes to `main` (including merge commits) and requires repository Actions secrets named `TEST_BOT_TOKEN` and `TEST_GUILD_ID`. Configure these secrets for a disposable server and test bot as described above.
+Pushes to other branches run the `unit` job of the `Tests` workflow. Pull requests to `main`, pushes to `main` and release tags run the `CI and release` workflow. Its `integration` job runs on `main` (pushes and manual runs) and on release tags; if it fails, that run publishes and deploys nothing. It requires repository Actions secrets named `TEST_BOT_TOKEN` and `TEST_GUILD_ID`. Configure these secrets for a disposable server and test bot as described above.

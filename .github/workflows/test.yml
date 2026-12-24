@@ -1,8 +1,9 @@
 name: Tests
 
+# Pull requests to main, main itself and release tags are tested by release.yml.
 on:
   push:
-  pull_request:
+    branches-ignore: [main]
 
 permissions:
   contents: read
@@ -24,22 +25,3 @@ jobs:
           make lint
           python fuzz.py
           python test_bot.py
-
-  integration:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-          cache: pip
-      - run: python -m pip install -r requirements-dev.txt
-      - name: Run dedicated Discord server smoke test
-        env:
-          TEST_BOT_TOKEN: ${{ secrets.TEST_BOT_TOKEN }}
-          TEST_GUILD_ID: ${{ secrets.TEST_GUILD_ID }}
-        run: |
-          test -n "$TEST_BOT_TOKEN" || (echo "TEST_BOT_TOKEN secret is required" >&2; exit 1)
-          test -n "$TEST_GUILD_ID" || (echo "TEST_GUILD_ID secret is required" >&2; exit 1)
-          DEV_GUILD_ID="$TEST_GUILD_ID" python -m pytest -m integration
