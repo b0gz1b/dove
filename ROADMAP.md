@@ -6,8 +6,7 @@ Written on 24 December 2026. Check it against `gh issue list` and `gh pr list` b
 
 ## 1. Open work
 
-- #153: native review of the French texts.
-- #150, #151 and #152: live tests for the commands that have none. #158 covers them.
+There is no open work.
 
 ## 2. Decisions only the owner can make
 

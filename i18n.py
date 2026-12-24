@@ -100,6 +100,7 @@ _FR = {
     "This poll doesn't allow publishing names.": "Ce sondage n'autorise pas la publication des noms.",
     "`/election ballots` publishes them, with or without names.": "`/election ballots` les publie, avec ou sans les noms.",
     ": no result": " : aucun résultat",
+    ": ": " : ",
     "Result: **{winner}**": "Résultat : **{winner}**",
     "Tie between {winners}.": "Égalité entre {winners}.",
     "A tie during the count decided this result. It was settled by random draw (seed `{seed}`).": "Une égalité pendant le dépouillement a décidé de ce résultat. Elle a été départagée par tirage au sort (graine `{seed}`).",

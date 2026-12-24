@@ -434,7 +434,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             )
         )
     em = discord.Embed(
-        title=f"{_md(e.title)}: {_t(e.guild_id, 'Results')}",
+        title=f"{_md(e.title)}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
         description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
         color=GOLD,
     )
@@ -729,7 +729,8 @@ def describe_ballot(e: Election, data) -> str:
         approved = ", ".join(f"**{_md(c)}**" for c in data) if data else _t(e.guild_id, "*none*")
         return _t(e.guild_id, "Approved: {choices}", choices=approved)
     if k == "grades":
-        return "\n".join(f"• {_md(c)}: **{g}**" for c, g in data.items())
+        colon = _t(e.guild_id, ": ")
+        return "\n".join(f"• {_md(c)}{colon}**{g}**" for c, g in data.items())
     ranking = " > ".join(" = ".join(f"**{_md(c)}**" for c in level) for level in data)
     missing = v.left_out(data, e.candidates)
     if missing:
@@ -864,7 +865,8 @@ class GradesModal(discord.ui.Modal):
         super().__init__(title=_t(e.guild_id, "Grade: {title}", title=e.title)[:45])
         self.election_id = e.id
         self.ballot_owner = ballot_owner
-        lines = [f"{c}: {current[c] if current and c in current else ''}" for c in e.candidates]
+        colon = _t(e.guild_id, ": ")
+        lines = [f"{c}{colon}{current[c] if current and c in current else ''}" for c in e.candidates]
         self.field = discord.ui.TextInput(
             label=_t(e.guild_id, "Grade each option from 0 to {grade}", grade=mg),
             style=discord.TextStyle.paragraph,
@@ -2576,7 +2578,8 @@ async def candidates(interaction: discord.Interaction, election_id: int):
             _t(e.guild_id, "None of the options were suggested by members."),
             ephemeral=True,
         )
-    lines = [f"**{_md(name)}**: `{user_id}`" for name, user_id in submitters.items()]
+    colon = _t(e.guild_id, ": ")
+    lines = [f"**{_md(name)}**{colon}`{user_id}`" for name, user_id in submitters.items()]
     await _send_lines(interaction, lines)
 
 
@@ -3171,11 +3174,12 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
         inline=True,
     )
     em.add_field(name=_t(guild_id, "How to vote"), value=example, inline=False)
+    colon = _t(guild_id, ": ")
     sample = {
         "single": "`1`",
         "veto": "`2`",
         "approval": "`1, 3`",
-        "grades": "`Option A: 8\nOption B: 5`",
+        "grades": f"`Option A{colon}8\nOption B{colon}5`",
         "ranking": "`1 > 2 = 3`" if not spec.strict_only else "`1 > 2 > 3`",
     }[spec.ballot]
     em.add_field(name=_t(guild_id, "Example"), value=sample, inline=False)
@@ -3263,13 +3267,14 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
     header = _t(e.guild_id, "Ballots of poll #{id}", id=e.id)
     order = _ensure_ballot_order(e)
     await store.save(e)
+    colon = _t(e.guild_id, ": ")
     lines = []
     by_key = dict(zip(_effective_ballot_order_keys(ballots), ballots))
     for i, key in enumerate(order, 1):
         user_id, data = by_key[key]
-        identity = f"{_mention(e, user_id)}: " if identified else ""
+        identity = f"{_mention(e, user_id)}{colon}" if identified else ""
         lines.append(
-            f"**{_t(e.guild_id, 'Ballot {number}', number=i)}**: "
+            f"**{_t(e.guild_id, 'Ballot {number}', number=i)}**{colon}"
             f"{identity}{describe_ballot(e, data)}"
         )
     chunks: list[str] = []
