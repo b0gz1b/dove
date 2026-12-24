@@ -134,6 +134,8 @@ Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one
 
 ## Development
 
+Contributors and participants are expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+
 ```bash
 python -m pip install -r requirements-dev.txt
 make check   # lint, randomized voting checks, unit tests, simulated Discord flows
