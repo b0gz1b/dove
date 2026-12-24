@@ -20,11 +20,21 @@ def test_parse_ranking_accepts_ties_and_implicitly_ranks_omitted_candidates():
         ("", "ranking is empty"),
         ("Alpha > Alpha", "appears twice"),
         ("Unknown", "Unknown candidate"),
+        ("² > 1", "Unknown candidate"),
     ],
 )
 def test_parse_ranking_rejects_invalid_ballots(text, message):
     with pytest.raises(voting.BallotError, match=message):
         voting.parse_ranking(text, ["Alpha", "Beta"])
+
+
+def test_parse_ranking_accepts_unicode_decimal_numbers():
+    assert voting.parse_ranking("٢ > ١", ["Alpha", "Beta"]) == [["Beta"], ["Alpha"]]
+
+
+def test_parse_grades_rejects_superscript_candidate_number():
+    with pytest.raises(voting.BallotError, match="Unknown candidate"):
+        voting.parse_grades("²: 3, 1: 4", ["Alpha", "Beta"], 5)
 
 
 def test_parse_grades_requires_every_candidate_and_enforces_bounds():

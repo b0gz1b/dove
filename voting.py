@@ -257,7 +257,7 @@ def _resolve(token: str, candidates: list[str]) -> str:
     token = token.strip()
     if not token:
         raise BallotError("Empty candidate name.")
-    if token.isdigit():
+    if token.isdecimal():
         i = int(token)
         if 1 <= i <= len(candidates):
             return candidates[i - 1]
