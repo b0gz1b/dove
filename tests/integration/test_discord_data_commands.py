@@ -79,7 +79,9 @@ class _Live:
         """Press the button of a confirmation, as the same person, and return the new text."""
         _, options = interaction.response.messages[-1]
         assert options["ephemeral"] is True
-        click = self.by(interaction.user.id)
+        click = self.by(
+            interaction.user.id, manage_guild=interaction.permissions.manage_guild
+        )
         await options["view"].children[0].callback(click)
         assert click.response.edits[-1]["view"] is None
         return click.response.edits[-1]["content"]
