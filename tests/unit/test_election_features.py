@@ -1,4 +1,6 @@
 import asyncio
+import os
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -7,6 +9,12 @@ import pytest
 
 import bot
 from store import OptionSubmission, Store
+
+
+def test_importing_bot_does_not_open_the_real_database():
+    path = os.path.realpath(bot.store.path)
+
+    assert path.startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
 
 
 def _interaction(user_id, channel=None, *, manage_guild=False):

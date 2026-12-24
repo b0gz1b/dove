@@ -1,12 +1,6 @@
 import asyncio
-import os
-import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-
-os.environ.setdefault(
-    "BALLOTBOT_DB", os.path.join(tempfile.mkdtemp(), "ballot-publication.db")
-)
 
 import bot
 from store import Store
