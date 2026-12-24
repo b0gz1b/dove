@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.4 — **Date d'entrée en vigueur :** 24 décembre 2026
+**Version :** 1.5 — **Date d'entrée en vigueur :** 24 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -42,13 +42,13 @@ Les données sont accessibles à l'exploitant et aux personnes autorisées à ad
 
 ### Conservation et sécurité — état actuel à vérifier
 
-Par défaut, les sondages clos ou annulés restent dans la base SQLite. `/settings retention` les supprime automatiquement, avec leurs bulletins, un nombre de jours donné après leur fin ; `/election delete` supprime un sondage terminé. Lorsque le bot est retiré d'un serveur, tous les sondages de ce serveur sont supprimés après 30 jours, sauf s'il y est réinvité entre-temps. Les fichiers WAL/SHM et les copies de sauvegarde peuvent également contenir des données et subsister selon la configuration de l'hébergeur. **Avant le déploiement, le responsable doit fixer une durée de conservation justifiée, l'appliquer aux données actives et aux sauvegardes, et documenter la procédure d'effacement.**
+Par défaut, les sondages clos ou annulés restent dans la base SQLite. `/settings retention` les supprime automatiquement, avec leurs bulletins, un nombre de jours donné après leur fin ; `/election delete` supprime un sondage terminé. Lorsque le bot est retiré d'un serveur, tous les sondages de ce serveur sont supprimés après 30 jours, sauf s'il y est réinvité entre-temps. Un sondage endommagé que le bot ne peut pas lire au démarrage reste dans la base : ces suppressions et les commandes `/privacy` ne l'atteignent pas tant que l'exploitant ne l'a pas réparé, et celui-ci doit traiter lui-même les demandes qui le concernent. Les fichiers WAL/SHM et les copies de sauvegarde peuvent également contenir des données et subsister selon la configuration de l'hébergeur. **Avant le déploiement, le responsable doit fixer une durée de conservation justifiée, l'appliquer aux données actives et aux sauvegardes, et documenter la procédure d'effacement.**
 
 ### Droits des personnes
 
 Selon les conditions prévues par le RGPD, vous pouvez demander l'accès, la rectification, l'effacement, la limitation du traitement, vous opposer au traitement et, lorsque le droit s'applique, demander la portabilité. Vous pouvez également retirer un consentement lorsqu'un traitement est effectivement fondé sur celui-ci. Envoyez votre demande à **[adresse e-mail de contact]**, en précisant le serveur et l'élection concernés ; seules les informations nécessaires à la vérification de la demande vous seront demandées.
 
-`/privacy export` vous envoie en privé vos données dans tous les sondages. `/privacy erase` remplace votre identifiant par un alias aléatoire dans les sondages terminés : vos bulletins restent comptés, sans lien avec vous, pour que les résultats ne changent pas. Cette commande ne modifie ni les sondages en cours, ni les messages déjà publiés sur Discord, ni les sauvegardes, que le responsable doit traiter. Une demande d'effacement peut affecter le dépouillement ou les obligations de conservation ; toute limitation ou tout refus doit être justifié et expliqué. Vous pouvez introduire une réclamation auprès de la [CNIL](https://www.cnil.fr/fr/plaintes) si vous résidez en France, ou de l'autorité de contrôle compétente.
+`/privacy export` vous envoie en privé vos données dans tous les sondages. `/privacy erase` remplace votre identifiant par un alias aléatoire dans les sondages terminés : vos bulletins restent comptés, sans lien avec vous, pour que les résultats ne changent pas. Cette commande ne modifie ni les sondages en cours, ni les sondages illisibles, ni les messages déjà publiés sur Discord, ni les sauvegardes, que le responsable doit traiter. Une demande d'effacement peut affecter le dépouillement ou les obligations de conservation ; toute limitation ou tout refus doit être justifié et expliqué. Vous pouvez introduire une réclamation auprès de la [CNIL](https://www.cnil.fr/fr/plaintes) si vous résidez en France, ou de l'autorité de contrôle compétente.
 
 ### Enfants, changements et contact
 
@@ -60,7 +60,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.4 — **Effective date:** 24 December 2026
+**Version:** 1.5 — **Effective date:** 24 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -100,13 +100,13 @@ Data is accessible to the operator and people authorized to administer the host,
 
 ### Retention and security — current behavior to review
 
-By default, closed or cancelled polls remain in the SQLite database. `/settings retention` deletes them automatically, with their ballots, a given number of days after they end; `/election delete` deletes one finished poll. When the bot is removed from a server, all of that server's polls are deleted after 30 days, unless it is invited back first. WAL/SHM files and backups may also contain data and retain it according to the host configuration. **Before deployment, the controller must set a justified retention period, apply it to active data and backups, and document an erasure process.**
+By default, closed or cancelled polls remain in the SQLite database. `/settings retention` deletes them automatically, with their ballots, a given number of days after they end; `/election delete` deletes one finished poll. When the bot is removed from a server, all of that server's polls are deleted after 30 days, unless it is invited back first. A damaged poll that the bot can't read when it starts stays in the database: these deletions and the `/privacy` commands don't reach it until the operator repairs it, and the operator must handle requests about it. WAL/SHM files and backups may also contain data and retain it according to the host configuration. **Before deployment, the controller must set a justified retention period, apply it to active data and backups, and document an erasure process.**
 
 ### Individual rights
 
 Subject to GDPR conditions, you may request access, rectification, erasure, restriction, object to processing, and, where applicable, data portability. You may withdraw consent where processing is actually based on consent. Contact **[contact email]**, identifying the server and election; only information needed to verify the request will be requested.
 
-`/privacy export` privately sends you your data from every poll. `/privacy erase` replaces your ID with a random alias in finished polls: your ballots still count, without any link to you, so that results do not change. It does not change polls in progress, messages already posted on Discord, or backups, which the controller must handle. Erasure may affect a tally or legal retention requirements; any restriction or refusal must be justified and explained. You may complain to your local supervisory authority; people in France may contact the [CNIL](https://www.cnil.fr/fr/plaintes).
+`/privacy export` privately sends you your data from every poll. `/privacy erase` replaces your ID with a random alias in finished polls: your ballots still count, without any link to you, so that results do not change. It does not change polls in progress, polls the bot can't read, messages already posted on Discord, or backups, which the controller must handle. Erasure may affect a tally or legal retention requirements; any restriction or refusal must be justified and explained. You may complain to your local supervisory authority; people in France may contact the [CNIL](https://www.cnil.fr/fr/plaintes).
 
 ### Children, changes, and contact
 
