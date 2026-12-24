@@ -1,0 +1,48 @@
+name: Bug report
+description: Something does not work, or a result looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post real ballots, user IDs, tokens or a database file. Use made-up examples.
+        To report a security or privacy problem, use [private reporting](https://github.com/b0gz1b/dove/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: method
+    attributes:
+      label: Voting method and settings
+      description: For example, the method name, the number of winners, or whether the poll is anonymous.
+  - type: textarea
+    id: ballots
+    attributes:
+      label: Example ballots (made up)
+      description: Helpful when a result looks wrong. List the options and a few invented ballots.
+  - type: input
+    id: language
+    attributes:
+      label: Server language
+      description: For example, English or French.
+  - type: dropdown
+    id: hosting
+    attributes:
+      label: Which bot are you using?
+      options:
+        - The public bot
+        - Self-hosted
+        - Not sure
+  - type: input
+    id: version
+    attributes:
+      label: Image digest or commit (self-hosted only)
