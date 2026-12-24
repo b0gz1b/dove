@@ -375,6 +375,11 @@ class Store:
         for election_id, metadata in connection.execute("SELECT id, metadata FROM elections"):
             data = json.loads(metadata)
             data["ballots"] = ballot_rows.get(election_id, {})
+            # Older versions saved the holder's ID as typed, so "010" never matched user 10.
+            data["procurations"] = {
+                giver: str(int(holder)) if holder.isdecimal() else holder
+                for giver, holder in data.get("procurations", {}).items()
+            }
             submissions = [
                 OptionSubmission(**submission) for submission in data.get("option_submissions", [])
             ]

@@ -2,9 +2,10 @@ import asyncio
 
 import pytest
 
+import i18n
 import services
 import voting
-from store import Store
+from store import Election, Store
 
 
 def create(store, **kwargs):
@@ -255,3 +256,58 @@ def test_close_election_draws_a_new_seed_only_when_the_poll_closes(tmp_path):
     assert first.status == "closed"
     assert len(first.tie_break_seed) == 32
     assert first.tie_break_seed != second.tie_break_seed
+
+
+def _poll(**kwargs):
+    defaults = {
+        "id": 1,
+        "guild_id": 1,
+        "channel_id": 10,
+        "creator_id": 99,
+        "title": "Proxy test",
+        "rule_key": "plurality",
+        "ballot_kind": "single",
+        "candidates": ["Alpha", "Beta"],
+    }
+    return Election(**{**defaults, **kwargs})
+
+
+@pytest.mark.parametrize(
+    ("holder", "kwargs", "message"),
+    [
+        ("100", {}, "You cannot give your proxy to yourself."),
+        ("200", {"is_member": False}, "That user is not a member of this server."),
+        ("200", {"is_bot": True}, "You cannot give your proxy to a bot."),
+        ("300", {}, "That proxy assignment would create a cycle."),
+    ],
+)
+def test_give_proxy_rejects_invalid_holders(holder, kwargs, message):
+    poll = _poll(procurations={"300": "400", "400": "100"})
+
+    with pytest.raises(voting.BallotError) as error:
+        services.give_proxy(poll, "100", holder, **kwargs)
+
+    assert str(error.value) == message
+    assert poll.procurations == {"300": "400", "400": "100"}
+    assert i18n.ballot_error(error.value, "fr") == i18n._FR[message]
+
+
+def test_give_proxy_to_someone_else_drops_the_previous_holders_ballot():
+    poll = _poll(
+        procurations={"100": "200", "300": "200"},
+        proxy_ballots={"200": {"100": "Alpha", "300": "Beta"}},
+    )
+
+    assert services.give_proxy(poll, "100", "400") == "200"
+    assert poll.procurations == {"100": "400", "300": "200"}
+    assert poll.proxy_ballots == {"200": {"300": "Beta"}}
+
+
+def test_revoke_proxy_returns_the_holder_and_drops_their_ballot():
+    poll = _poll(procurations={"100": "200"}, proxy_ballots={"200": {"100": "Alpha"}})
+
+    assert services.revoke_proxy(poll, "100") == "200"
+    assert poll.procurations == {}
+    assert poll.proxy_ballots == {}
+    with pytest.raises(voting.BallotError, match="You don't have an active proxy."):
+        services.revoke_proxy(poll, "100")

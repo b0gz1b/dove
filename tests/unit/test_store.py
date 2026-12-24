@@ -82,6 +82,22 @@ def test_store_loads_elections_saved_before_tie_break_seeds(tmp_path):
     assert Store(path).get(election.id).tie_break_seed is None
 
 
+def test_store_repairs_proxy_holders_saved_with_leading_zeros(tmp_path):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    election = _create_election(store)
+    election.ballots["100"] = "Alpha"
+    election.procurations = {"100": "0200", "300": "200"}
+    election.proxy_ballots = {"200": {"300": "Beta"}}
+    asyncio.run(store.save())
+
+    reopened = Store(path).get(election.id)
+
+    assert reopened.procurations == {"100": "200", "300": "200"}
+    assert reopened.proxy_ballots == {"200": {"300": "Beta"}}
+    assert reopened.ballots == {"100": "Alpha"}
+
+
 def test_store_roundtrips_ballots_for_100_large_guilds(tmp_path):
     path = str(tmp_path / "elections.db")
     store = Store(path)

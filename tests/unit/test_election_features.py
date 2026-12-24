@@ -28,6 +28,9 @@ def _interaction(user_id, channel=None, *, manage_guild=False):
     interaction.followup.send = AsyncMock()
     interaction.client.get_channel.return_value = channel
     interaction.client.fetch_channel = AsyncMock(return_value=channel)
+    interaction.guild.get_member = lambda member_id: SimpleNamespace(
+        id=member_id, display_name=f"User {member_id}", bot=False
+    )
     return interaction
 
 
@@ -516,7 +519,7 @@ def test_proxy_validates_guild_membership(tmp_path, monkeypatch):
     # Set up a guild with members on the interaction
     guild = MagicMock()
     guild.get_member = lambda mid: (
-        SimpleNamespace(display_name="MemberUser") if mid == 200 else None
+        SimpleNamespace(display_name="MemberUser", bot=False) if mid == 200 else None
     )
     guild.fetch_member = AsyncMock(
         side_effect=discord.NotFound(MagicMock(status=404, reason="Not Found"), "Unknown Member")
@@ -541,6 +544,63 @@ def test_proxy_validates_guild_membership(tmp_path, monkeypatch):
     # Error message should mention the guild membership
     interaction_not_in_guild.response.send_message.assert_awaited_once_with(
         "That user is not a member of this server.", ephemeral=True
+    )
+
+
+def test_proxy_ignores_leading_zeros_in_user_ids(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    monkeypatch.setattr(bot, "store", store)
+
+    asyncio.run(bot.proxy.callback(_interaction(10), election.id, "010"))
+    assert election.procurations == {}
+
+    asyncio.run(bot.proxy.callback(_interaction(10), election.id, "020"))
+    assert election.procurations == {"10": "20"}
+
+    asyncio.run(bot.proxy.callback(_interaction(20), election.id, "010"))
+    assert election.procurations == {"10": "20"}
+
+    asyncio.run(bot.proxy.callback(_interaction(10), election.id, "00"))
+    assert election.procurations == {}
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("en", "You cannot give your proxy to a bot."),
+        ("fr", "Vous ne pouvez pas donner votre procuration à un bot."),
+    ],
+)
+def test_proxy_rejects_bots(tmp_path, monkeypatch, language, expected):
+    store = Store(str(tmp_path / "elections.json"))
+    asyncio.run(store.set_guild_setting(1, "language", language))
+    election = _election(store)
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+    interaction.guild.get_member = lambda _: SimpleNamespace(bot=True)
+
+    asyncio.run(bot.proxy.callback(interaction, election.id, "200"))
+
+    assert election.procurations == {}
+    interaction.response.send_message.assert_awaited_once_with(expected, ephemeral=True)
+
+
+def test_proxy_reports_a_failed_member_lookup(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store)
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(100)
+    interaction.guild.get_member = lambda _: None
+    interaction.guild.fetch_member = AsyncMock(
+        side_effect=discord.HTTPException(MagicMock(status=500, reason="Error"), "Error")
+    )
+
+    asyncio.run(bot.proxy.callback(interaction, election.id, "200"))
+
+    assert election.procurations == {}
+    interaction.response.send_message.assert_awaited_once_with(
+        "Discord did not respond. Please try again.", ephemeral=True
     )
 
 

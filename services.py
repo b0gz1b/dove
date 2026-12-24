@@ -158,3 +158,47 @@ def close_election(election: Election) -> None:
     """
     election.tie_break_seed = secrets.token_hex(16)
     election.status = "closed"
+
+
+def _drop_proxy(election: Election, giver_id: str) -> str | None:
+    """Remove a voter's proxy, with any ballot its holder cast. Return the holder."""
+    holder = election.procurations.pop(giver_id, None)
+    if holder is not None and holder in election.proxy_ballots:
+        election.proxy_ballots[holder].pop(giver_id, None)
+        if not election.proxy_ballots[holder]:
+            del election.proxy_ballots[holder]
+    return holder
+
+
+def give_proxy(
+    election: Election,
+    giver_id: str,
+    holder_id: str,
+    *,
+    is_member: bool = True,
+    is_bot: bool = False,
+) -> str | None:
+    """Give a voter's proxy to someone. Return the previous holder, if there was one."""
+    if holder_id == giver_id:
+        raise v.BallotError("You cannot give your proxy to yourself.")
+    if not is_member:
+        raise v.BallotError("That user is not a member of this server.")
+    if is_bot:
+        raise v.BallotError("You cannot give your proxy to a bot.")
+    seen = {giver_id}
+    current = holder_id
+    while current is not None:
+        if current in seen:
+            raise v.BallotError("That proxy assignment would create a cycle.")
+        seen.add(current)
+        current = election.procurations.get(current)
+    previous = _drop_proxy(election, giver_id)
+    election.procurations[giver_id] = holder_id
+    return previous
+
+
+def revoke_proxy(election: Election, giver_id: str) -> str:
+    """Take back a voter's proxy. Return the person who held it."""
+    if giver_id not in election.procurations:
+        raise v.BallotError("You don't have an active proxy.")
+    return _drop_proxy(election, giver_id)

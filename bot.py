@@ -2044,80 +2044,47 @@ async def proxy(
             _t(e.guild_id, "This election is closed."), ephemeral=True
         )
     user_id = str(interaction.user.id)
-    target_user_id = target.strip()
-    if not target_user_id.isdecimal():
+    target = target.strip()
+    if not target.isdecimal():
         return await interaction.response.send_message(
             _t(e.guild_id, "Provide a numeric Discord user ID, or 0 to revoke your proxy."),
             ephemeral=True,
         )
-    if target_user_id == "0":
-        # Revoke proxy
-        if user_id in e.procurations:
-            holder = e.procurations[user_id]
-            del e.procurations[user_id]
-            if holder in e.proxy_ballots:
-                e.proxy_ballots[holder].pop(user_id, None)
-                if not e.proxy_ballots[holder]:
-                    del e.proxy_ballots[holder]
-            await store.save()
-            await interaction.response.send_message(
-                _t(
-                    e.guild_id,
-                    "Your proxy has been revoked. Your vote is now your own again.",
-                ),
-                ephemeral=True,
+    target_id = int(target)
+    member = None
+    if target_id and target_id != interaction.user.id:
+        try:
+            member = interaction.guild.get_member(
+                target_id
+            ) or await interaction.guild.fetch_member(target_id)
+        except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            return await interaction.response.send_message(
+                _t(e.guild_id, "Discord did not respond. Please try again."), ephemeral=True
+            )
+    try:
+        if target_id:
+            services.give_proxy(
+                e,
+                user_id,
+                str(target_id),
+                is_member=member is not None,
+                is_bot=member is not None and member.bot,
             )
         else:
-            await interaction.response.send_message(
-                _t(e.guild_id, "You don't have an active proxy."), ephemeral=True
-            )
-    else:
-        if target_user_id == user_id:
-            return await interaction.response.send_message(
-                _t(e.guild_id, "You cannot give your proxy to yourself."), ephemeral=True
-            )
-        # When creating a new proxy (target != "0"), verify the target is a guild member
-        if interaction.guild is not None:
-            target_id = int(target_user_id)
-            target_member = interaction.guild.get_member(target_id)
-            if target_member is None:
-                try:
-                    target_member = await interaction.guild.fetch_member(target_id)
-                except discord.NotFound:
-                    return await interaction.response.send_message(
-                        _t(e.guild_id, "That user is not a member of this server."),
-                        ephemeral=True,
-                    )
-        proposed = dict(e.procurations)
-        proposed[user_id] = target_user_id
-        seen = set()
-        current = user_id
-        creates_cycle = False
-        while current in proposed:
-            if current in seen:
-                creates_cycle = True
-                break
-            seen.add(current)
-            current = proposed[current]
-        if creates_cycle:
-            return await interaction.response.send_message(
-                _t(e.guild_id, "That proxy assignment would create a cycle."), ephemeral=True
-            )
-        old_holder = e.procurations.get(user_id)
-        if old_holder is not None and old_holder in e.proxy_ballots:
-            e.proxy_ballots[old_holder].pop(user_id, None)
-            if not e.proxy_ballots[old_holder]:
-                del e.proxy_ballots[old_holder]
-        e.procurations[user_id] = target_user_id
-        await store.save()
-        await interaction.response.send_message(
-            _t(
-                e.guild_id,
-                "Your proxy has been given to user {target}.",
-                target=f"<@{target_user_id}>",
-            ),
-            ephemeral=True,
+            services.revoke_proxy(e, user_id)
+    except v.BallotError as err:
+        return await interaction.response.send_message(
+            i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
         )
+    await store.save()
+    await interaction.response.send_message(
+        _t(e.guild_id, "Your proxy has been given to user {target}.", target=f"<@{target_id}>")
+        if target_id
+        else _t(e.guild_id, "Your proxy has been revoked. Your vote is now your own again."),
+        ephemeral=True,
+    )
 
 
 @election.command(

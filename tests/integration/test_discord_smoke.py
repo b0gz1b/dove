@@ -61,7 +61,9 @@ class _SmokeInteraction:
         # Mock guild with get_member for proxy validation (bot.py uses interaction.guild.get_member)
         self.guild = SimpleNamespace(
             id=guild_id,
-            get_member=lambda uid: SimpleNamespace(id=uid, display_name=f"Test user {uid}"),
+            get_member=lambda uid: SimpleNamespace(
+                id=uid, display_name=f"Test user {uid}", bot=False
+            ),
         )
 
         async def send_followup(content=None, **kwargs):

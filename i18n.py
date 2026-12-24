@@ -31,6 +31,12 @@ _FR = {
     "{status} by <@{reviewer}>": "{status} par <@{reviewer}>",
     "Provide a numeric Discord user ID, or 0 to revoke your proxy.": "Indiquez l'identifiant numérique d'un utilisateur Discord, ou 0 pour révoquer votre procuration.",
     "You cannot give your proxy to yourself.": "Vous ne pouvez pas vous donner votre procuration.",
+    "You cannot give your proxy to a bot.": "Vous ne pouvez pas donner votre procuration à un bot.",
+    "That user is not a member of this server.": "Cette personne n'est pas membre de ce serveur.",
+    "You don't have an active proxy.": "Vous n'avez pas donné de procuration.",
+    "Your proxy has been given to user {target}.": "Votre procuration a été donnée à {target}.",
+    "Your proxy has been revoked. Your vote is now your own again.": "Votre procuration a été révoquée. Vous pouvez de nouveau voter vous-même.",
+    "Discord did not respond. Please try again.": "Discord n'a pas répondu. Veuillez réessayer.",
     "That proxy assignment would create a cycle.": "Cette procuration créerait une boucle.",
     "Revoke your proxy before casting your own ballot.": "Révoquez votre procuration avant de déposer votre propre bulletin.",
     "Your proxy's ballot: {ballot}": "Bulletin de votre mandataire : {ballot}",
@@ -218,6 +224,16 @@ def ballot_error(error: Exception, language: str) -> str:
         "Choose either a scheduled start time or manual start.": _FR[
             "Choose either a scheduled start time or manual start."
         ],
+        **{
+            key: _FR[key]
+            for key in (
+                "You cannot give your proxy to yourself.",
+                "That user is not a member of this server.",
+                "You cannot give your proxy to a bot.",
+                "That proxy assignment would create a cycle.",
+                "You don't have an active proxy.",
+            )
+        },
     }
     if text in exact:
         return exact[text]
