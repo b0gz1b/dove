@@ -134,7 +134,7 @@ Pour mettre à jour, lancez `docker compose pull && docker compose up -d`. Pour 
 Le [workflow de publication](.github/workflows/release.yml) lance les vérifications et les tests sur Discord, puis publie l'image :
 
 - un push sur `main`, ou un lancement manuel sur `main`, publie `latest`, que le serveur de production **déploie ensuite de lui-même** ;
-- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub.
+- un tag `vX.Y.Z` publie une image versionnée et crée une release GitHub, sans déplacer `latest`. Vérifiez que son exécution est allée au bout : une fusion au même moment peut annuler ses tests sur Discord, et rien n'est alors publié. Dans ce cas, relancez-la.
 
 GitHub n'a aucun accès au serveur. Un timer systemd y cherche une nouvelle image toutes les 5 minutes et redémarre le bot quand il y en a une. Une fois les répertoires et le fichier `.env` préparés comme ci-dessus, installez-le depuis une copie de ce dépôt :
 
