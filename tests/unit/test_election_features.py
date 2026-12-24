@@ -39,6 +39,8 @@ def _interaction(user_id, channel=None, *, manage_guild=False):
     interaction.guild.get_member = lambda member_id: SimpleNamespace(
         id=member_id, display_name=f"User {member_id}", bot=False
     )
+    interaction.guild.fetch_member = AsyncMock(side_effect=interaction.guild.get_member)
+    interaction.client.get_guild.return_value = interaction.guild
     interaction.direct_messages = {}
     interaction.refusing_direct_messages = set()
 
@@ -1536,15 +1538,154 @@ def test_opening_message_fits_when_someone_holds_many_proxies(tmp_path, monkeypa
     election.procurations = {str(giver): "200" for giver in range(1000, 1300)}
     monkeypatch.setattr(bot, "store", store)
     interaction = _interaction(99)
-    interaction.client.get_guild.return_value = SimpleNamespace(
-        get_member=lambda _: SimpleNamespace(display_name="_" * 32)
-    )
+    interaction.guild.get_member = lambda _: SimpleNamespace(display_name="_" * 32)
 
     asyncio.run(bot._notify_proxy_holders(interaction.client, election))
 
     (text,) = interaction.direct_messages[200]
     assert len(text) <= 2000
     assert "(+280)" in text
+
+
+def _hidden_from(guild, *user_ids):
+    """Put the poll in a channel that these people can't see."""
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.permissions_for = lambda member: SimpleNamespace(
+        view_channel=member.id not in user_ids
+    )
+    guild.get_channel_or_thread.return_value = channel
+
+
+def _failing_for(guild, error, *user_ids):
+    """Make Discord fail to find these people."""
+
+    async def fetch_member(user_id):
+        if user_id in user_ids:
+            raise error
+        return guild.get_member(user_id)
+
+    guild.fetch_member = fetch_member
+
+
+NOT_TOLD = (
+    "Voting is open in the poll **Feature test**, but User 200 was not told: they can't see the "
+    "poll, or this could not be checked. Make sure they can see it, or take back your proxy to "
+    "vote yourself.\nhttps://discord.com/channels/1/10/77"
+)
+
+
+@pytest.mark.parametrize("problem", ["no access", "left", "error", "dropped", "unexpected"])
+def test_holder_who_may_not_see_the_poll_is_not_told_that_voting_opens(
+    tmp_path, monkeypatch, problem
+):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, message_id=77)
+    election.procurations = {"100": "200", "101": "200", "102": "300"}
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(99)
+    if problem == "no access":
+        _hidden_from(interaction.guild, 200)
+    else:
+        error = {
+            "left": _channel_error(10007),
+            "error": _http_error(),
+            "dropped": ConnectionResetError(),
+            "unexpected": KeyError("roles"),
+        }[problem]
+        _failing_for(interaction.guild, error, 200)
+
+    asyncio.run(bot._notify_proxy_holders(interaction.client, election))
+
+    # The other holder is told as usual.
+    (told,) = interaction.direct_messages.pop(300)
+    assert "cast a ballot for: User 102." in told
+    assert interaction.direct_messages == {100: [NOT_TOLD], 101: [NOT_TOLD]}
+
+
+def test_holder_check_that_never_answers_does_not_stop_the_other_messages(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, message_id=77, procurations={"100": "200", "102": "300"})
+    monkeypatch.setattr(bot, "store", store)
+    monkeypatch.setattr(bot, "MEMBER_TIMEOUT", 0.05)
+    interaction = _interaction(99)
+    found = interaction.guild.get_member
+
+    async def fetch_member(user_id):
+        if user_id == 200:
+            await asyncio.Event().wait()
+        return found(user_id)
+
+    interaction.guild.fetch_member = fetch_member
+    interaction.guild.get_member = lambda _: None  # nobody is cached
+    asyncio.run(
+        asyncio.wait_for(bot._notify_proxy_holders(interaction.client, election), timeout=5)
+    )
+
+    assert interaction.direct_messages.keys() == {100, 300}
+    assert interaction.direct_messages[100] == [NOT_TOLD.replace("User 200", "200")]
+
+
+@pytest.mark.parametrize("refuses_messages", [True, False])
+def test_giver_who_may_not_see_the_poll_is_not_told_about_it(
+    tmp_path, monkeypatch, refuses_messages
+):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, message_id=77, procurations={"100": "200", "101": "200"})
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(99)
+    if refuses_messages:
+        _hidden_from(interaction.guild, 100)
+        interaction.refusing_direct_messages.add(200)
+    else:
+        _hidden_from(interaction.guild, 100, 200)
+
+    asyncio.run(bot._notify_proxy_holders(interaction.client, election))
+
+    assert interaction.direct_messages.keys() == {101}
+
+
+@pytest.mark.parametrize("missing", ["server", "channel"])
+def test_nobody_is_told_when_the_poll_cannot_be_reached(tmp_path, monkeypatch, missing):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, procurations={"100": "200"})
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(99)
+    if missing == "server":
+        interaction.client.get_guild.return_value = None
+    else:
+        interaction.guild.get_channel_or_thread.return_value = None
+        interaction.guild.fetch_channel = AsyncMock(side_effect=_channel_error(10003))
+
+    asyncio.run(bot._notify_proxy_holders(interaction.client, election))
+
+    assert interaction.direct_messages == {}
+
+
+@pytest.mark.parametrize("ending", ["revoked", "changed", "declined"])
+def test_end_of_a_proxy_is_not_told_to_someone_who_cannot_see_the_poll(
+    tmp_path, monkeypatch, ending
+):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, procurations={"100": "200"})
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(200 if ending == "declined" else 100)
+    asyncio.run(store.set_guild_setting(1, "max_proxy_revocations", 5))
+    unable = 100 if ending == "declined" else 200
+    _hidden_from(interaction.guild, unable)
+
+    if ending == "revoked":
+        asyncio.run(bot.revoke_proxy.callback(interaction, election.id))
+    elif ending == "changed":
+        asyncio.run(bot.proxy.callback(interaction, election.id, _member(300)))
+    else:
+        interaction.guild = None  # the button is in a direct message
+        asyncio.run(bot.DeclineProxyButton(election.id, "100").callback(interaction))
+
+    assert election.procurations == ({"100": "300"} if ending == "changed" else {})
+    assert interaction.direct_messages.keys() == ({300} if ending == "changed" else set())
+    assert interaction.followup.send.await_args.args[0].splitlines()[-1] == (
+        f"<@{unable}> could not be told by direct message. Please tell them yourself."
+    )
 
 
 def test_proxies_setting_changes_the_limits(tmp_path, monkeypatch):
@@ -2315,6 +2456,8 @@ def test_proxy_button_lets_someone_who_lost_the_role_take_their_proxy_back(tmp_p
         (_thread(members=[200]), False),  # still listed after leaving
         (_thread(fetched=True), True),
         (_thread(manage=True), True),
+        (_voice_channel(True), True),
+        (_voice_channel(False), False),
         (None, False),
     ],
 )
@@ -2333,6 +2476,12 @@ def test_a_proxy_holder_must_see_the_poll(tmp_path, monkeypatch, channel, allowe
     if not allowed:
         reply = giver.response.send_message.await_args.args[0]
         assert reply == "This person can't see this poll."
+
+    # The same rule applies to the message sent when voting opens.
+    giver.direct_messages.clear()
+    election.procurations = {"100": "200"}
+    asyncio.run(bot._notify_proxy_holders(giver.client, election))
+    assert (200 in giver.direct_messages) == allowed
 
 
 def test_poll_numbers_are_suggested_only_when_usable_and_visible(tmp_path, monkeypatch):

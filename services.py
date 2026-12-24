@@ -11,6 +11,10 @@ import voting as v
 from store import Election, OptionSubmission, Store
 
 
+# Ballots one person can cast in a test poll. They all count, and long counts slow the bot down.
+MAX_TEST_BALLOTS = 100
+
+
 def _parse_start_at(value: str | None) -> float | None:
     if value is None:
         return None
@@ -352,6 +356,20 @@ def proxy_ballot_is_cast(election: Election, giver_id: str) -> bool:
     return giver_id in election.proxy_ballots.get(holder, {})
 
 
+def ballot_limit_reached(election: Election, user_id: str, giver_id: str | None = None) -> bool:
+    """Tell whether someone has no ballot left to cast in a test poll, for `giver_id` if given.
+
+    Their own ballots add up, and each proxy ballot they cast counts as one more. Casting a proxy
+    ballot again replaces it, so that is always allowed.
+    """
+    if not election.dummy:
+        return False
+    proxy_ballots = election.proxy_ballots.get(user_id, {})
+    if giver_id in proxy_ballots:
+        return False
+    return len(election.ballots.get(user_id, [])) + len(proxy_ballots) >= MAX_TEST_BALLOTS
+
+
 def check_proxies_can_change(election: Election) -> None:
     if election.status == "cancelled":
         raise v.BallotError("This poll was cancelled.")
@@ -484,7 +502,11 @@ def note_present_guilds(election_store: Store, present: set[int], now: float) ->
 
 
 def member_data(election_store: Store, user_id: str) -> dict:
-    """Return everything stored about someone, without revealing who else is involved."""
+    """Return everything stored about someone, without revealing who else is involved.
+
+    The title is left out if all they did is receive or decline proxies: they may never have been
+    able to see the poll.
+    """
     polls = []
     for election in election_store.elections.values():
         data = {
@@ -514,11 +536,15 @@ def member_data(election_store: Store, user_id: str) -> dict:
         }
         data = {key: value for key, value in data.items() if value is not None}
         if data:
+            took_part = (
+                data.keys() - {"proxies_received", "proxies_declined"}
+                or user_id in election.proxy_ballots
+            )
             polls.append(
                 {
                     "server_id": str(election.guild_id),
                     "poll": election.id,
-                    "title": election.title,
+                    **({"title": election.title} if took_part else {}),
                     "status": election.status,
                     **data,
                 }

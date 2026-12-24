@@ -55,7 +55,7 @@ Réglages facultatifs de `/election create` :
 | `open_submissions`, `max_suggestions` | Laisse les membres proposer des options à valider avant l'ouverture du vote, avec une limite de propositions en attente par membre (5 par défaut) |
 | `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
 | `public_ballots` | Autorise la publication des bulletins avec les noms |
-| `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins |
+| `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins, au plus 100 en comptant ceux déposés par procuration |
 
 ### Commandes
 
