@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 
 import bot
@@ -216,10 +217,22 @@ def test_changing_retention_does_not_restart_the_clock_of_old_polls(store, monke
 # ---- the last check before deleting
 
 
-def _client_in(*guild_ids, ready=True):
+def _refusal(cls, status):
+    return cls(SimpleNamespace(status=status, reason=""), "")
+
+
+def _client_in(*guild_ids, ready=True, really_in=None, error=None):
+    """`guild_ids` is what the client believes. Discord knows about `really_in` instead."""
     client, _, _ = _client()
     client.guilds = [SimpleNamespace(id=guild_id) for guild_id in guild_ids]
     client.is_ready = lambda: ready
+
+    async def fetch_guild(guild_id, **_):
+        await _yield()
+        if error or guild_id not in (guild_ids if really_in is None else really_in):
+            raise error or _refusal(discord.NotFound, 404)
+
+    client.fetch_guild = fetch_guild
     return client
 
 
@@ -263,6 +276,38 @@ def test_nothing_is_deleted_during_the_grace_period(removed, monkeypatch):
 def test_nothing_is_deleted_while_the_bot_is_not_connected(removed, monkeypatch):
     _loop_at(monkeypatch, _client_in(ready=False), NOW + 31 * DAY)
     assert _settings_and_polls(removed) == ({"1", "2", "3", "4"}, {1, 2, 3})
+
+
+def test_server_that_invited_the_bot_back_during_an_outage_loses_nothing(removed, monkeypatch):
+    # Without a connection, the client stays "ready" with its old list of servers.
+    _loop_at(monkeypatch, _client_in(3, really_in={1, 3}), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"1", "3"}, {1, 3})
+    assert removed.guild_setting(1, "left_at") is None
+
+
+@pytest.mark.parametrize("error", [
+    _refusal(discord.DiscordServerError, 503), OSError("no network"), TimeoutError(),
+])
+def test_nothing_is_deleted_if_discord_does_not_answer(removed, monkeypatch, error):
+    _loop_at(monkeypatch, _client_in(3, error=error), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"1", "2", "3", "4"}, {1, 2, 3})
+
+
+def test_server_that_invites_the_bot_back_during_the_deletion_loses_nothing(removed, monkeypatch):
+    _clock(monkeypatch, NOW + 31 * DAY)
+    poll = next(e for e in removed.elections.values() if e.guild_id == 1)
+
+    async def run():
+        lock = bot._publish_locks.setdefault(poll.id, asyncio.Lock())
+        async with lock:  # its results are being posted
+            loop = asyncio.create_task(bot.BallotBot.auto_close.coro(_client_in(3)))
+            for _ in range(20):
+                await _yield()
+            await bot.BallotBot.on_guild_join(SimpleNamespace(), SimpleNamespace(id=1))
+        await loop
+
+    asyncio.run(run())
+    assert _settings_and_polls(removed) == ({"1", "3"}, {1, 3})
 
 
 def test_a_wrong_removal_date_does_not_shorten_the_next_grace_period(removed, monkeypatch):

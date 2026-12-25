@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -135,6 +136,28 @@ def test_expired_menu_is_disabled(election, name, clicked):
         assert menu.children[0].placeholder == "This menu has expired. Open it again."
 
     asyncio.run(run())
+
+
+def test_expired_menu_explains_itself_whatever_it_shows(election):
+    async def run():
+        chosen = bot.ApprovalView(election, ["Alpha"])
+        assert any(option.default for option in chosen.select.options)
+        chosen.expire()
+        assert not any(option.default for option in chosen.select.options)
+        # Only a button, which has no room for a text
+        assert bot.ProxyView(election, "100", can_give=False).expire() == {
+            "content": "This menu has expired. Open it again.", "view": None,
+        }
+
+    asyncio.run(run())
+
+
+def test_log_says_what_the_disk_refused_and_which_command_is_gone(caplog):
+    click = _click()
+    asyncio.run(bot._report_failure(click, sqlite3.OperationalError("database is locked"), "X"))
+    assert "database is locked" in caplog.text
+    asyncio.run(bot.on_tree_error(click, bot.app_commands.CommandNotFound("old", ["election"])))
+    assert "/election old failed: CommandNotFound" in caplog.text
 
 
 def test_expired_confirmation_says_that_nothing_changed(election):

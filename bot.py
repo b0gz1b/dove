@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import signal
+import sqlite3
 import sys
 import time
 import traceback
@@ -1002,7 +1003,9 @@ async def _report_failure(interaction: discord.Interaction, error: Exception, wh
 
     What they typed can be a ballot, and error messages can repeat it: log neither.
     """
-    detail = f" {error}" if isinstance(error, discord.HTTPException) else ""
+    # These say what Discord, the database or the disk refused, not what was typed.
+    safe = (discord.HTTPException, sqlite3.Error, OSError)
+    detail = f" {error}" if isinstance(error, safe) else ""
     log.error(
         "%s failed: %s%s\n%s",
         where,
@@ -1062,11 +1065,16 @@ class _Menu(discord.ui.View):
 
     def expire(self) -> dict:
         """Disable the menu. Return what to change in its message."""
+        expired = _t(self.guild_id, "This menu has expired. Open it again.")
+        explained = False
         for item in self.children:
             item.disabled = True
             if hasattr(item, "placeholder"):
-                item.placeholder = _t(self.guild_id, "This menu has expired. Open it again.")
-        return {"view": self}
+                item.placeholder = expired
+                explained = True
+            for option in getattr(item, "options", []):
+                option.default = False  # Discord hides the placeholder behind a choice
+        return {"view": self} if explained else {"content": expired, "view": None}
 
     async def on_timeout(self):
         if self.edit_message is None:
@@ -2545,9 +2553,12 @@ class BallotBot(commands.Bot):
             if self.is_ready():  # otherwise, the list of servers may be incomplete
                 present = {guild.id for guild in self.guilds}
                 left = services.guilds_left_for_good(store, now, present)
+                left = {guild_id for guild_id in left if await _has_left(self, guild_id)}
             expired = services.expired_elections(store, now, left_guilds=left)
             if expired:
-                await _delete_elections(*expired)
+                # A server can invite the bot back while this waits.
+                await _delete_elections(*expired, unless=lambda e: (
+                    e.guild_id in left and not store.guild_setting(e.guild_id, "left_at")))
                 log.info("Deleted %d polls past their retention period", len(expired))
             if left:
                 await services.forget_guilds(store, left)
@@ -3368,7 +3379,9 @@ class ConfirmView(_Menu):
             text = i18n.ballot_error(err, i18n.language_for(store, interaction.guild_id))
         except Exception as error:
             await _report_failure(interaction, error, "A confirmation")
-            return await interaction.edit_original_response(view=None)
+            with contextlib.suppress(*DISCORD_ERRORS):
+                await interaction.edit_original_response(view=None)
+            return
         await interaction.edit_original_response(content=text, view=None)
 
     def expire(self) -> dict:
@@ -3489,11 +3502,28 @@ async def delete(interaction: discord.Interaction, election_id: int):
     )
 
 
-async def _delete_elections(*elections: Election):
+async def _has_left(client: discord.Client, guild_id: int) -> bool:
+    """Ask Discord whether a server removed the bot. The client's own list of servers is out of
+    date after a lost connection. If Discord doesn't answer, the bot counts as still there."""
+    try:
+        async with asyncio.timeout(5):  # the loop also closes polls
+            await client.fetch_guild(guild_id, with_counts=False)
+    except (discord.NotFound, discord.Forbidden):
+        return True
+    except DISCORD_ERRORS as exc:
+        log.warning("Couldn't check whether a server removed the bot: %s", exc)
+        return False
+    services.note_guild(store, guild_id, None)
+    return False
+
+
+async def _delete_elections(*elections: Election, unless=lambda e: False):
+    """Delete polls, except those for which `unless` is true once nothing else uses them."""
     async with contextlib.AsyncExitStack() as stack:
         for e in sorted(elections, key=lambda e: e.id):
             lock = _publish_locks.setdefault(e.id, asyncio.Lock())
             await stack.enter_async_context(lock)
+        elections = [e for e in elections if not unless(e)]
         await store.delete(*elections)
     for e in elections:
         _close_locks.pop(e.id, None)
@@ -4161,7 +4191,10 @@ bot.tree.add_command(election)
 @bot.tree.error
 async def on_tree_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     cause = error.__cause__ if isinstance(error, app_commands.CommandInvokeError) else error
-    command = interaction.command.qualified_name if interaction.command else "unknown"
+    if isinstance(error, app_commands.CommandNotFound):  # its name was removed or changed
+        command = " ".join([*error.parents, error.name])
+    else:
+        command = interaction.command.qualified_name if interaction.command else "unknown"
     await _report_failure(interaction, cause or error, f"/{command}")
 
 
