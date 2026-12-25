@@ -583,16 +583,41 @@ _SCORE_TEXTS = {
 }
 
 
-def format_number(value, *, trim: bool = True) -> str:
-    """Write an exact number with at most two decimals, or always two if not `trim`."""
-    text = f"{float(round(Fraction(value), 2)):.2f}"
+def format_number(value, *, decimals: int = 2, trim: bool = True) -> str:
+    """Write an exact number with at most `decimals` decimals, or always that many if not
+    `trim`."""
+    text = f"{float(round(Fraction(value), decimals)):.{decimals}f}"
     return text.rstrip("0").rstrip(".") if trim else text
 
 
-def score_message(unit: str, exact: str, language: str = "en") -> tuple[str, dict[str, str]]:
-    """Return the English text to translate for a score of Outcome.scores, and its values."""
+_MAX_DECIMALS = 6  # enough to tell apart the averages of a million ballots
+
+
+def decimals_needed(values) -> int:
+    """Decimals with which the different numbers of a list don't read the same (at least two)."""
+    distinct = {Fraction(value) for value in values}
+    for decimals in range(2, _MAX_DECIMALS):
+        if len({format_number(x, decimals=decimals) for x in distinct}) == len(distinct):
+            return decimals
+    return _MAX_DECIMALS
+
+
+def _score_parts(exact: str) -> tuple[str, str]:
+    """Split an exact score in its number and its number of voters, "" for most methods."""
     number, _, voters = exact.strip("()").partition(", ")
-    values = {"n": format_number(number, trim=unit != "average")}
+    return number, voters
+
+
+def score_decimals(scores) -> int:
+    """decimals_needed for a list of exact scores, as in Outcome.scores."""
+    return decimals_needed(_score_parts(exact)[0] for exact in scores)
+
+
+def score_message(unit: str, exact: str, language: str = "en", *,
+                  decimals: int = 2) -> tuple[str, dict[str, str]]:
+    """Return the English text to translate for a score of Outcome.scores, and its values."""
+    number, voters = _score_parts(exact)
+    values = {"n": format_number(number, decimals=decimals, trim=unit != "average")}
     if voters:
         values["voters"] = format_number(voters)
     counted = Fraction(values.get("voters", values["n"]))

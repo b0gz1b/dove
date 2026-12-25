@@ -238,20 +238,23 @@ def poll_embed(e: Election) -> discord.Embed:
     return em
 
 
-def _score_text(unit: str, score: str, guild_id: int | None) -> str:
-    template, values = v.score_message(unit, score, i18n.language_for(store, guild_id))
+def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> str:
+    language = i18n.language_for(store, guild_id)
+    template, values = v.score_message(unit, score, language, decimals=decimals)
     return _t(guild_id, template, **values)
 
 
 def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
     lines, pos = [], 1
+    decimals = v.score_decimals((outcome.scores or {}).values())
     for level in outcome.order:
         names = ", ".join(f"**{_md(c)}**" for c in level)
         score = ""
         if outcome.scores:
             vals = {outcome.scores.get(c) for c in level}
             if len(vals) == 1 and None not in vals:
-                score = f" — {_score_text(outcome.score_unit, vals.pop(), guild_id)}"
+                text = _score_text(outcome.score_unit, vals.pop(), guild_id, decimals)
+                score = f" — {text}"
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         lines.append(f"`{pos}.` {names}{tie}{score}")
         pos += len(level)
@@ -260,10 +263,11 @@ def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
 
 def _round_lines(round_result: v.RoundResult, guild_id: int | None) -> list[str]:
     lines, pos = [], 1
+    decimals = v.score_decimals(round_result.scores.values())
     for level in round_result.order:
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         for candidate in level:
-            score = _score_text("votes", round_result.scores[candidate], guild_id)
+            score = _score_text("votes", round_result.scores[candidate], guild_id, decimals)
             lines.append(f"`{pos}.` **{_md(candidate)}**{tie} — {score}")
         pos += len(level)
     return lines
@@ -369,8 +373,9 @@ def _result_chart(e: Election, *, recompute: bool = False) -> tuple[str, list[st
             e.guild_id, "Average grade (out of {max_grade})", max_grade=maximum
         )
         scale = maximum
+        decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{v.format_number(grade, trim=False)} / {maximum}"
+            candidate: f"{v.format_number(grade, decimals=decimals, trim=False)} / {maximum}"
             for candidate, grade in counts.items()
         }
     else:
@@ -390,8 +395,9 @@ def _result_chart(e: Election, *, recompute: bool = False) -> tuple[str, list[st
             count=len(ballots),
         )
         scale = max(counts.values(), default=0)
+        decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{v.format_number(count)} / {len(ballots)} "
+            candidate: f"{v.format_number(count, decimals=decimals)} / {len(ballots)} "
             f"({float(count / len(ballots)):.0%})"
             for candidate, count in counts.items()
         }

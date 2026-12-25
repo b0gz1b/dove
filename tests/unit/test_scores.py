@@ -264,3 +264,31 @@ def test_first_choices_chart_follows_a_recount(store):
     assert _chart_votes(embed) == {"A": "0.5", "B": "0.5", "C": "0"}
     first_round = _scores(embed, "Round 1: first choices")
     assert first_round["A"] == "0.5 votes"
+
+
+# 101 ballots: the averages of A and B are 354/101 and 353/101, both 3.50 with two decimals
+CLOSE = [{"A": 4, "B": 3}] * 51 + [{"A": 3, "B": 4}] * 50
+
+
+@pytest.mark.parametrize("language, unit", [("en", "average"), ("fr", "moyenne")])
+def test_close_averages_get_the_decimals_that_tell_them_apart(store, language, unit):
+    election = _election(store, "range", CLOSE, language=language, options=["A", "B"])
+
+    embed = _results(election)
+
+    ranking, chart = [field.value for field in embed.fields][:2]
+    assert f"**A** — {unit} 3.505\n" in ranking and f"**B** — {unit} 3.495" in ranking
+    assert "3.505 / 10\n" in chart and "3.495 / 10" in chart
+
+
+def test_close_round_scores_get_the_decimals_that_tell_them_apart():
+    round_result = voting.RoundResult("runoff", [["A"], ["B"]], {"A": "354/101", "B": "353/101"})
+
+    assert bot._round_lines(round_result, None) == [
+        "`1.` **A** — 3.505 votes",
+        "`2.` **B** — 3.495 votes",
+    ]
+
+
+def test_equal_scores_keep_two_decimals():
+    assert voting.decimals_needed(["17/3", "17/3", "1"]) == 2
