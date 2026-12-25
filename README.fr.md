@@ -31,7 +31,7 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 | Noter chaque option | Vote par notes, jugement majoritaire |
 | Classer les options | **Positionnelles :** Borda, k-approbation, barème personnalisé, Bucklin (instantanée), Bucklin (par tours)<br>**Élimination :** vote alternatif, deux tours, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet :** Condorcet, Copeland, Maximin, Schulze, Tideman (paires classées), Black, Dodgson simplifiée |
 
-`/election learn` explique chaque méthode dans Discord.
+`/method choose` pose trois questions et propose, à vous seul, une méthode et une autre possibilité, chacune avec un inconvénient et une commande à copier. `/election learn` explique chaque méthode dans Discord.
 
 **Syntaxe des classements.** `2 > 1 = 3` place l'option 2 en tête et les options 1 et 3 ex æquo. Les options s'écrivent par numéro ou par nom, et `~` indique aussi une égalité. Les options omises sont ex æquo à la dernière place, sauf avec Bucklin (par tours), où elles ne reçoivent aucun soutien de ce bulletin. La k-approbation et le barème personnalisé exigent un classement complet, sans égalité.
 
@@ -69,6 +69,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 | Déléguer son vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
 | Lire les résultats | `/election results`, `ballots`\*, `export`\* |
 | Parcourir | `/election list`, `rules`, `learn` |
+| Choisir une méthode | `/method choose` |
 | Configurer le serveur | `/settings language`, `proxies`, `retention` |
 | Gérer ses données | `/privacy export`, `erase` |
 

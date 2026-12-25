@@ -31,7 +31,7 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 | Grade every option | Range voting, Majority Judgment |
 | Rank the options | **Positional:** Borda, k-Approval, custom points, Bucklin (instant), Bucklin (by rounds)<br>**Elimination:** Instant-Runoff, Two-round, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet:** Condorcet, Copeland, Maximin, Schulze, Ranked Pairs, Black, Simplified Dodgson |
 
-`/election learn` explains each method in Discord.
+`/method choose` asks three questions and privately suggests a method and an alternative, each with a drawback and a command to copy. `/election learn` explains each method in Discord.
 
 **Ranking syntax.** `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
 
@@ -69,6 +69,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 | Delegate a vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
 | Read results | `/election results`, `ballots`\*, `export`\* |
 | Browse | `/election list`, `rules`, `learn` |
+| Choose a method | `/method choose` |
 | Configure the server | `/settings language`, `proxies`, `retention` |
 | Manage your data | `/privacy export`, `erase` |
 

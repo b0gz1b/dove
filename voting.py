@@ -1010,3 +1010,321 @@ def parse_candidate_name(name: str) -> str:
         raise BallotError(f"“{n}” contains a character used for ranking ({' '.join(sorted(bad))}). "
                           "Options can't contain `> = ~ : ; ,`.")
     return n
+
+
+# ----------------------------------------------------------------------------
+# Help with choosing a method (issue #184): `/method choose` and the static guide of site/
+# ----------------------------------------------------------------------------
+# Each question: (key, text, French text, answers as (value, text, French text)).
+# Discord allows 45 characters for a question.
+QUESTIONS = (
+    ("ballot", "What should people do?", "Que doivent faire les votants ?", (
+        ("pick", "Pick one option", "Choisir une seule option"),
+        ("tick", "Tick several options", "Cocher plusieurs options"),
+        ("grade", "Grade every option", "Noter chaque option"),
+        ("rank", "Rank the options", "Classer les options"),
+        ("any", "No preference", "Peu importe"),
+    )),
+    ("priority", "What matters most?", "Qu'est-ce qui compte le plus ?", (
+        ("easy", "Easy to explain", "Facile à expliquer"),
+        ("avoid", "Avoid an option that many dislike", "Éviter une option que beaucoup rejettent"),
+        ("duels", "Find the option that beats every other one",
+         "Trouver l'option qui bat toutes les autres"),
+    )),
+    ("show", "Do you want to show how the count works?", "Montrer comment les votes sont comptés ?", (
+        ("yes", "Yes", "Oui"),
+        ("no", "No", "Non"),
+    )),
+)
+
+
+@dataclass(frozen=True)
+class Advice:
+    """One suggested method, with one reason for it and one drawback of it."""
+
+    rule_key: str
+    reason: str
+    drawback: str
+    reason_fr: str
+    drawback_fr: str
+    max_grade: int | None = None  # None: the method's default
+
+
+# The drawback of both graded methods when the aim is to beat every other option
+_NO_DUELS = ("It doesn't compare options two at a time, so another option may beat the winner "
+             "head-to-head.")
+_NO_DUELS_FR = ("Elle ne compare pas les options deux à deux : une autre option peut battre la "
+                "gagnante en duel.")
+
+# tests/unit/test_advice.py checks the claims made here on small polls.
+_ADVICE = {
+    # Pick one
+    "plurality": Advice(
+        "plurality",
+        "Everyone already knows it: one vote each, and the most votes wins.",
+        "Similar options split the votes, so an option that most people dislike can win.",
+        "Tout le monde la connaît : une voix par personne, et le plus grand nombre de voix "
+        "l'emporte.",
+        "Des options proches se partagent les voix : une option que la plupart rejettent peut "
+        "gagner."),
+    "plurality_familiar": Advice(
+        "plurality",
+        "It is the familiar one-choice vote, if voting against something would feel odd.",
+        "It does nothing to avoid a disliked option, which can win when the other votes are "
+        "split.",
+        "C'est le vote à un seul choix que tout le monde connaît, si voter contre semble étrange.",
+        "Rien n'écarte une option rejetée : elle peut gagner si les autres voix sont "
+        "dispersées."),
+    "plurality_duels": Advice(
+        "plurality",
+        "With one choice each, it is the most familiar way to count.",
+        "A one-choice ballot can't show which option beats the others head-to-head: ask people to "
+        "rank for that.",
+        "Avec un seul choix par personne, c'est la façon de compter la plus connue.",
+        "Un seul choix ne dit pas quelle option bat les autres en duel : il faut pour cela faire "
+        "classer."),
+    "veto": Advice(
+        "veto",
+        "Everyone names the option they want least, so a widely disliked one collects many votes "
+        "against it.",
+        "An option that nobody really wants can win just because few people voted against it.",
+        "Chacun désigne l'option dont il veut le moins : une option très rejetée réunit beaucoup "
+        "de vetos.",
+        "Une option que personne ne souhaite vraiment peut gagner parce que peu de gens votent "
+        "contre."),
+    "veto_duels": Advice(
+        "veto",
+        "If you would rather ask what people reject, it finds the option that the fewest reject.",
+        "A vote against one option can't show which option beats the others head-to-head either.",
+        "Si vous préférez demander ce qu'on rejette, elle trouve l'option la moins rejetée.",
+        "Un vote contre une seule option ne dit pas non plus quelle option bat les autres en "
+        "duel."),
+    # Tick several
+    "approval": Advice(
+        "approval",
+        "Tick all you like and the most ticks wins: similar options don't have to split the votes.",
+        "Ticking a second option you like can make it beat your favourite.",
+        "On coche ce qu'on veut et le plus de coches l'emporte : des options proches ne se "
+        "partagent pas forcément les voix.",
+        "Cocher une deuxième option qui vous plaît peut lui faire battre votre préférée."),
+    "approval_accept": Advice(
+        "approval",
+        "The winner is the option that the most people say they can accept.",
+        "A tick can't say whether someone loves an option or merely puts up with it.",
+        "Gagne l'option que le plus de personnes disent pouvoir accepter.",
+        "Une coche ne dit pas si l'on adore une option ou si on la tolère seulement."),
+    "approval_duels": Advice(
+        "approval",
+        "If opinions really are just yes or no, no option beats the winner head-to-head.",
+        "When people have finer preferences, a majority may prefer another option to the winner.",
+        "Si les avis se résument vraiment à oui ou non, aucune option ne bat la gagnante en duel.",
+        "Si les préférences sont plus fines, une majorité peut préférer une autre option à la "
+        "gagnante."),
+    "range_three": Advice(
+        "range",
+        "Each option gets 0, 1 or 2 (no, fine, great): every 0 pulls its average down, and the "
+        "results show the averages.",
+        "People have to type a grade for every option instead of ticking.",
+        "Chaque option reçoit 0, 1 ou 2 (non, correct, super) : chaque 0 fait baisser sa moyenne, "
+        "affichée dans les résultats.",
+        "Il faut écrire une note pour chaque option au lieu de cocher.",
+        max_grade=2),
+    "range_three_duels": Advice(
+        "range",
+        "Grades of 0, 1 or 2 let people say which of two acceptable options they like more.",
+        _NO_DUELS,
+        "Des notes 0, 1 ou 2 permettent de dire laquelle de deux options acceptables on préfère.",
+        _NO_DUELS_FR,
+        max_grade=2),
+    "majority_judgment_three": Advice(
+        "majority_judgment",
+        "With grades 0, 1 or 2, an option that more than half give 0 can't beat one that more "
+        "than half give 1 or 2.",
+        "With three grades, options often have the same median, and how they are then separated "
+        "is hard to explain.",
+        "Avec les notes 0, 1 ou 2, une option notée 0 par plus de la moitié ne peut pas battre une "
+        "option notée 1 ou 2 par plus de la moitié.",
+        "Avec trois notes, les médianes sont souvent égales, et la façon de départager est "
+        "difficile à expliquer.",
+        max_grade=2),
+    # Grade
+    "range": Advice(
+        "range",
+        "Like marks at school: the best average wins, and the results show every average.",
+        "Voters who only give the highest and lowest grades weigh more than those who use the "
+        "ones between.",
+        "Comme des notes à l'école : la meilleure moyenne gagne, et les résultats affichent "
+        "chaque moyenne.",
+        "Ceux qui ne donnent que les notes extrêmes pèsent plus que ceux qui nuancent."),
+    "range_avoid": Advice(
+        "range",
+        "Every low grade pulls an option's average down, even when most people like it.",
+        "A few voters giving the lowest grade on purpose can sink an option.",
+        "Chaque mauvaise note fait baisser la moyenne d'une option, même si la plupart "
+        "l'apprécient.",
+        "Quelques votants qui donnent exprès la note la plus basse peuvent couler une option."),
+    "range_duels": Advice(
+        "range",
+        "The best average grade wins, so how much people like each option counts.",
+        _NO_DUELS,
+        "La meilleure moyenne gagne : l'intensité des préférences compte.",
+        _NO_DUELS_FR),
+    "majority_judgment": Advice(
+        "majority_judgment",
+        "The middle grade (median) decides, so pushing your grades to the extremes often changes "
+        "nothing.",
+        "How options with the same median are separated is hard to explain.",
+        "La note du milieu (médiane) décide : pousser ses notes aux extrêmes ne change souvent "
+        "rien.",
+        "La façon de départager les options de même médiane est difficile à expliquer."),
+    "majority_judgment_avoid": Advice(
+        "majority_judgment",
+        "An option that more than half grade low can't beat one that more than half grade higher.",
+        "A strong dislike shared by less than half of the voters may make no difference.",
+        "Une option mal notée par plus de la moitié ne peut pas battre une option mieux notée par "
+        "plus de la moitié.",
+        "Un fort rejet partagé par moins de la moitié des votants peut ne rien changer."),
+    "majority_judgment_duels": Advice(
+        "majority_judgment",
+        "The grade that a majority reaches decides, so exaggerating your grades often changes "
+        "nothing.",
+        _NO_DUELS,
+        "La note qu'atteint une majorité décide : exagérer ses notes ne change souvent rien.",
+        _NO_DUELS_FR),
+    # Rank
+    "two_round": Advice(
+        "two_round",
+        "The two options with the most first choices face off, and the results show the votes of "
+        "both rounds.",
+        "An option that beats each of the others head-to-head can miss the second round.",
+        "Les deux options les plus souvent placées en tête s'affrontent, et les résultats "
+        "affichent les voix des deux tours.",
+        "Une option qui bat chacune des autres en duel peut manquer le second tour."),
+    "irv": Advice(
+        "irv",
+        "One rule, repeated: drop the option with the fewest first choices, and its ballots move "
+        "to their next choice.",
+        "An option that beats each of the others head-to-head can be eliminated, and the results "
+        "don't show the rounds.",
+        "Une seule règle, répétée : on élimine l'option la moins souvent en tête, et ses "
+        "bulletins passent au choix suivant.",
+        "Une option qui bat chacune des autres en duel peut être éliminée, et les résultats "
+        "n'affichent pas les tours."),
+    "borda": Advice(
+        "borda",
+        "Each place on a ballot is worth points, and the results show each option's total.",
+        "An option that more than half of the voters rank first can still lose.",
+        "Chaque place sur un bulletin vaut des points, et les résultats affichent le total de "
+        "chaque option.",
+        "Une option classée première par plus de la moitié des votants peut quand même perdre."),
+    "borda_avoid": Advice(
+        "borda",
+        "Every place counts, so each low place costs an option points, and the results show the "
+        "totals.",
+        "Ranking a strong rival last on purpose can change the winner.",
+        "Chaque place compte : être mal classé coûte des points, et les résultats affichent les "
+        "totaux.",
+        "Classer exprès en dernier un rival sérieux peut changer le gagnant."),
+    "coombs": Advice(
+        "coombs",
+        "It drops the option that the most voters rank last, until one has a majority of first "
+        "choices.",
+        "Ranking a strong rival last on purpose can get it eliminated.",
+        "On élimine l'option la plus souvent classée dernière, jusqu'à ce qu'une option ait la "
+        "majorité des premiers choix.",
+        "Classer exprès en dernier un rival sérieux peut le faire éliminer."),
+    "coombs_hidden": Advice(
+        "coombs",
+        "It drops the option that the most voters rank last, until one has a majority of first "
+        "choices.",
+        "The results don't show the rounds, so people can't follow the count there.",
+        "On élimine l'option la plus souvent classée dernière, jusqu'à ce qu'une option ait la "
+        "majorité des premiers choix.",
+        "Les résultats n'affichent pas les tours : on ne peut pas y suivre le comptage."),
+    "copeland": Advice(
+        "copeland",
+        "One point per head-to-head win, shown in the results, and an option that beats every "
+        "other one wins.",
+        "It can easily end in a tie, for example when A beats B, B beats C and C beats A.",
+        "Un point par duel gagné, affiché dans les résultats, et une option qui bat toutes les "
+        "autres l'emporte.",
+        "Une égalité arrive facilement, par exemple quand A bat B, B bat C et C bat A."),
+    "maximin": Advice(
+        "maximin",
+        "Each option is judged by its worst duel, shown in the results, and one that beats every "
+        "other one wins.",
+        "When no option beats all the others, it can elect one that loses every duel.",
+        "Chaque option est jugée sur son pire duel, affiché dans les résultats, et une option qui "
+        "bat toutes les autres l'emporte.",
+        "Si aucune option ne bat toutes les autres, elle peut élire une option qui perd tous ses "
+        "duels."),
+    "schulze": Advice(
+        "schulze",
+        "An option that beats every other one head-to-head wins, and adding near-copies of an "
+        "option doesn't upset the result.",
+        "When duels go in a circle, the way it picks a winner is hard to explain.",
+        "Une option qui bat toutes les autres en duel l'emporte, et ajouter des quasi-doublons "
+        "ne bouscule pas le résultat.",
+        "Quand les duels tournent en rond, sa façon de désigner le gagnant est difficile à "
+        "expliquer."),
+    "ranked_pairs": Advice(
+        "ranked_pairs",
+        "It keeps the strongest duel results first, and an option that beats every other one "
+        "wins.",
+        "The results don't show the duels, so people can't follow the count there.",
+        "Les résultats de duels les plus nets sont retenus d'abord, et une option qui bat toutes "
+        "les autres l'emporte.",
+        "Les résultats n'affichent pas les duels : on ne peut pas y suivre le comptage."),
+}
+
+# (ballot, priority) -> (suggestion, alternative) to show the count, then without showing it.
+# A single pair means that the last answer changes nothing.
+_SUGGESTIONS = {
+    ("pick", "easy"): [("plurality", "veto")],
+    ("pick", "avoid"): [("veto", "plurality_familiar")],
+    ("pick", "duels"): [("plurality_duels", "veto_duels")],
+    ("tick", "easy"): [("approval", "range_three")],
+    ("tick", "avoid"): [("approval_accept", "range_three"),
+                        ("approval_accept", "majority_judgment_three")],
+    ("tick", "duels"): [("approval_duels", "range_three_duels")],
+    ("grade", "easy"): [("range", "majority_judgment")],
+    ("grade", "avoid"): [("range_avoid", "majority_judgment_avoid"),
+                         ("majority_judgment_avoid", "range_avoid")],
+    ("grade", "duels"): [("range_duels", "majority_judgment_duels"),
+                         ("majority_judgment_duels", "range_duels")],
+    ("rank", "easy"): [("two_round", "borda"), ("irv", "two_round")],
+    ("rank", "avoid"): [("borda_avoid", "coombs_hidden"), ("coombs", "borda_avoid")],
+    ("rank", "duels"): [("copeland", "maximin"), ("schulze", "ranked_pairs")],
+    ("any", "easy"): [("approval", "plurality")],
+    ("any", "avoid"): [("range_avoid", "approval_accept"),
+                       ("majority_judgment_avoid", "approval_accept")],
+    ("any", "duels"): [("copeland", "maximin"), ("schulze", "ranked_pairs")],
+}
+
+
+def suggest_methods(ballot: str, priority: str, show: str) -> tuple[Advice, Advice]:
+    """Return the suggestion and the alternative for answers to QUESTIONS."""
+    pairs = _SUGGESTIONS[ballot, priority]
+    first, second = pairs[0 if show == "yes" else -1]
+    return _ADVICE[first], _ADVICE[second]
+
+
+# What to write for a setting that a method needs, in the command to copy
+_EXAMPLE_SETTINGS = {"k": "2", "points": "5,3,1"}
+
+
+def rule_choice_name(spec: RuleSpec) -> str:
+    """The name of a method in the list of `/election create`."""
+    return f"{spec.label_fr} / {spec.label}"[:100]
+
+
+def create_command(advice: Advice, language: str = "en") -> str:
+    """Write an `/election create` command, with a title and options to replace."""
+    spec = RULES[advice.rule_key]
+    title = "Mon sondage" if language == "fr" else "My poll"
+    parts = ["/election create", f"title:{title}", f"rule:{rule_choice_name(spec)}",
+             "candidates:Option A, Option B, Option C"]
+    parts += [f"{name}:{_EXAMPLE_SETTINGS[name]}" for name in spec.needs if name in _EXAMPLE_SETTINGS]
+    if advice.max_grade is not None:
+        parts.append(f"max_grade:{advice.max_grade}")
+    return " ".join(parts)

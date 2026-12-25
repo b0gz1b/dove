@@ -4183,6 +4183,74 @@ async def privacy_erase(interaction: discord.Interaction):
     )
 
 
+method = app_commands.Group(
+    name="method",
+    description="Choose a voting method / Choisir une méthode de vote",
+    guild_only=True,
+)
+
+
+class ChooseMethodForm(_Form):
+    """The three questions of `voting.QUESTIONS`. Nothing about the answers is kept."""
+
+    def __init__(self, guild_id: int | None):
+        language = i18n.language_for(store, guild_id)
+        super().__init__(title=_t(guild_id, "Choose a voting method"))
+        self.guild_id = guild_id
+        self.answers = {}
+        for key, question, question_fr, answers in v.QUESTIONS:
+            group = discord.ui.RadioGroup(options=[
+                discord.RadioGroupOption(label=fr if language == "fr" else en, value=value)
+                for value, en, fr in answers
+            ])
+            self.answers[key] = group
+            self.add_item(discord.ui.Label(
+                text=question_fr if language == "fr" else question, component=group
+            ))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        suggestions = v.suggest_methods(**{key: group.value for key, group in self.answers.items()})
+        await interaction.response.send_message(
+            embed=_suggestion_embed(self.guild_id, suggestions), ephemeral=True
+        )
+
+
+def _suggestion_embed(guild_id: int | None, suggestions) -> discord.Embed:
+    language = i18n.language_for(store, guild_id)
+    french = language == "fr"
+    em = discord.Embed(
+        title=_t(guild_id, "Voting methods to consider"),
+        color=COLOR,
+        description=_t(
+            guild_id,
+            "Every method has drawbacks. Copy a command, then replace the title and the options.",
+        ),
+    )
+    for heading, advice in zip(("Suggestion: {method}", "Alternative: {method}"), suggestions):
+        label = _rule_label(v.RULES[advice.rule_key], guild_id)
+        em.add_field(
+            name=_t(guild_id, heading, method=label),
+            value=_t(
+                guild_id,
+                "**Why:** {reason}\n**Drawback:** {drawback}\n```\n{command}\n```",
+                reason=advice.reason_fr if french else advice.reason,
+                drawback=advice.drawback_fr if french else advice.drawback,
+                command=v.create_command(advice, language),
+            ),
+            inline=False,
+        )
+    return em
+
+
+@method.command(
+    name="choose",
+    description="Three questions to find a voting method / Trois questions pour choisir",
+)
+async def choose_method(interaction: discord.Interaction):
+    await interaction.response.send_modal(ChooseMethodForm(interaction.guild_id))
+
+
+bot.tree.add_command(method)
 bot.tree.add_command(privacy)
 bot.tree.add_command(settings)
 bot.tree.add_command(election)
