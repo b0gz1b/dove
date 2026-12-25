@@ -1386,8 +1386,8 @@ async def _answer_form(
     if view is not None:
         view.sent_by(interaction)
     if correcting is not None:
-        correcting.stop()
         await interaction.response.edit_message(content=content, view=view)
+        correcting.stop()  # last: if the answer fails, the button still has the text
     elif view is not None:
         await interaction.response.send_message(content, view=view, ephemeral=True)
     else:
@@ -2291,6 +2291,8 @@ class ProxyBallotView(_Menu):
         super().__init__(e.guild_id)
         self.election_id = e.id
         self.givers = givers
+        self.holder_id = e.procurations.get(givers[0])
+        self.guild = None
         self.include_own = include_own
         self.giver_labels: dict[str, str] = {}
         self.page = 0
@@ -2332,9 +2334,15 @@ class ProxyBallotView(_Menu):
         e = store.get(self.election_id)
         if e is None:
             return
+        # Some may have taken back their proxy since the menu was opened.
+        self.givers = [g for g in self.givers if e.procurations.get(g) == self.holder_id]
+        self.page = min(self.page, self._last_page)
         changes = {"content": self.content(e)}
-        if not self.is_finished():  # an expired menu stays disabled
-            self._set_page_options()
+        if not self.givers and not self.include_own:
+            self.stop()
+            changes["view"] = None  # a menu can't be empty
+        elif not self.is_finished():  # an expired menu stays disabled
+            await self.load_names(self.guild)
             changes["view"] = self
         for edit in (self.first_edit, self.edit_message):
             if edit is None:
@@ -2355,6 +2363,7 @@ class ProxyBallotView(_Menu):
 
     async def load_names(self, guild: discord.Guild | None):
         """Look up the names shown on the current page."""
+        self.guild = guild
         missing = [giver for giver in self._page_givers() if giver not in self.giver_labels]
         names = await asyncio.gather(*(_display_name(guild, giver) for giver in missing))
         self.giver_labels.update(zip(missing, names))

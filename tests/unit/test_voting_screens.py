@@ -323,3 +323,46 @@ def test_voting_screen_messages_are_translated():
         "Ballot for {name} saved. {ballot}\nUse the menu again to change it.",
     ):
         assert text in i18n._FR
+
+
+def test_a_correction_that_discord_does_not_answer_keeps_the_text(tmp_path, monkeypatch):
+    _, election = _setup(tmp_path, monkeypatch, "ranking", already_cast=False)
+
+    async def run():
+        view = await _refused(election, None, "Nope")
+        form = (await _press_correct(view)).response.send_modal.await_args.args[0]
+        submit = _interaction(int(HOLDER))
+        submit.response.edit_message = AsyncMock(side_effect=OSError("no network"))
+        form.field._value = "Still wrong"
+        with pytest.raises(OSError):
+            await form.on_submit(submit)
+        assert not view.is_finished()
+        again = (await _press_correct(view)).response.send_modal.await_args.args[0]
+        return again.field.default
+
+    assert asyncio.run(run()) == "Still wrong"
+
+
+@pytest.mark.parametrize("new_holder", [None, "555"])
+def test_menu_forgets_a_proxy_taken_back_meanwhile(tmp_path, monkeypatch, new_holder):
+    _, election = _setup(tmp_path, monkeypatch, "single", already_cast=False)
+    election.procurations["888"] = HOLDER
+
+    async def run():
+        menu, message = await _open_menu(election)
+        assert {"888", VOTER} <= {option.value for option in menu.select.options}
+        del election.procurations["888"]
+        if new_holder:
+            election.procurations["888"] = new_holder
+            election.proxy_ballots[new_holder] = {"888": "Alpha"}
+        election.proxy_ballots[HOLDER] = {VOTER: "Alpha"}
+        await menu.update()
+        assert "888" not in {option.value for option in menu.select.options}
+        assert message.edit.await_args.kwargs["content"].endswith(": 0")
+
+        menu.include_own = False
+        del election.procurations[VOTER]
+        await menu.update()
+        assert menu.is_finished() and message.edit.await_args.kwargs["view"] is None
+
+    asyncio.run(run())
