@@ -229,3 +229,38 @@ def test_export_keeps_exact_rounds(store):
     data = bot.export_data(election, bot.tally(election), identified=False)
 
     assert data["results"]["rounds"][0]["scores"] == {"A": "1/2", "B": "1/2", "C": "0"}
+
+
+# The example of issue #196: A = B = C twice, and A = B > C once
+TIES = [[["A", "B", "C"]]] * 2 + [[["A", "B"], ["C"]]]
+
+
+def _chart_votes(embed):
+    """Read {option: votes} from the first-choices chart."""
+    lines = _field(embed, "First choices (3 ballots)").splitlines()
+    return {line.split()[0]: line.split(" / ")[0].split()[-1] for line in lines}
+
+
+# Before version 1, a ballot with a tie for first counted for no option.
+@pytest.mark.parametrize(
+    "version, votes",
+    [(0, dict.fromkeys(OPTIONS, "0")), (voting.CURRENT_RULES, {"A": "0.5", "B": "0.5", "C": "0"})],
+)
+@pytest.mark.parametrize("rule_key", ["two_round", "irv"])
+def test_first_choices_chart_agrees_with_round_one(store, rule_key, version, votes):
+    embed = _results(_election(store, rule_key, TIES, version=version))
+
+    assert _chart_votes(embed) == votes
+    if rule_key == "two_round":
+        first_round = _scores(embed, "Round 1: first choices")
+        assert {option: score.split()[0] for option, score in first_round.items()} == votes
+
+
+def test_first_choices_chart_follows_a_recount(store):
+    election = _election(store, "two_round", TIES, version=0)
+
+    embed = bot.results_embed(election, bot.tally(election, recompute=True), recompute=True)
+
+    assert _chart_votes(embed) == {"A": "0.5", "B": "0.5", "C": "0"}
+    first_round = _scores(embed, "Round 1: first choices")
+    assert first_round["A"] == "0.5 votes"

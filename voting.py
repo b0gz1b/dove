@@ -719,6 +719,17 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
     return outcome
 
 
+def first_choices(raw_ballots: list, candidates: list[str],
+                  rules_version: int = CURRENT_RULES) -> dict[str, Fraction]:
+    """Votes of each option in the first round of irv and two_round. Unlike a simple count of
+    first choices, this leaves out the ballots that these methods can't use (issue #196)."""
+    if not raw_ballots:
+        return dict.fromkeys(candidates, Fraction())
+    wballots, names = _prepare("ranking", raw_ballots, sorted(candidates))
+    rule = _PLUR({"rules": rules_version})(wballots, candidates=set(names))
+    return {names[alias]: Fraction(votes) for alias, votes in rule.gross_scores_.items()}
+
+
 # Extra rules that can be derived from *ranked* ballots in "compare" mode
 _DERIVED = {
     "plurality": ("Plurality (top choice only)", lambda b, c, opt: _PLUR(opt)(

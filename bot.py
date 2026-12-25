@@ -322,7 +322,7 @@ def _bar(share: float) -> str:
     return ("█" * full + " ▏▎▍▌▋▊▉"[rest].strip()).ljust(10, "░")
 
 
-def _result_chart(e: Election) -> tuple[str, list[str]]:
+def _result_chart(e: Election, *, recompute: bool = False) -> tuple[str, list[str]]:
     ballots = _flatten_ballots(e)
     counts = dict.fromkeys(e.candidates, 0.0)
     if e.ballot_kind == "single":
@@ -374,12 +374,16 @@ def _result_chart(e: Election) -> tuple[str, list[str]]:
             for candidate, grade in counts.items()
         }
     else:
-        counts = dict.fromkeys(e.candidates, Fraction())
-        for ballot in ballots:
-            if ballot:
-                first_choices = ballot[0]
-                for candidate in first_choices:
-                    counts[candidate] += Fraction(1, len(first_choices))
+        if e.rule_key in ("irv", "two_round"):  # the chart must agree with round 1
+            counted, rules_version = _ballots_to_count(e, recompute)
+            counts = v.first_choices(counted, e.candidates, rules_version)
+        else:
+            counts = dict.fromkeys(e.candidates, Fraction())
+            for ballot in ballots:
+                if ballot:
+                    first_choices = ballot[0]
+                    for candidate in first_choices:
+                        counts[candidate] += Fraction(1, len(first_choices))
         label = _t(
             e.guild_id,
             "First choices ({count} ballots)",
@@ -484,7 +488,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             _round_lines(round_result, e.guild_id),
             _t(e.guild_id, "Round results (continued)"),
         )
-    chart_label, chart_lines = _result_chart(e)
+    chart_label, chart_lines = _result_chart(e, recompute=recompute)
     _add_chunked_lines(
         em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
     )
