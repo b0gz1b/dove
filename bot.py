@@ -2840,7 +2840,7 @@ async def candidates(interaction: discord.Interaction, election_id: int):
             ephemeral=True,
         )
     colon = _t(e.guild_id, ": ")
-    lines = [f"**{_md(name)}**{colon}`{user_id}`" for name, user_id in submitters.items()]
+    lines = [f"**{_md(name)}**{colon}{_mention(e, user_id)}" for name, user_id in submitters.items()]
     await _send_lines(interaction, lines)
 
 

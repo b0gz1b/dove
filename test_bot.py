@@ -289,7 +289,7 @@ async def main():
     await B.candidates.callback(i, options_election.id)
     private_submitters = last_text(i)
     assert (
-        "201" in private_submitters and "202" in private_submitters and "`99`" in private_submitters
+        "201" in private_submitters and "202" in private_submitters and "<@99>" in private_submitters
     )
 
     i = fake_interaction(205)
