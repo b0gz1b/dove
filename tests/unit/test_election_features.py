@@ -2082,7 +2082,7 @@ def test_colons_follow_the_server_language(tmp_path, monkeypatch, language, colo
     form = bot.GradesModal(election, grades).field.default
     assert form == f"Alpha{colon}8\nBeta{colon}5"
     assert bot.v.parse_grades(form, election.candidates, 10) == grades
-    assert reply(bot.candidates, election.id).args[0] == f"**Alpha**{colon}`201`"
+    assert reply(bot.candidates, election.id).args[0] == f"**Alpha**{colon}<@201>"
     published = reply(bot.ballots, election.id, identified=True).args[0]
     assert f"**{ballot} 1**{colon}<@100>{colon}{shown}" in published
     example = reply(bot.learn, SimpleNamespace(value="range")).kwargs["embed"]

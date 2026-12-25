@@ -30,6 +30,15 @@ def _parse_start_at(value: str | None) -> float | None:
     return timestamp
 
 
+def _check_settings_are_used(spec: v.RuleSpec, settings: dict) -> None:
+    """Refuse a setting that the method ignores: the creator would believe that it applies."""
+    for name, value in settings.items():
+        if value is not None and name not in spec.needs:
+            methods = ", ".join(rule.label for rule in v.RULES.values() if name in rule.needs)
+            raise v.BallotError(f"`{name}` only applies to these methods: {methods}. Remove it, or "
+                                "choose one of them.")
+
+
 def build_rule_options(
     spec: v.RuleSpec,
     count: int,
@@ -53,7 +62,10 @@ def build_rule_options(
 
 
 def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None) -> None:
-    if reminder_minutes and (not duration_minutes or reminder_minutes >= duration_minutes):
+    if reminder_minutes and not duration_minutes:
+        raise v.BallotError("A reminder needs a duration, so that voting has a closing time. Set "
+                            "`duration_minutes`.")
+    if reminder_minutes and reminder_minutes >= duration_minutes:
         raise v.BallotError("The reminder must come after voting opens and before it closes.")
 
 
@@ -69,7 +81,7 @@ async def create_election(
     open_submissions: bool = False,
     k: int | None = None,
     points: str | None = None,
-    max_grade: int = 10,
+    max_grade: int | None = None,
     duration_minutes: int | None = None,
     public_ballots: bool = False,
     dummy: bool = False,
@@ -87,9 +99,13 @@ async def create_election(
                             "start. Start it with `/election start`.")
     if manual_start and scheduled_start is not None:
         raise v.BallotError("Choose a start time or a manual start, not both.")
+    _check_settings_are_used(spec, {"k": k, "points": points, "max_grade": max_grade})
+    if max_grade is None:
+        max_grade = 10
 
     if open_submissions:
-        names = v.parse_candidates(candidates) if candidates else []
+        # Members add more options; `start_election` checks the final number.
+        names = v.parse_candidates(candidates, minimum=0) if candidates else []
         build_rule_options(spec, 25, k, points, max_grade)
         options = {
             "pending_k": k,
@@ -144,11 +160,17 @@ def is_not_started(election: Election) -> bool:
     return election.status in ("submitting", "nominating", "draft", "scheduled")
 
 
+def _check_enough_options(election: Election) -> None:
+    if len(election.candidates) < 2:
+        raise v.BallotError("The poll needs at least two options before voting can open.")
+
+
 def start_election(election: Election, *, now: float | None = None):
     """Open the vote. Return a function that undoes it if it can't be saved."""
     if election.status in ("submitting", "nominating"):
         if election.pending_options:
             raise v.BallotError("Approve or reject every suggestion before opening the vote.")
+        _check_enough_options(election)  # before settings that depend on the number of options
         duration = election.options.get("duration_minutes")
         options = build_rule_options(
             v.RULES[election.rule_key],
@@ -165,8 +187,7 @@ def start_election(election: Election, *, now: float | None = None):
     else:
         raise v.BallotError("This poll has already started or ended.")
 
-    if len(election.candidates) < 2:
-        raise v.BallotError("The poll needs at least two options before voting can open.")
+    _check_enough_options(election)
 
     before = {
         name: getattr(election, name) for name in ("options", "closes_at", "starts_at", "status")

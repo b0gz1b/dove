@@ -12,7 +12,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Tests that protect the later changes
 
-5. #205, before #169 and #188.
+5. #205.
 
 ### Reliability
 
@@ -24,12 +24,11 @@ Each numbered line is one pull request unless it says otherwise.
 
 10. #167 with #196, then #168: the same results code.
 11. #169 with #206.
-12. #170 with #171: both change `_instructions`.
 13. #172 with #197, then #173.
 15. #194, before #183: both change how names are read.
 16. #195.
 17. #175, then #176, so that the policy describes the final behaviour, including the backups of #163.
-18. Small ones, in any order: #188, #193, #198, #199 (after #167), #200, #204.
+18. Small ones, in any order: #193, #199 (after #167), #204.
 
 ### Features
 

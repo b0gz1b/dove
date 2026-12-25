@@ -143,7 +143,7 @@ def test_results_show_the_method_settings(language, rule_key, options, shown):
     [
         ("kapproval", {"pending_k": 3}, "(k = 3)"),
         ("kapproval", {"pending_k": None}, None),
-        ("positional", {"pending_points": "5,3,1"}, "(points: 5, 3, 1)"),
+        ("positional", {"pending_points": "5; 3 1"}, "(points: 5, 3, 1)"),
     ],
 )
 def test_poll_collecting_options_shows_its_settings(status, rule_key, options, shown):

@@ -14,6 +14,7 @@ import io
 import logging
 import json
 import os
+import re
 import secrets
 import signal
 import sys
@@ -121,9 +122,9 @@ def _rule_line(e: Election) -> str:
         if k:
             line += f" (k = {k})"
     if e.rule_key == "positional":
-        points = e.options.get("points") or e.options["pending_points"].split(",")
+        points = e.options.get("points") or re.findall(r"\d+", e.options["pending_points"])
         line += _t(
-            e.guild_id, " (points: {points})", points=", ".join(str(p).strip() for p in points)
+            e.guild_id, " (points: {points})", points=", ".join(map(str, points))
         )
     return line
 
@@ -2423,7 +2424,7 @@ async def create(
     open_submissions: bool = False,
     k: app_commands.Range[int, 1, 24] | None = None,
     points: str | None = None,
-    max_grade: app_commands.Range[int, 1, 100] = 10,
+    max_grade: app_commands.Range[int, 1, 100] | None = None,
     duration_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
     public_ballots: bool = False,
     dummy: bool = False,
@@ -2948,7 +2949,7 @@ async def candidates(interaction: discord.Interaction, election_id: int):
             ephemeral=True,
         )
     colon = _t(e.guild_id, ": ")
-    lines = [f"**{_md(name)}**{colon}`{user_id}`" for name, user_id in submitters.items()]
+    lines = [f"**{_md(name)}**{colon}{_mention(e, user_id)}" for name, user_id in submitters.items()]
     await _send_lines(interaction, lines)
 
 
