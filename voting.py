@@ -234,6 +234,10 @@ def _mj(ballots, cands, opt):
                                   scale=w.ScaleRange(0, opt.get("max_grade", 10)))
 
 
+# Ends the Bucklin (by rounds) description, in English and French. Only true since version 1.
+NO_SUPPORT_NOTES = (" An option left out of a ballot gets no support from it.",
+                    " Une option omise d'un bulletin n'en reçoit aucun soutien.")
+
 _SPECS = [
     # --- one-choice rules
     RuleSpec("plurality", "Plurality (First-Past-The-Post)", "single",
@@ -265,7 +269,7 @@ _SPECS = [
              _simple(w.RuleBucklinInstant), "Positional"),
     RuleSpec("bucklin_rounds", "Bucklin (by rounds)", "ranking",
              "Count support cumulatively by rank until at least one option exceeds 50%; then rank options "
-             "by their support in that round.",
+             "by their support in that round." + NO_SUPPORT_NOTES[0],
              _bucklin_rounds, "Positional"),
     # --- elimination
     RuleSpec("irv", "Instant-Runoff (IRV / Alternative Vote)", "ranking",
@@ -290,7 +294,7 @@ _SPECS = [
              _kim_roush, "Elimination"),
     # --- Condorcet family
     RuleSpec("condorcet", "Condorcet", "ranking",
-             "An option who beats every other one head-to-head wins "
+             "An option that beats every other one head-to-head wins "
              "(if none exists, all options are tied).", _simple(w.RuleCondorcet), "Condorcet"),
     RuleSpec("copeland", "Copeland", "ranking",
              "One point per head-to-head win, half a point per tie. Most points wins.",
@@ -321,7 +325,7 @@ _RULE_LOCALIZATION = {
     "kapproval": ("Vote par k-approbation", "Chacune de vos k options préférées reçoit un point. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Approval_voting"),
     "positional": ("Décompte positionnel (barème personnalisé)", "Vous définissez les points de chaque rang, par exemple 5, 3, 1. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Positional_voting"),
     "bucklin_instant": ("Méthode de Bucklin (instantanée)", "On compare le score de Borda médian de chaque option ; en cas d'égalité, on compte les votants qui lui attribuent au moins ce score. Cette variante ne procède pas par tours successifs jusqu'à une majorité.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
-    "bucklin_rounds": ("Méthode de Bucklin (par tours)", "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50 % ; les options sont ensuite classées selon leur soutien à ce tour.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
+    "bucklin_rounds": ("Méthode de Bucklin (par tours)", "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50 % ; les options sont ensuite classées selon leur soutien à ce tour." + NO_SUPPORT_NOTES[1], "https://en.wikipedia.org/wiki/Bucklin_voting"),
     "irv": ("Vote alternatif (second tour instantané)", "On élimine à répétition l'option ayant le moins de premiers choix.", "https://en.wikipedia.org/wiki/Instant-runoff_voting"),
     "two_round": ("Scrutin à deux tours", "Seuls les premiers choix comptent au premier tour. Au second, chaque bulletin soutient celle des deux options en tête qu'il classe le mieux.", "https://en.wikipedia.org/wiki/Two-round_system"),
     "coombs": ("Méthode de Coombs", "On élimine à répétition l'option classée dernière par le plus grand nombre de votants, jusqu'à ce qu'une option ait la majorité des premiers choix.", "https://en.wikipedia.org/wiki/Coombs%27_method"),
@@ -330,7 +334,7 @@ _RULE_LOCALIZATION = {
     "kim_roush": ("Méthode de Kim-Roush", "On élimine à répétition les options classées dernières plus souvent que la moyenne.", "https://en.wikipedia.org/wiki/Sequential_elimination_method"),
     "condorcet": ("Méthode de Condorcet", "Gagne l'option qui bat chacune des autres en duel. En l'absence d'une telle option, elles sont ex æquo.", "https://en.wikipedia.org/wiki/Condorcet_method"),
     "copeland": ("Méthode de Copeland", "Un point par duel gagné, un demi-point par duel à égalité. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Copeland%27s_method"),
-    "maximin": ("Maximin (Simpson-Kramer)", "Les options sont classées selon leur résultat le plus faible en duel.", "https://en.wikipedia.org/wiki/Condorcet_method"),
+    "maximin": ("Maximin (Simpson-Kramer)", "Les options sont classées selon leur résultat le plus faible en duel.", "https://en.wikipedia.org/wiki/Minimax_Condorcet_method"),
     "schulze": ("Méthode de Schulze", "Méthode de Condorcet fondée sur les chemins les plus forts entre les options. Un duel gagné compte selon son écart de voix.", "https://en.wikipedia.org/wiki/Schulze_method"),
     "ranked_pairs": ("Méthode de Tideman (paires classées)", "On valide les majorités en duel les plus fortes tant qu'elles ne créent pas de cycle.", "https://en.wikipedia.org/wiki/Ranked_pairs"),
     "black": ("Méthode de Black", "Le gagnant de Condorcet l'emporte s'il existe ; sinon, le décompte de Borda est utilisé.", "https://en.wikipedia.org/wiki/Black%27s_method"),

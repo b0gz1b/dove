@@ -236,6 +236,8 @@ _FR = {
     "Ties": "Égalités",
     "Ties during the count are settled by a random draw made when the poll closes.": "Les égalités pendant le dépouillement sont départagées par un tirage au sort effectué à la clôture.",
     "A ballot with several options tied first splits its vote equally between them.": "Un bulletin plaçant plusieurs options ex æquo en tête répartit sa voix à parts égales entre elles.",
+    " Use `=` for ties. Options you leave out get no support from you.": " Utilisez `=` pour les ex æquo. Les options que vous omettez ne reçoivent aucun soutien de votre part.",
+    "Options you leave out get no support from you.": "Les options que vous omettez ne reçoivent aucun soutien de votre part.",
     "An option left out of a ballot gets no support from it, in any round.": "Une option omise d'un bulletin n'en reçoit aucun soutien, à aucun tour.",
     "The two versions of Bucklin can give different winners when ballots contain ties or leave options out.": "Les deux versions de Bucklin peuvent donner des gagnants différents quand des bulletins contiennent des ex æquo ou omettent des options.",
     "Earlier rules": "Règles antérieures",

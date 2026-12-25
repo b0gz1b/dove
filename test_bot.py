@@ -576,7 +576,7 @@ async def main():
     ]
     assert "publiés sans les noms" in french_long_embed.footer.text
     french_poll = B.poll_embed(e)
-    assert "Classez les options de la meilleure à la moins bonne" in french_poll.description
+    assert french_poll.description == "Ce sondage est clôturé."
     assert "Wikipédia" in french_poll.fields[1].value
     french_results = B.results_embed(e, B.tally(e))
     assert any("Premiers choix" in field.name for field in french_results.fields)
