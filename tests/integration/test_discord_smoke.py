@@ -29,6 +29,10 @@ class _SmokeResponse:
         self.edits = []
         self.modals = []
         self.original_message = None
+        self.deferred = None
+
+    def is_done(self):
+        return bool(self.messages or self.edits or self.modals or self.deferred is not None)
 
     async def send_message(self, content=None, **kwargs):
         self.messages.append((content, kwargs))
@@ -80,9 +84,14 @@ class _SmokeInteraction:
             self.followup_messages.append((content, kwargs))
             if not kwargs.get("ephemeral", False):
                 return await self.response._send_to_channel(content, kwargs)
-            return None
+            return SimpleNamespace(id=0, edit=AsyncMock())  # private: not sent to Discord
 
-        self.followup = SimpleNamespace(send=AsyncMock(side_effect=send_followup))
+        self.followup = SimpleNamespace(
+            send=AsyncMock(side_effect=send_followup), edit_message=AsyncMock()
+        )
+
+    async def edit_original_response(self, **kwargs):
+        self.response.edits.append(kwargs)
 
     async def original_response(self):
         assert self.response.original_message is not None

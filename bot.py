@@ -878,9 +878,10 @@ async def _post_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
         for number, embed in enumerate(pages[first:], first + 1):
             if store.get(e.id) is None:  # deleted during the count
                 return
-            # With the same nonce, Discord ignores a page sent again after a lost answer.
+            # With the same nonce, Discord ignores a page sent again after a lost answer. Discord
+            # compares it in all channels, and a restored database can give a number again.
             buttons = _results_view(e, outcome) if number == len(pages) else {}
-            await channel.send(embed=embed, nonce=f"results-{e.id}-{number}", **buttons)
+            await channel.send(embed=embed, nonce=f"r{e.message_id or e.id}-{number}", **buttons)
             e.pending_results_page = number if number < len(pages) else None
             await _save_published(e)  # a page must not be posted again after a restart
         e.pending_results_page = None

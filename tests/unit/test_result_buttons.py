@@ -72,14 +72,16 @@ def test_other_methods_have_no_count_button(store):
 
 def test_buttons_go_on_the_last_page_and_resumed_pages_keep_them(store, monkeypatch):
     e = _closed(store)
+    e.message_id = 1234567890123456789
     pages = [discord.Embed(title=str(n)) for n in range(3)]
     monkeypatch.setattr(bot, "_result_pages", lambda *_: pages)
     calls = _post(e)
     assert [bool(_labels(call)) for call in calls] == [False, False, True]
-    assert [call.kwargs["nonce"] for call in calls] == [f"results-{e.id}-{n}" for n in (1, 2, 3)]
+    assert [call.kwargs["nonce"] for call in calls] == [f"r{e.message_id}-{n}" for n in (1, 2, 3)]
     e.pending_results_page = 2
     (call,) = _post(e)
-    assert _labels(call) and call.kwargs["nonce"] == f"results-{e.id}-3"
+    assert _labels(call) and call.kwargs["nonce"] == f"r{e.message_id}-3"
+    assert len(call.kwargs["nonce"]) <= 25  # Discord's limit
 
 
 def test_results_command_has_the_buttons_except_for_a_recount(store):
