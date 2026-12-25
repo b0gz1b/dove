@@ -87,8 +87,12 @@ def _rule_label(spec: v.RuleSpec, guild_id: int | None) -> str:
     return spec.label_fr if i18n.language_for(store, guild_id) == "fr" else spec.label
 
 
-def _rule_blurb(spec: v.RuleSpec, guild_id: int | None) -> str:
-    return spec.blurb_fr if i18n.language_for(store, guild_id) == "fr" else spec.blurb
+def _rule_blurb(spec: v.RuleSpec, guild_id: int | None,
+                rules_version: int = v.CURRENT_RULES) -> str:
+    french = i18n.language_for(store, guild_id) == "fr"
+    blurb = spec.blurb_fr if french else spec.blurb
+    # Before version 1, options left out were simply tied for last.
+    return blurb if rules_version >= 1 else blurb.removesuffix(v.NO_SUPPORT_NOTES[french])
 
 
 # ============================================================================
@@ -131,6 +135,8 @@ def _instructions(e: Election) -> str:
         extra = _t(
             e.guild_id, " Rank every option, without ties."
         )
+    elif e.rule_key == "bucklin_rounds" and e.rules_version >= 1:
+        extra = _t(e.guild_id, " Use `=` for ties. Options you leave out get no support from you.")
     else:
         extra = _t(e.guild_id, " Use `=` for ties. Options you leave out come last.")
     return (
@@ -188,7 +194,7 @@ def poll_embed(e: Election) -> discord.Embed:
         )
     em.add_field(
         name=_t(e.guild_id, "Voting method"),
-        value=f"**{rule_line}**\n{_rule_blurb(spec, e.guild_id)}\n"
+        value=f"**{rule_line}**\n{_rule_blurb(spec, e.guild_id, e.rules_version)}\n"
         f"[{_t(e.guild_id, 'Wikipedia')}]({spec.wikipedia_url})",
         inline=False,
     )
@@ -3343,6 +3349,7 @@ async def decline_proxy(
     name="proxies",
     description="List a poll's proxies / Lister les procurations d'un sondage",
 )
+@app_commands.describe(election_id="The poll number / Numéro du sondage")
 @app_commands.autocomplete(election_id=_polls(managed=True))
 async def proxies(interaction: discord.Interaction, election_id: int):
     e = await _get(interaction, election_id)
@@ -3454,6 +3461,8 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
         example = _t(guild_id, "Grade every option, from 0 to the poll's maximum.")
     else:
         example = _t(guild_id, "Rank the options from best to worst with `>`. Use `=` for ties.")
+        if spec.key == "bucklin_rounds":
+            example += " " + _t(guild_id, "Options you leave out get no support from you.")
 
     em = discord.Embed(
         title=_rule_label(spec, guild_id),
