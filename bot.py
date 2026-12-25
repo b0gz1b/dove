@@ -75,6 +75,17 @@ def _t(guild_id: int | None, text: str, **values) -> str:
     return i18n.tr(store, guild_id, text, **values)
 
 
+def _tn(guild_id: int | None, number: int, one: str, many: str, **values) -> str:
+    """Translate the singular or the plural text, depending on `number`."""
+    singular = v.is_singular(number, i18n.language_for(store, guild_id))
+    return _t(guild_id, one if singular else many, **values)
+
+
+def _num(guild_id: int | None, text: str) -> str:
+    """Write a number or a percentage in the server's language."""
+    return i18n.local_number(text, i18n.language_for(store, guild_id))
+
+
 def _md(text: str) -> str:
     """Show text as typed, without letting it format the message around it."""
     return discord.utils.escape_markdown(text)
@@ -275,7 +286,7 @@ def poll_embed(e: Election) -> discord.Embed:
 def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> str:
     language = i18n.language_for(store, guild_id)
     template, values = v.score_message(unit, score, language, decimals=decimals)
-    return _t(guild_id, template, **values)
+    return _t(guild_id, template, **{key: _num(guild_id, x) for key, x in values.items()})
 
 
 def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
@@ -364,37 +375,50 @@ def _result_chart(
     e: Election, outcome: v.Outcome, *, recompute: bool = False
 ) -> tuple[str, list[str]]:
     ballots = _flatten_ballots(e)
+
+    def number(value, **how) -> str:
+        return _num(e.guild_id, v.format_number(value, **how))
+
+    def of_ballots(count, **how) -> str:
+        share = _num(e.guild_id, f"{float(count / len(ballots)):.0%}")
+        return f"{number(count, **how)} / {len(ballots)} ({share})"
+
     counts = dict.fromkeys(e.candidates, 0.0)
     if e.ballot_kind == "single":
         for choice in ballots:
             counts[choice] += 1
-        label = _t(e.guild_id, "Votes ({count} ballots)", count=len(ballots))
+        label = _tn(
+            e.guild_id, len(ballots), "Votes ({count} ballot)", "Votes ({count} ballots)",
+            count=len(ballots),
+        )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: of_ballots(count)
             for candidate, count in counts.items()
         }
     elif e.ballot_kind == "approval":
         for choices in ballots:
             for choice in choices:
                 counts[choice] += 1
-        label = _t(
-            e.guild_id, "Approvals ({count} ballots)", count=len(ballots)
+        label = _tn(
+            e.guild_id, len(ballots), "Approvals ({count} ballot)", "Approvals ({count} ballots)",
+            count=len(ballots),
         )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: of_ballots(count)
             for candidate, count in counts.items()
         }
     elif e.ballot_kind == "veto":
         for choice in ballots:
             counts[choice] += 1
-        label = _t(
-            e.guild_id, "Votes against ({count} ballots, fewer is better)", count=len(ballots)
+        label = _tn(
+            e.guild_id, len(ballots), "Votes against ({count} ballot, fewer is better)",
+            "Votes against ({count} ballots, fewer is better)", count=len(ballots),
         )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: of_ballots(count)
             for candidate, count in counts.items()
         }
     elif e.rule_key == "majority_judgment":  # the medians that the count used
@@ -403,7 +427,7 @@ def _result_chart(
         label = _t(e.guild_id, "Median grade (out of {max_grade})", max_grade=maximum)
         scale = maximum
         values = {
-            candidate: f"{v.format_number(median)} / {maximum}"
+            candidate: f"{number(median)} / {maximum}"
             for candidate, median in counts.items()
         }
     elif e.ballot_kind == "grades":
@@ -420,7 +444,7 @@ def _result_chart(
         scale = maximum
         decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{v.format_number(grade, decimals=decimals, trim=False)} / {maximum}"
+            candidate: f"{number(grade, decimals=decimals, trim=False)} / {maximum}"
             for candidate, grade in counts.items()
         }
     else:
@@ -434,16 +458,14 @@ def _result_chart(
                     first_choices = ballot[0]
                     for candidate in first_choices:
                         counts[candidate] += Fraction(1, len(first_choices))
-        label = _t(
-            e.guild_id,
-            "First choices ({count} ballots)",
-            count=len(ballots),
+        label = _tn(
+            e.guild_id, len(ballots), "First choices ({count} ballot)",
+            "First choices ({count} ballots)", count=len(ballots),
         )
         scale = max(counts.values(), default=0)
         decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{v.format_number(count, decimals=decimals)} / {len(ballots)} "
-            f"({float(count / len(ballots)):.0%})"
+            candidate: of_ballots(count, decimals=decimals)
             for candidate, count in counts.items()
         }
 
@@ -459,6 +481,23 @@ def _result_chart(
         bar = _bar(counts[candidate] / scale if scale > 0 else 0)
         lines.append(f"{_md(candidate)}  {bar}  {values[candidate]}")
     return label, lines
+
+
+def _fit_title(title: str, frame=lambda shown: shown) -> str:
+    """Put a poll title in an embed title, shortening it first so that the words around it
+    stay within Discord's limit."""
+    whole = frame(_md(title))
+    if len(whole) <= 256:
+        return whole
+    length = min(len(title), 256)
+    while length and len(frame(_md(title[:length]) + "…")) > 256:
+        length -= 1  # the title is cut as typed, so that no escape is cut in half
+    return frame(_md(title[:length]) + "…")
+
+
+# Said with the notes about a recount by the current rules
+_LEFT_OUT_NOTE = ("Older ballots don't show which options were left out, so several options "
+                  "tied for last are treated as left out.")
 
 
 def _rules_note(e: Election, recompute: bool) -> str:
@@ -479,18 +518,14 @@ def _rules_note(e: Election, recompute: bool) -> str:
         "**Counted again with the current rules.** The poll's official result hasn't changed.",
     )
     if e.rule_key == "bucklin_rounds":
-        note += " " + _t(
-            e.guild_id,
-            "Older ballots don't show which options were left out, so several options tied for "
-            "last are treated as left out.",
-        )
+        note += " " + _t(e.guild_id, _LEFT_OUT_NOTE)
     return note + "\n\n"
 
 
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
     if outcome.error:
         return discord.Embed(
-            title=f"{_md(e.title)}{_t(e.guild_id, ': no result')}",
+            title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
             description=_t(e.guild_id, "Nobody voted.")
             if outcome.error == v.NO_BALLOTS
@@ -520,7 +555,10 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             )
         )
     em = discord.Embed(
-        title=f"{_md(e.title)}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
+        title=_fit_title(
+            e.title,
+            lambda title: f"{title}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
+        ),
         description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
         color=GOLD,
     )
@@ -579,7 +617,10 @@ def _result_pages(embed: discord.Embed, guild_id: int | None) -> list[discord.Em
     def page(continued: bool = False) -> discord.Embed:
         title = (embed.title or "")[:256]
         if continued:
-            title = f"{title[:230]}{_t(guild_id, ' (continued)')}"
+            suffix = _t(guild_id, " (continued)")
+            if len(title) + len(suffix) > 256:
+                title = title[:255 - len(suffix)].rstrip("\\…") + "…"
+            title += suffix
         result = discord.Embed(
             title=title,
             description="" if continued else embed.description,
@@ -636,27 +677,52 @@ def _result_pages(embed: discord.Embed, guild_id: int | None) -> list[discord.Em
     return pages
 
 
-def compare_embed(e: Election, results: dict[str, v.Outcome]) -> discord.Embed:
+def _comparison_rules_note(e: Election, recompute: bool) -> str:
+    """Say which rules a comparison uses, if the poll was created under other ones."""
+    if e.rules_version == v.CURRENT_RULES:
+        return ""
+    if not recompute:
+        return _t(
+            e.guild_id,
+            "This comparison uses the earlier rules, from when the poll was created. To compare "
+            "with the current ones, use `/election results` with `compare` and `recompute`.",
+        ) + "\n\n"
+    note = _t(
+        e.guild_id,
+        "This comparison uses the current rules, not those from when the poll was created.",
+    )
+    return note + " " + _t(e.guild_id, _LEFT_OUT_NOTE) + "\n\n"
+
+
+def compare_embed(
+    e: Election, results: dict[str, v.Outcome], *, recompute: bool = False
+) -> discord.Embed:
     by_winner: dict[str, list[str]] = {}
     winners_of: dict[str, list[str]] = {}
+    errors: list[str] = []  # apart from by_winner, as an option can be named like any heading
     for label, o in results.items():
-        if label != "⚠️ error":
-            label = next(
-                (_rule_label(spec, e.guild_id) for spec in v.RULES.values() if spec.label == label),
-                _t(e.guild_id, label),
-            )
+        spec = next((spec for spec in v.RULES.values() if spec.label == label), None)
+        if spec is None:
+            label = _t(e.guild_id, label)
+        elif spec.key == e.rule_key and spec.needs:
+            label = _rule_line(e)  # with its settings
+        else:
+            label = _rule_label(spec, e.guild_id)
         if o.error:
-            by_winner.setdefault(f"⚠️ {_t(e.guild_id, 'error')}", []).append(label)
+            errors.append(label)
             continue
         winners = [_md(winner) for winner in o.winners]
         key = " / ".join(winners) + (_t(e.guild_id, " (tie)") if len(o.winners) > 1 else "")
         winners_of[key] = winners
         by_winner.setdefault(key, []).append(label + (" ⚖️" if o.tie_break_decided else ""))
     em = discord.Embed(
-        title=_t(e.guild_id, "Comparison of voting methods: {title}", title=_md(e.title)),
+        title=_fit_title(
+            e.title,
+            lambda title: _t(e.guild_id, "Comparison of voting methods: {title}", title=title),
+        ),
         color=COLOR,
     )
-    distinct = len([k for k in by_winner if not k.startswith("⚠️")])
+    distinct = len(by_winner)
     if distinct == 0:
         em.description = _t(e.guild_id, "None of the methods gave a result.")
     elif distinct == 1:
@@ -665,6 +731,7 @@ def compare_embed(e: Election, results: dict[str, v.Outcome]) -> discord.Embed:
         em.description = _t(
             e.guild_id, "The methods give **{count}** different results:", count=distinct
         )
+    em.description = _comparison_rules_note(e, recompute) + em.description
     if any(o.tie_break_decided for o in results.values()):
         em.description += "\n" + _t(
             e.guild_id, "⚖️ = decided by a tie-break during the count."
@@ -677,6 +744,12 @@ def compare_embed(e: Election, results: dict[str, v.Outcome]) -> discord.Embed:
             name = f"{_t(e.guild_id, '{count}-way tie', count=len(winners))}  ({len(rules)})"
             lines = _join_chunks(winners, 1024, " / ") + lines
         em.add_field(name=name, value="\n".join(lines), inline=False)
+    if errors:
+        em.add_field(
+            name=f"⚠️ {_t(e.guild_id, 'error')}  ({len(errors)})",
+            value="\n".join(f"• {r}" for r in errors),
+            inline=False,
+        )
     return em
 
 
@@ -3566,9 +3639,11 @@ async def results(
                     e.candidates,
                     seed=e.tie_break_seed,
                     rules_version=rules_version,
+                    rule_key=e.rule_key,
+                    options=dict(e.options),
                 ),
             )
-            comparison = compare_embed(e, res)
+            comparison = compare_embed(e, res, recompute=recompute)
         for comparison_page in _result_pages(comparison, e.guild_id):
             await interaction.followup.send(embed=comparison_page, ephemeral=private)
 
@@ -3700,9 +3775,13 @@ async def list_(interaction: discord.Interaction):
         "closed": "🔴",
         "cancelled": "⚫",
     }
+    def ballot_count(e: Election) -> str:
+        count = len(effective_ballots(e))
+        return _tn(e.guild_id, count, "{count} ballot", "{count} ballots", count=count)
+
     lines = [
         f"{icon[e.status]} **#{e.id}** {_md(e.title[:60])} · {_state_label(e)} · {_rule_label(v.RULES[e.rule_key], e.guild_id)} · "
-        f"{len(effective_ballots(e))} {_t(e.guild_id, 'Ballots').lower()}"
+        f"{ballot_count(e)}"
         for e in items
     ]
     await _send_lines(interaction, lines)
@@ -4076,7 +4155,10 @@ async def set_retention(
         if not click.permissions.manage_guild:
             return _t(guild_id, "Only someone with **Manage Server** can change this setting.")
         await services.set_retention(store, guild_id, days)
-        return _t(guild_id, "Polls are now deleted {days} days after they end.", days=days)
+        return _tn(
+            guild_id, days, "Polls are now deleted {days} day after they end.",
+            "Polls are now deleted {days} days after they end.", days=days,
+        )
 
     if not days:
         await services.set_retention(store, guild_id, 0)
@@ -4084,8 +4166,11 @@ async def set_retention(
             _t(guild_id, "Finished polls are now kept."), ephemeral=True
         )
     await interaction.response.send_message(
-        _t(
+        _tn(
             guild_id,
+            days,
+            "Delete polls and their ballots {days} day after they end? Older polls are deleted "
+            "right away: {count}. This can't be undone.",
             "Delete polls and their ballots {days} days after they end? Older polls are deleted "
             "right away: {count}. This can't be undone.",
             days=days,
@@ -4131,7 +4216,10 @@ async def privacy_erase(interaction: discord.Interaction):
             )
         if not changed:
             return _t(guild_id, "Finished polls no longer contain any of your data.")
-        return _t(guild_id, "Your data was erased from {count} finished polls.", count=len(changed))
+        return _tn(
+            guild_id, len(changed), "Your data was erased from {count} finished poll.",
+            "Your data was erased from {count} finished polls.", count=len(changed),
+        )
 
     await interaction.response.send_message(
         _t(

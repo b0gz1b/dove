@@ -600,7 +600,7 @@ async def main():
     assert "median Borda score" in v.RULES["bucklin_instant"].blurb
     assert "score de Borda médian" in v.RULES["bucklin_instant"].blurb_fr
     assert "exceeds 50%" in v.RULES["bucklin_rounds"].blurb
-    assert "dépasse 50 %" in v.RULES["bucklin_rounds"].blurb_fr
+    assert "dépasse 50\u00a0%" in v.RULES["bucklin_rounds"].blurb_fr
     assert v._fmt_score(5000.5) == "5000.5"
     assert v._fmt_score(Fraction(1, 3)) == "1/3"
     for key, spec in v.RULES.items():
