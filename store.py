@@ -499,7 +499,11 @@ class Store:
         e.dummy = dummy
         self.next_id += 1
         self.elections[e.id] = e
-        await self.save(e)
+        try:
+            await self.save(e)
+        except Exception:
+            self.elections.pop(e.id, None)  # nobody will see it
+            raise
         return e
 
     async def delete(self, *elections: Election):

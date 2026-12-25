@@ -85,7 +85,7 @@ async def main():
 
     # ---------- create a prepared election and start it later
     draft_creator = fake_interaction(99)
-    draft_creator.original_response = AsyncMock(return_value=SimpleNamespace(id=502))
+    draft_creator.response.send_message.return_value = SimpleNamespace(message_id=502)
     await B.create.callback(
         draft_creator,
         title="Manual start",
@@ -162,7 +162,7 @@ async def main():
 
     # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
-    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=501))
+    creator.response.send_message.return_value = SimpleNamespace(message_id=501)
     submission_election_id = B.store.next_id
     await B.create.callback(
         creator,
@@ -736,7 +736,7 @@ async def main():
 
     # ---------- prefilled options and open submissions work together
     creator = fake_interaction(99)
-    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=777))
+    creator.response.send_message.return_value = SimpleNamespace(message_id=777)
     combined_id = B.store.next_id
     await B.create.callback(
         creator, "Prefilled alternatives",

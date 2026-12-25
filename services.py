@@ -144,7 +144,8 @@ def is_not_started(election: Election) -> bool:
     return election.status in ("submitting", "nominating", "draft", "scheduled")
 
 
-def start_election(election: Election, *, now: float | None = None) -> None:
+def start_election(election: Election, *, now: float | None = None):
+    """Open the vote. Return a function that undoes it if it can't be saved."""
     if election.status in ("submitting", "nominating"):
         if election.pending_options:
             raise v.BallotError("Approve or reject every suggestion before opening the vote.")
@@ -167,12 +168,21 @@ def start_election(election: Election, *, now: float | None = None) -> None:
     if len(election.candidates) < 2:
         raise v.BallotError("The poll needs at least two options before voting can open.")
 
+    before = {
+        name: getattr(election, name) for name in ("options", "closes_at", "starts_at", "status")
+    }
     election.options = options
     election.closes_at = (
         (time.time() if now is None else now) + duration * 60 if duration else None
     )
     election.starts_at = None
     election.status = "open"
+
+    def undo():
+        for name, value in before.items():
+            setattr(election, name, value)
+
+    return undo
 
 
 def close_election(election: Election) -> None:

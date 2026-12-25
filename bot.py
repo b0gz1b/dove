@@ -621,16 +621,59 @@ async def _cancel_refresh(e: Election):
         await asyncio.gather(task, return_exceptions=True)
 
 
+# Polls whose message is out of date: how many updates failed, and when to try again.
+_outdated_messages: dict[int, tuple[int, float]] = {}
+# One update at a time for each poll, so that an older one can't land last.
+_message_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
 async def _refresh_poll_message(bot: commands.Bot, e: Election):
+    """Update a poll's message. If this fails, `auto_close` tries again."""
     if not e.message_id:
         return
     await _cancel_refresh(e)
+    lock = _message_locks.setdefault(e.id, asyncio.Lock())
+    async with lock:
+        await _update_poll_message(bot, e)
+
+
+async def _update_poll_message(bot: commands.Bot, e: Election):
     try:
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
         msg = await channel.fetch_message(e.message_id)
         await msg.edit(embed=poll_embed(e), view=poll_view(e))
+    except discord.NotFound as exc:
+        _outdated_messages.pop(e.id, None)
+        log.warning("The poll message of election %s no longer exists: %s", e.id, exc)
     except DISCORD_ERRORS as exc:
+        failures, retry_at = _outdated_messages.get(e.id, (0, 0))
+        now = time.time()
+        if now >= retry_at:  # votes also update the message: they must not lengthen the wait
+            delay = min(3600, 20 * 2 ** min(failures, 10))
+            _outdated_messages[e.id] = (failures + 1, now + delay)
         log.warning("Couldn't update poll message for election %s: %s", e.id, exc)
+    else:
+        _outdated_messages.pop(e.id, None)
+
+
+def _mark_messages_outdated():
+    """Update polls once at startup: the bot may have stopped between a change and its message."""
+    yesterday = time.time() - 86400
+    for e in store.elections.values():
+        active = e.is_open or services.is_not_started(e)
+        if e.message_id and (active or (e.closed_at or 0) > yesterday):
+            _outdated_messages[e.id] = (0, 0)
+
+
+def _refresh_outdated_messages(bot: commands.Bot, limit: int = 20):
+    now = time.time()
+    due = [number for number, (_, retry_at) in _outdated_messages.items() if retry_at <= now]
+    for election_id in due[:limit]:
+        e = store.get(election_id)
+        if e is None:
+            _outdated_messages.pop(election_id)
+        elif not _is_refreshing(e):
+            _start_refresh(bot, e)
 
 
 async def _publish_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
@@ -656,19 +699,35 @@ async def _publish_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
 
 
 _refresh_tasks: dict[int, asyncio.Task] = {}
+# Polls that changed while their refresh was already running.
+_refresh_again: set[int] = set()
+
+
+def _is_refreshing(e: Election) -> bool:
+    return e.id in _refresh_tasks and not _refresh_tasks[e.id].done()
 
 
 def schedule_refresh(bot: commands.Bot, e: Election):
     """Debounced: at most one message edit every few seconds per election."""
     if not e.is_open and not services.is_not_started(e):
         return
-    if e.id in _refresh_tasks and not _refresh_tasks[e.id].done():
+    if _is_refreshing(e):
+        _refresh_again.add(e.id)
         return
+    _start_refresh(bot, e)
 
+
+def _start_refresh(bot: commands.Bot, e: Election):
     async def later():
         try:
-            await asyncio.sleep(4)
-            await _refresh_poll_message(bot, store.get(e.id))
+            again = True
+            while again:
+                await asyncio.sleep(4)
+                _refresh_again.discard(e.id)
+                if store.get(e.id) is None:
+                    return
+                await _refresh_poll_message(bot, e)
+                again = e.id in _refresh_again
         finally:
             if _refresh_tasks.get(e.id) is task:
                 _refresh_tasks.pop(e.id, None)
@@ -2218,6 +2277,7 @@ class BallotBot(commands.Bot):
                 "Synced %d global slash-command groups; Discord may take time to propagate them.",
                 len(synced),
             )
+        _mark_messages_outdated()
         self.auto_close.start()
 
     async def on_ready(self):
@@ -2245,8 +2305,13 @@ class BallotBot(commands.Bot):
                 try:
                     # Locked so that shutdown waits for it, like a closure.
                     async with _close_locks.setdefault(e.id, asyncio.Lock()):
-                        services.start_election(e, now=now)
-                        await store.save(e)
+                        undo = services.start_election(e, now=now)
+                        try:
+                            await store.save(e)
+                        except Exception:
+                            undo()  # the next pass opens it
+                            schedule_refresh(self, e)  # it may have been shown as open
+                            raise
                         _schedule_proxy_notices(self, e)
                         await _refresh_poll_message(self, e)
                 except Exception:
@@ -2258,6 +2323,7 @@ class BallotBot(commands.Bot):
                     await _send_reminder(self, e)
                 except Exception:
                     log.exception("reminder failed for %s", e.id)
+        _refresh_outdated_messages(self)
         for e in store.unpublished_elections():
             _close_in_background(
                 _retry_results(self, e), "publishing results failed for %s", e.id
@@ -2365,10 +2431,21 @@ async def create(
             ephemeral=True,
         )
 
-    await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))
-    msg = await interaction.original_response()
-    e.message_id = msg.id
-    await store.save(e)
+    try:
+        response = await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))
+        e.message_id = response.message_id
+    except Exception as exc:
+        # Discord may have posted the poll all the same, and people may already vote in it.
+        try:
+            e.message_id = (await interaction.original_response()).id
+        except discord.NotFound:
+            await _delete_elections(e)  # without a message, nobody could vote in it
+            raise exc from None
+    try:
+        await store.save(e)
+    except Exception:
+        # The poll works. `auto_close` saves its message number later.
+        log.exception("Couldn't save the message number of election %s", e.id)
     # Creating a poll answers a command, which needs no permission. Updating it does.
     needed = {
         "view_channel": "View Channel",
@@ -2863,12 +2940,21 @@ async def start(interaction: discord.Interaction, election_id: int):
     await interaction.response.defer(ephemeral=True)
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
         try:
-            services.start_election(e)
+            undo = services.start_election(e)
         except v.BallotError as err:
             return await interaction.followup.send(
                 i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
             )
-        await store.save(e)
+        try:
+            await store.save(e)
+        except Exception:
+            undo()
+            log.exception("Couldn't save that election %s opened", e.id)
+            schedule_refresh(interaction.client, e)  # it may have been shown as open
+            return await interaction.followup.send(
+                _t(e.guild_id, "Voting couldn't be opened, so nothing changed. Please try again."),
+                ephemeral=True,
+            )
         _schedule_proxy_notices(interaction.client, e)
         await _refresh_poll_message(interaction.client, e)
         if e.proposal_message_ids:
@@ -3006,19 +3092,20 @@ async def edit(
             ephemeral=True,
         )
     await interaction.response.defer(ephemeral=True)
-    try:
-        services.edit_election(
-            e,
-            title=title,
-            duration_minutes=duration_minutes,
-            start_at=start_at,
-            reminder_minutes=reminder_minutes,
-        )
-    except v.BallotError as err:
-        return await interaction.followup.send(
-            i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
-        )
-    await store.save(e)
+    async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
+        try:
+            services.edit_election(
+                e,
+                title=title,
+                duration_minutes=duration_minutes,
+                start_at=start_at,
+                reminder_minutes=reminder_minutes,
+            )
+        except v.BallotError as err:
+            return await interaction.followup.send(
+                i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
+            )
+        await store.save(e)
     await _refresh_poll_message(interaction.client, e)
     await interaction.followup.send(_t(e.guild_id, "Poll updated."), ephemeral=True)
 
@@ -3183,6 +3270,7 @@ async def _delete_elections(*elections: Election):
         _close_locks.pop(e.id, None)
         _option_approval_locks.pop(e.id, None)
         _publish_retry_at.pop(e.id, None)
+        _outdated_messages.pop(e.id, None)
 
 
 @election.command(
