@@ -1011,6 +1011,28 @@ def count_rounds(rule_key: str, raw_ballots: list, candidates: list[str],
     return rounds
 
 
+# ----------------------------------------------------------------------------
+# Counting again without options that are no longer possible
+# ----------------------------------------------------------------------------
+def can_withdraw(rule_key: str) -> bool:
+    """Tell whether a poll's ballots can be counted again without some of its options.
+
+    Plurality and veto ballots say nothing about the other options, and the settings of
+    k-Approval and custom points depend on the number of options."""
+    return (RULES[rule_key].ballot not in ("single", "veto")
+            and rule_key not in ("kapproval", "positional"))
+
+
+def without_options(kind: str, data: Any, removed: set[str]) -> Any:
+    """Return a stored ballot of a ranking, approval or grades without the removed options."""
+    if kind == "ranking":
+        levels = ([c for c in level if c not in removed] for level in data)
+        return [level for level in levels if level]
+    if kind == "grades":
+        return {c: grade for c, grade in data.items() if c not in removed}
+    return [c for c in data if c not in removed]
+
+
 def first_choices(raw_ballots: list, candidates: list[str],
                   rules_version: int = CURRENT_RULES) -> dict[str, Fraction]:
     """Votes of each option in the first round of irv and two_round. Unlike a simple count of

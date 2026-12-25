@@ -89,5 +89,27 @@ def test_coombs_stops_at_a_majority_only_with_the_current_rules():
     assert not any(count.majority for count in old)
 
 
+def test_withdrawal_needs_ballots_that_rank_or_judge_every_option():
+    excluded = {key for key in v.RULES if not v.can_withdraw(key)}
+    assert excluded == {"plurality", "veto", "kapproval", "positional"}
+
+
+def test_without_options():
+    assert v.without_options("ranking", [["A"], ["B", "C"], ["D"]], {"A", "D"}) == [["B", "C"]]
+    assert v.without_options("approval", ["A", "B"], {"A"}) == ["B"]
+    assert v.without_options("grades", {"A": 1, "B": 2}, {"B"}) == {"A": 1}
+
+
+@pytest.mark.parametrize("rules_version", [0, 1])
+@pytest.mark.parametrize("rule_key", sorted(k for k in v.RULES if v.can_withdraw(k)))
+def test_every_eligible_method_counts_ballots_left_empty(rule_key, rules_version):
+    kind = v.RULES[rule_key].ballot
+    ballot = {"ranking": [["A"]], "approval": ["A"], "grades": {"A": 3, "B": 1, "C": 2}}[kind]
+    stripped = v.without_options(kind, ballot, {"A"})
+    outcome = v.evaluate(rule_key, kind, [stripped, stripped], ["B", "C"], {"max_grade": 5},
+                         seed="x", rules_version=rules_version)
+    assert not outcome.error and set(outcome.winners) <= {"B", "C"}
+
+
 def test_no_ballots_no_rounds():
     assert v.count_rounds("irv", [], ["A", "B"]) == []

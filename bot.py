@@ -1834,12 +1834,227 @@ class CountButton(
         )
 
 
+async def _withdrawal_poll(
+    interaction: discord.Interaction, election_id: int
+) -> Election | None:
+    """Like `_shown_poll`, for someone who can publish the poll's ballots. Counting without
+    some options, again and again, reveals about as much as the ballots."""
+    e = await _shown_poll(interaction, election_id)
+    if e is None or not _publication_refusal(interaction, e, False):
+        return e
+    await interaction.followup.send(_not_manager_text(e), ephemeral=True)
+    return None
+
+
+async def _count_without(e: Election, removed: list[str]) -> v.Outcome | None:
+    """Count a closed poll again without some options. None: fewer than two would be left."""
+    remaining = [c for c in e.candidates if c not in removed]
+    if len(remaining) < 2:
+        return None
+
+    def prepare():
+        ballots, rules_version = _ballots_to_count(e, False)
+        return functools.partial(
+            v.evaluate,
+            e.rule_key,
+            e.ballot_kind,
+            [v.without_options(e.ballot_kind, ballot, set(removed)) for ballot in ballots],
+            remaining,
+            dict(e.options),
+            seed=e.tie_break_seed,
+            rules_version=rules_version,
+        )
+
+    return await _count_once(e, f"without:{json.dumps(sorted(removed))}", prepare)
+
+
+def _bold_names(names: list[str]) -> str:
+    return ", ".join(f"**{_md(name)}**" for name in names)
+
+
+def _recount_tie_note(e: Election, outcome: v.Outcome) -> list[str]:
+    if not outcome.tie_break_decided:
+        return []
+    return [_draw_text(
+        e,
+        "A tie during the count decided this result. It was settled by random draw "
+        "(seed `{seed}`).",
+        "A tie during the count decided this result. It was settled by alphabetical order.",
+    )]
+
+
+def withdrawal_preview(e: Election, removed: list[str], outcome: v.Outcome | None) -> discord.Embed:
+    if outcome is None:
+        left = next(c for c in e.candidates if c not in removed)
+        lines = [_t(e.guild_id, "Only {option} would be left, so there is nothing to count "
+                                "again.", option=f"**{_md(left)}**")]
+    elif outcome.error:
+        lines = [_t(e.guild_id, "The count failed: {error}", error=outcome.error)]
+    elif len(outcome.winners) == 1:
+        lines = [_t(e.guild_id, "Without {options}, the winner is {winner}.",
+                    options=_bold_names(removed), winner=_bold_names(outcome.winners))]
+    else:
+        lines = [_t(e.guild_id, "Without {options}, {winners} are tied.",
+                    options=_bold_names(removed), winners=_bold_names(outcome.winners))]
+    if outcome:
+        lines += _recount_tie_note(e, outcome)
+    return discord.Embed(description="\n".join(lines), color=COLOR)
+
+
+def withdrawal_embed(e: Election, removed: list[str], outcome: v.Outcome) -> discord.Embed:
+    """The public message about a new count."""
+    text = (
+        _t(e.guild_id, "{option} was withdrawn after the vote. Counted again without it, with "
+                       "the same ballots and the same method.", option=_bold_names(removed))
+        if len(removed) == 1
+        else _t(e.guild_id, "{options} were withdrawn after the vote. Counted again without "
+                            "them, with the same ballots and the same method.",
+                options=_bold_names(removed))
+    )
+    result = (
+        _t(e.guild_id, "Result: **{winner}**", winner=_md(outcome.winners[0]))
+        if len(outcome.winners) == 1
+        else _t(e.guild_id, "Tie between {winners}.", winners=_bold_names(outcome.winners))
+    )
+    lines = [text, result, *_recount_tie_note(e, outcome),
+             _t(e.guild_id, "This is a new count, not a new vote. The official result hasn't "
+                            "changed.")]
+    return discord.Embed(
+        title=_fit_title(
+            e.title, lambda title: _t(e.guild_id, "{title}: counted again", title=title)
+        ),
+        description=_test_poll_notice(e) + "\n".join(lines),
+        color=COLOR,
+    )
+
+
+class WithdrawView(_Menu):
+    """Choose options that are no longer possible, preview the new count and publish it."""
+
+    def __init__(self, e: Election):
+        super().__init__(e.guild_id)
+        self.election_id = e.id
+        self.selected: list[str] = []
+        self.previewed: list[str] = []  # what the message shows, and Publish posts
+        self.publishing = False
+        self.select = discord.ui.Select(
+            placeholder=_t(e.guild_id, "Choose one or more options"),
+            max_values=len(e.candidates) - 1,
+            options=[
+                discord.SelectOption(label=name[:100], value=str(number))
+                for number, name in enumerate(e.candidates)
+            ],
+        )
+        self.select.callback = self.on_select
+        self.add_item(self.select)
+        self.publish_button = discord.ui.Button(
+            label=_t(e.guild_id, "Publish"), style=discord.ButtonStyle.primary, disabled=True
+        )
+        self.publish_button.callback = self.on_publish
+        self.add_item(self.publish_button)
+
+    async def on_select(self, interaction: discord.Interaction):
+        values = list(self.select.values)
+        await interaction.response.defer()
+        e = await _withdrawal_poll(interaction, self.election_id)
+        if e is None:
+            return
+        removed = self.selected = [e.candidates[int(value)] for value in values]
+        outcome = await _count_without(e, removed)
+        if removed is not self.selected or self.is_finished():
+            return  # a newer choice, or already published
+        self.previewed = removed
+        for option in self.select.options:
+            option.default = option.value in values
+        self.publish_button.disabled = outcome is None or bool(outcome.error)
+        await interaction.edit_original_response(
+            content=None, embed=withdrawal_preview(e, removed, outcome), view=self
+        )
+
+    async def on_publish(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        e = await _withdrawal_poll(interaction, self.election_id)
+        if e is None or self.publishing or not self.previewed:
+            return
+        self.publishing = True
+        try:
+            removed = self.previewed
+            outcome = await _count_without(e, removed)
+            if outcome is None or outcome.error:
+                return
+            channel = interaction.client.get_channel(
+                e.channel_id
+            ) or await interaction.client.fetch_channel(e.channel_id)
+            if store.get(e.id) is None:  # deleted in the meantime
+                return await interaction.followup.send(
+                    _t(e.guild_id, "Poll not found."), ephemeral=True
+                )
+            await channel.send(
+                embed=withdrawal_embed(e, removed, outcome),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except DISCORD_ERRORS as exc:
+            log.warning("Couldn't publish a new count of election %s: %s", e.id, exc)
+            return await interaction.followup.send(
+                _t(e.guild_id, "The new count couldn't be posted in the poll's channel. Check "
+                               "that DOVE can send messages and embeds there."),
+                ephemeral=True,
+            )
+        finally:
+            self.publishing = False
+        self.stop()
+        await interaction.edit_original_response(
+            content=_t(e.guild_id, "Posted in {channel}.", channel=f"<#{e.channel_id}>"),
+            embed=None,
+            view=None,
+        )
+
+
+class WithdrawButton(
+    discord.ui.DynamicItem[discord.ui.Button], template=r"results:without:(?P<id>[0-9]+)"
+):
+    def __init__(self, election_id: int):
+        e = store.get(election_id)
+        text = "An option is no longer possible"
+        super().__init__(
+            discord.ui.Button(
+                label=_t(e.guild_id, "An option is no longer possible") if e else text,
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"results:without:{election_id}",
+            )
+        )
+        self.election_id = election_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    @_explain_failures
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        e = await _withdrawal_poll(interaction, self.election_id)
+        if e is None:
+            return
+        if not effective_ballots(e):
+            return await interaction.followup.send(
+                _t(e.guild_id, "Nobody voted."), ephemeral=True
+            )
+        await interaction.followup.send(
+            _t(e.guild_id, "Which options are no longer possible? Only you see the new count "
+                           "until you publish it."),
+            view=WithdrawView(e).sent_by(interaction),
+            ephemeral=True,
+        )
+
+
 def _results_view(e: Election, outcome: v.Outcome) -> dict:
     """Return the arguments that put buttons under the results of a poll, if it gets any."""
     view = discord.ui.View(timeout=None)
     if not outcome.error:
         if e.rule_key in v.ROUND_RULES:
             view.add_item(CountButton(e.id))
+        if v.can_withdraw(e.rule_key):
+            view.add_item(WithdrawButton(e.id))
     return {"view": view} if view.children else {}
 
 
@@ -2707,6 +2922,7 @@ class BallotBot(commands.Bot):
             AcceptOptionButton,
             RejectOptionButton,
             CountButton,
+            WithdrawButton,
         )
         dev_guild = os.environ.get("DEV_GUILD_ID")  # instant command sync while developing
         if dev_guild:

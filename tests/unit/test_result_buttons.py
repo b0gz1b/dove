@@ -152,6 +152,124 @@ def test_deleted_or_hidden_poll_gives_nothing_away(store):
     assert gone.followup.send.await_args.args[0] == "Poll not found."
 
 
+def _open_withdrawal(e, click):
+    asyncio.run(bot.WithdrawButton(e.id).callback(click))
+    return click.followup.send.await_args
+
+
+def _choose(view, *numbers, click=None):
+    click = click or _click(99)
+    view.select._values = [str(n) for n in numbers]
+    asyncio.run(view.on_select(click))
+    return click.edit_original_response.await_args
+
+
+def _publish(view, click, channel):
+    click.client.get_channel.return_value = channel
+    asyncio.run(view.on_publish(click))
+
+
+@pytest.mark.parametrize("rule_key, offered", [
+    ("irv", True), ("borda", True), ("kapproval", False), ("positional", False),
+    ("plurality", False), ("veto", False), ("approval", True), ("range", True),
+])
+def test_withdrawal_is_offered_when_ballots_allow_it(store, rule_key, offered):
+    e = _closed(store, rule_key=rule_key)
+    view = bot._results_view(e, bot.v.Outcome(rule_key, ["A"], [["A"]], None)).get("view")
+    labels = [item.item.label for item in view.children] if view else []
+    assert ("An option is no longer possible" in labels) is offered
+
+
+@pytest.mark.parametrize("user_id, manage_guild, allowed", [
+    (99, False, True), (100, True, True), (100, False, False),
+])
+def test_withdrawal_is_for_people_who_can_publish_ballots(store, user_id, manage_guild, allowed):
+    e = _closed(store)
+    call = _open_withdrawal(e, _click(user_id, manage_guild=manage_guild))
+    assert call.kwargs["ephemeral"] is True
+    assert ("view" in call.kwargs) is allowed
+    if not allowed:
+        assert "Only the poll creator" in call.args[0]
+
+
+def test_rights_are_checked_again_at_each_click(store):
+    e = _closed(store)
+    view = _open_withdrawal(e, _click(99)).kwargs["view"]
+    assert _choose(view, 1, click=_click(100)) is None
+    _choose(view, 1)
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    _publish(view, _click(100), channel)
+    channel.send.assert_not_awaited()
+
+
+def test_preview_then_publish(store):
+    e = _closed(store)
+    before = bot.tally(e)
+    view = _open_withdrawal(e, _click(99)).kwargs["view"]
+    assert view.publish_button.disabled
+
+    shown = _choose(view, 1)
+    assert shown.kwargs["embed"].description == "Without **B**, the winner is **C**."
+    assert not view.publish_button.disabled
+
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    click = _click(99)
+    _publish(view, click, channel)
+    posted = channel.send.await_args.kwargs["embed"]
+    assert ("**B** was withdrawn after the vote. Counted again without it, with the same "
+            "ballots and the same method.") in posted.description
+    assert "Result: **C**" in posted.description
+    assert "not a new vote" in posted.description
+    assert view.is_finished() and click.edit_original_response.await_args.kwargs["view"] is None
+    assert e.candidates == ["A", "B", "C"] and bot.tally(e).winners == before.winners == ["B"]
+
+
+def test_failed_publication_can_be_tried_again(store):
+    e = _closed(store)
+    view = _open_withdrawal(e, _click(99)).kwargs["view"]
+    _choose(view, 1)
+    channel = MagicMock()
+    channel.send = AsyncMock(side_effect=[OSError("down"), None])
+    failed = _click(99)
+    _publish(view, failed, channel)
+    assert "couldn't be posted" in failed.followup.send.await_args.args[0]
+    _publish(view, _click(99), channel)
+    assert channel.send.await_count == 2 and view.is_finished()
+
+
+def test_nothing_to_count_with_one_option_left(store):
+    e = _closed(store)
+    view = _open_withdrawal(e, _click(99)).kwargs["view"]
+    assert view.select.max_values == 2
+    text = _choose(view, 0, 1).kwargs["embed"].description
+    assert text == "Only **C** would be left, so there is nothing to count again."
+    assert view.publish_button.disabled
+
+
+def test_deleted_poll_cannot_be_counted_again(store):
+    e = _closed(store)
+    view = _open_withdrawal(e, _click(99)).kwargs["view"]
+    asyncio.run(store.delete(e))
+    click = _click(99)
+    assert _choose(view, 1, click=click) is None
+    assert click.followup.send.await_args.args[0] == "Poll not found."
+
+
+def test_longest_new_count_fits(store):
+    candidates = [f"{n:02}" + "*" * 58 for n in range(25)]
+    e = _closed(store, ballots=[[candidates]], candidates=candidates, title="*" * 200)
+    asyncio.run(store.set_guild_setting(1, "language", "fr"))
+    for split in (1, 12, 23):
+        removed, winners = candidates[:split], candidates[split:]
+        outcome = bot.v.Outcome("irv", winners, [winners], None, tie_break_decided=True)
+        for embed in (bot.withdrawal_preview(e, removed, outcome),
+                      bot.withdrawal_embed(e, removed, outcome)):
+            assert len(embed) <= 6000 and len(embed.description) <= 4096
+
+
 def test_new_buttons_are_registered_and_translated():
+    assert bot.WithdrawButton.__discord_ui_compiled_template__.fullmatch("results:without:12")
     assert bot.CountButton.__discord_ui_compiled_template__.fullmatch("results:count:12")
     assert "Show the count" in i18n._FR

@@ -357,6 +357,19 @@ _FR = {
     "The other options are ranked in the order Coombs would have eliminated them.": "Les autres options sont classées dans l'ordre où la méthode de Coombs les aurait éliminées.",
     "A tie in that order was settled by random draw (seed `{seed}`).": "Une égalité dans cet ordre a été départagée par tirage au sort (graine `{seed}`).",
     "A tie in that order was settled by alphabetical order.": "Une égalité dans cet ordre a été départagée par ordre alphabétique.",
+    "An option is no longer possible": "Une option n'est plus possible",
+    "Which options are no longer possible? Only you see the new count until you publish it.": "Quelles options ne sont plus possibles ? Vous seul voyez le nouveau dépouillement tant que vous ne l'avez pas publié.",
+    "Choose one or more options": "Choisissez une ou plusieurs options",
+    "Publish": "Publier",
+    "Only {option} would be left, so there is nothing to count again.": "Il ne resterait que {option} : il n'y a donc rien à recompter.",
+    "Without {options}, the winner is {winner}.": "Sans {options}, l'option gagnante est {winner}.",
+    "Without {options}, {winners} are tied.": "Sans {options}, {winners} sont ex æquo.",
+    "{option} was withdrawn after the vote. Counted again without it, with the same ballots and the same method.": "L'option {option} a été retirée après le vote. Nouveau dépouillement sans elle, avec les mêmes bulletins et la même méthode.",
+    "{options} were withdrawn after the vote. Counted again without them, with the same ballots and the same method.": "Les options {options} ont été retirées après le vote. Nouveau dépouillement sans elles, avec les mêmes bulletins et la même méthode.",
+    "This is a new count, not a new vote. The official result hasn't changed.": "Il s'agit d'un nouveau dépouillement, pas d'un nouveau vote. Le résultat officiel n'a pas changé.",
+    "{title}: counted again": "{title} : nouveau dépouillement",
+    "The new count couldn't be posted in the poll's channel. Check that DOVE can send messages and embeds there.": "Impossible de publier le nouveau dépouillement dans le salon du sondage. Vérifiez que DOVE peut y envoyer des messages et intégrer des liens.",
+    "Posted in {channel}.": "Publié dans {channel}.",
 }
 
 
