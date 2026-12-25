@@ -156,7 +156,7 @@ const DOVE_DATA = {
   ],
   "rank|avoid|yes": [
    "borda_avoid",
-   "coombs_hidden"
+   "coombs"
   ],
   "rank|avoid|no": [
    "coombs",
@@ -429,11 +429,11 @@ const DOVE_DATA = {
    "max_grade": null,
    "en": {
     "reason": "One rule, repeated: drop the option with the fewest first choices, and its ballots move to their next choice.",
-    "drawback": "An option that beats each of the others head-to-head can be eliminated, and the results don't show the rounds."
+    "drawback": "An option that beats each of the others head-to-head can be eliminated."
    },
    "fr": {
     "reason": "Une seule règle, répétée : on élimine l'option la moins souvent en tête, et ses bulletins passent au choix suivant.",
-    "drawback": "Une option qui bat chacune des autres en duel peut être éliminée, et les résultats n'affichent pas les tours."
+    "drawback": "Une option qui bat chacune des autres en duel peut être éliminée."
    }
   },
   "borda_avoid": {
@@ -446,18 +446,6 @@ const DOVE_DATA = {
    "fr": {
     "reason": "Chaque place compte : être mal classé coûte des points, et les résultats affichent les totaux.",
     "drawback": "Classer exprès en dernier un rival sérieux peut changer le gagnant."
-   }
-  },
-  "coombs_hidden": {
-   "method": "coombs",
-   "max_grade": null,
-   "en": {
-    "reason": "It drops the option that the most voters rank last, until one has a majority of first choices.",
-    "drawback": "The results don't show the rounds, so people can't follow the count there."
-   },
-   "fr": {
-    "reason": "On élimine l'option la plus souvent classée dernière, jusqu'à ce qu'une option ait la majorité des premiers choix.",
-    "drawback": "Les résultats n'affichent pas les tours : on ne peut pas y suivre le comptage."
    }
   },
   "coombs": {
@@ -677,7 +665,7 @@ const DOVE_DATA = {
    },
    "fr": {
     "name": "Méthode de Bucklin (par tours)",
-    "blurb": "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50 % ; les options sont ensuite classées selon leur soutien à ce tour. Une option omise d'un bulletin n'en reçoit aucun soutien."
+    "blurb": "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50 % ; les options sont ensuite classées selon leur soutien à ce tour. Une option omise d'un bulletin n'en reçoit aucun soutien."
    }
   },
   {

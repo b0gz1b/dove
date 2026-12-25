@@ -23,7 +23,7 @@ LIMITS = {
     "title_length": 150,
     "options": [2, 25],
     "option_length": 60,
-    "forbidden_characters": "".join(sorted(v.FORBIDDEN_CHARS)),
+    "forbidden_characters": "".join(sorted(v.SETTING_FORBIDDEN_CHARS)),
     "points_max": 1000,
     "k": [1, 24],
     "max_grade": [1, 100],

@@ -1507,12 +1507,10 @@ _ADVICE = {
         "irv",
         "One rule, repeated: drop the option with the fewest first choices, and its ballots move "
         "to their next choice.",
-        "An option that beats each of the others head-to-head can be eliminated, and the results "
-        "don't show the rounds.",
+        "An option that beats each of the others head-to-head can be eliminated.",
         "Une seule règle, répétée : on élimine l'option la moins souvent en tête, et ses "
         "bulletins passent au choix suivant.",
-        "Une option qui bat chacune des autres en duel peut être éliminée, et les résultats "
-        "n'affichent pas les tours."),
+        "Une option qui bat chacune des autres en duel peut être éliminée."),
     "borda": Advice(
         "borda",
         "Each place on a ballot is worth points, and the results show each option's total.",
@@ -1536,14 +1534,6 @@ _ADVICE = {
         "On élimine l'option la plus souvent classée dernière, jusqu'à ce qu'une option ait la "
         "majorité des premiers choix.",
         "Classer exprès en dernier un rival sérieux peut le faire éliminer."),
-    "coombs_hidden": Advice(
-        "coombs",
-        "It drops the option that the most voters rank last, until one has a majority of first "
-        "choices.",
-        "The results don't show the rounds, so people can't follow the count there.",
-        "On élimine l'option la plus souvent classée dernière, jusqu'à ce qu'une option ait la "
-        "majorité des premiers choix.",
-        "Les résultats n'affichent pas les tours : on ne peut pas y suivre le comptage."),
     "copeland": Advice(
         "copeland",
         "One point per head-to-head win, shown in the results, and an option that beats every "
@@ -1596,7 +1586,7 @@ _SUGGESTIONS = {
     ("grade", "duels"): [("range_duels", "majority_judgment_duels"),
                          ("majority_judgment_duels", "range_duels")],
     ("rank", "easy"): [("two_round", "borda"), ("irv", "two_round")],
-    ("rank", "avoid"): [("borda_avoid", "coombs_hidden"), ("coombs", "borda_avoid")],
+    ("rank", "avoid"): [("borda_avoid", "coombs"), ("coombs", "borda_avoid")],
     ("rank", "duels"): [("copeland", "maximin"), ("schulze", "ranked_pairs")],
     ("any", "easy"): [("approval", "plurality")],
     ("any", "avoid"): [("range_avoid", "approval_accept"),

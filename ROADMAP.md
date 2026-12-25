@@ -16,13 +16,10 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Features
 
-19. #181. Needed for 1.0.
-21. #209, with the new behaviour of `/privacy erase`. Then #216, which also changes **My ballot**.
 22. #208, #211 and #213, after #183: they reuse its form.
-23. #186 and #184, independent of the rest. Then the first phase of #231, a static guide that uses the table of #184.
+23. #186.
 24. #185 in two pull requests, blank ballots first. Then #218, which goes with the quorum.
 25. #210, after #168.
-26. #207, #214 and #217, independent of each other.
 27. #212, alone: it touches many messages.
 
 ### Later, without a date
@@ -65,7 +62,7 @@ Defaults suggested by the audit, which the owner has not reviewed one by one:
 
 ## 3. Decisions only the owner can make
 
-- **#184:** which method to suggest for each set of answers. Propose a table in the pull request. The web guide (#231) uses the same one.
+- **#184:** review the suggested methods, their reasons and drawbacks: `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`. The web guide in `site/` uses them too. Publishing it needs GitHub Pages to be enabled, then the `Publish the guide` workflow to be run by hand.
 - **#219:** which method to start with.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 

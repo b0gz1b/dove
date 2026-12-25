@@ -231,3 +231,10 @@ def test_the_results_show_what_the_reasons_promise():
     for rule_key in ("irv", "coombs", "schulze"):
         outcome = v.evaluate(rule_key, "ranking", ballots, list("ABC"))
         assert not outcome.rounds and outcome.scores is None
+
+
+def test_no_method_with_a_button_for_its_rounds_is_said_to_hide_them():
+    for advice in v._ADVICE.values():
+        if advice.rule_key in v.ROUND_RULES:
+            assert "don't show" not in advice.drawback
+            assert "n'affichent pas" not in advice.drawback_fr
