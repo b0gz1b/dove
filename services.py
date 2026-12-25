@@ -620,6 +620,9 @@ def note_present_guilds(election_store: Store, present: set[int], now: float) ->
 def member_data(election_store: Store, user_id: str) -> dict:
     """Return everything stored about someone, without revealing who else is involved.
 
+    The only other person named is the proxy holder they chose: not those who gave them a proxy
+    or declined theirs. Every field that `_erase_from` handles must show up here.
+
     The title is left out if all they did is receive or decline proxies: they may never have been
     able to see the poll.
     """
@@ -628,11 +631,28 @@ def member_data(election_store: Store, user_id: str) -> dict:
         data = {
             "ballot": election.ballots.get(user_id),
             "gave_a_proxy": user_id in election.procurations or None,
+            "proxy_holder": election.procurations.get(user_id),
             "ballot_cast_by_proxy": election.proxy_ballots.get(
                 election.procurations.get(user_id), {}
             ).get(user_id),
             "proxies_received": list(election.procurations.values()).count(user_id) or None,
-            "proxies_declined": len(election.proxy_declines.get(user_id, [])) or None,
+            # A ballot cast for someone else stays theirs: it is given without their name.
+            "ballots_cast_for_others": list(election.proxy_ballots.get(user_id, {}).values())
+            or None,
+            # Kept at 0 once they accept someone again: their ID is still stored.
+            "proxies_declined": len(election.proxy_declines[user_id])
+            if user_id in election.proxy_declines
+            else None,
+            "your_proxy_declined": sum(
+                user_id in givers for givers in election.proxy_declines.values()
+            )
+            or None,
+            "published_ballot_numbers": [
+                number
+                for number, key in enumerate(election.ballot_order or [], 1)
+                if user_id == (json.loads(key)[1] if key.startswith("[") else key)
+            ]
+            or None,
             "proxy_revocations": election.proxy_revocations.get(user_id),
             "suggestions": [
                 {
@@ -648,14 +668,21 @@ def member_data(election_store: Store, user_id: str) -> dict:
                 item.reviewed_by == user_id for item in election.option_submissions
             )
             or None,
+            # Older polls credit options without keeping the suggestion.
+            "options_credited_to_you": list(
+                dict.fromkeys(
+                    option
+                    for credits in (election.candidate_users, election.option_submitters)
+                    for option, author in credits.items()
+                    if author == user_id
+                )
+            )
+            or None,
             "created_this_poll": str(election.creator_id) == user_id or None,
         }
         data = {key: value for key, value in data.items() if value is not None}
         if data:
-            took_part = (
-                data.keys() - {"proxies_received", "proxies_declined"}
-                or user_id in election.proxy_ballots
-            )
+            took_part = data.keys() - {"proxies_received", "proxies_declined"}
             polls.append(
                 {
                     "server_id": str(election.guild_id),
