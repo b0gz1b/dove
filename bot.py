@@ -21,6 +21,7 @@ import sys
 import time
 import weakref
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import aiohttp
@@ -270,15 +271,23 @@ def poll_embed(e: Election) -> discord.Embed:
     return em
 
 
+def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> str:
+    language = i18n.language_for(store, guild_id)
+    template, values = v.score_message(unit, score, language, decimals=decimals)
+    return _t(guild_id, template, **values)
+
+
 def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
     lines, pos = [], 1
+    decimals = v.score_decimals((outcome.scores or {}).values())
     for level in outcome.order:
         names = ", ".join(f"**{_md(c)}**" for c in level)
         score = ""
         if outcome.scores:
             vals = {outcome.scores.get(c) for c in level}
             if len(vals) == 1 and None not in vals:
-                score = f" — {vals.pop()}"
+                text = _score_text(outcome.score_unit, vals.pop(), guild_id, decimals)
+                score = f" — {text}"
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         lines.append(f"`{pos}.` {names}{tie}{score}")
         pos += len(level)
@@ -287,12 +296,12 @@ def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
 
 def _round_lines(round_result: v.RoundResult, guild_id: int | None) -> list[str]:
     lines, pos = [], 1
+    decimals = v.score_decimals(round_result.scores.values())
     for level in round_result.order:
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         for candidate in level:
-            score = round_result.scores[candidate]
-            unit = _t(guild_id, "vote" if score == "1" else "votes")
-            lines.append(f"`{pos}.` **{_md(candidate)}**{tie} — {score} {unit}")
+            score = _score_text("votes", round_result.scores[candidate], guild_id, decimals)
+            lines.append(f"`{pos}.` **{_md(candidate)}**{tie} — {score}")
         pos += len(level)
     return lines
 
@@ -350,7 +359,9 @@ def _bar(share: float) -> str:
     return ("█" * full + " ▏▎▍▌▋▊▉"[rest].strip()).ljust(10, "░")
 
 
-def _result_chart(e: Election) -> tuple[str, list[str]]:
+def _result_chart(
+    e: Election, outcome: v.Outcome, *, recompute: bool = False
+) -> tuple[str, list[str]]:
     ballots = _flatten_ballots(e)
     counts = dict.fromkeys(e.candidates, 0.0)
     if e.ballot_kind == "single":
@@ -385,31 +396,53 @@ def _result_chart(e: Election) -> tuple[str, list[str]]:
             candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
             for candidate, count in counts.items()
         }
+    elif e.rule_key == "majority_judgment":  # the medians that the count used
+        maximum = e.options.get("max_grade", 10)
+        counts = {c: Fraction(outcome.scores[c]) for c in e.candidates}
+        label = _t(e.guild_id, "Median grade (out of {max_grade})", max_grade=maximum)
+        scale = maximum
+        values = {
+            candidate: f"{v.format_number(median)} / {maximum}"
+            for candidate, median in counts.items()
+        }
     elif e.ballot_kind == "grades":
         for ballot in ballots:
             for candidate, grade in ballot.items():
                 counts[candidate] += grade
-        counts = {candidate: total / len(ballots) for candidate, total in counts.items()}
+        counts = {
+            candidate: Fraction(int(total), len(ballots)) for candidate, total in counts.items()
+        }
         maximum = e.options.get("max_grade", 10)
         label = _t(
             e.guild_id, "Average grade (out of {max_grade})", max_grade=maximum
         )
         scale = maximum
-        values = {candidate: f"{grade:.2f} / {maximum}" for candidate, grade in counts.items()}
+        decimals = v.decimals_needed(counts.values())
+        values = {
+            candidate: f"{v.format_number(grade, decimals=decimals, trim=False)} / {maximum}"
+            for candidate, grade in counts.items()
+        }
     else:
-        for ballot in ballots:
-            if ballot:
-                first_choices = ballot[0]
-                for candidate in first_choices:
-                    counts[candidate] += 1 / len(first_choices)
+        if e.rule_key in ("irv", "two_round"):  # the chart must agree with round 1
+            counted, rules_version = _ballots_to_count(e, recompute)
+            counts = v.first_choices(counted, e.candidates, rules_version)
+        else:
+            counts = dict.fromkeys(e.candidates, Fraction())
+            for ballot in ballots:
+                if ballot:
+                    first_choices = ballot[0]
+                    for candidate in first_choices:
+                        counts[candidate] += Fraction(1, len(first_choices))
         label = _t(
             e.guild_id,
             "First choices ({count} ballots)",
             count=len(ballots),
         )
         scale = max(counts.values(), default=0)
+        decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: f"{v.format_number(count, decimals=decimals)} / {len(ballots)} "
+            f"({float(count / len(ballots)):.0%})"
             for candidate, count in counts.items()
         }
 
@@ -417,6 +450,9 @@ def _result_chart(e: Election) -> tuple[str, list[str]]:
     ordered = sorted(
         e.candidates, key=lambda candidate: -counts[candidate] if reverse else counts[candidate]
     )
+    if e.rule_key == "majority_judgment":  # equal medians: the winner of the two goes first
+        place = {c: i for i, level in enumerate(outcome.order) for c in level}
+        ordered = sorted(e.candidates, key=place.__getitem__)
     lines = []
     for candidate in ordered:
         bar = _bar(counts[candidate] / scale if scale > 0 else 0)
@@ -487,10 +523,13 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
         color=GOLD,
     )
+    ranking = _rank_lines(outcome, e.guild_id).splitlines()
+    if outcome.ranking_note:
+        ranking.append(_t(e.guild_id, outcome.ranking_note))
     _add_chunked_lines(
         em,
         _t(e.guild_id, "Full ranking"),
-        _rank_lines(outcome, e.guild_id).splitlines(),
+        ranking,
         _t(e.guild_id, "Full ranking (continued)"),
     )
     round_labels = {
@@ -504,7 +543,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             _round_lines(round_result, e.guild_id),
             _t(e.guild_id, "Round results (continued)"),
         )
-    chart_label, chart_lines = _result_chart(e)
+    chart_label, chart_lines = _result_chart(e, outcome, recompute=recompute)
     _add_chunked_lines(
         em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
     )

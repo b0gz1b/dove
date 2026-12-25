@@ -525,7 +525,7 @@ NO_BALLOTS = "No ballots were cast."
 class RoundResult:
     stage: str
     order: list[list[str]]
-    scores: dict[str, str]
+    scores: dict[str, str]  # exact numbers of votes
 
 
 @dataclass
@@ -533,15 +533,143 @@ class Outcome:
     rule_key: str
     winners: list[str]               # all co-winners (len > 1  => tie)
     order: list[list[str]]           # weak order, best first
-    scores: dict[str, str] | None    # printable scores if the rule has numeric ones
+    scores: dict[str, str] | None    # exact scores, such as "1/2", if the rule shows any
     tie_broken_to: str | None = None # co-winner that comes first in tie_break_order()
     error: str | None = None
     rounds: list[RoundResult] = field(default_factory=list)
     # True if settling the ties inside the method in another order would change the winners.
     tie_break_decided: bool = False
+    score_unit: str = ""  # what `scores` counts, a key of _SCORE_TEXTS
+    ranking_note: str = ""  # sentence to translate and show under the ranking
+
+
+# ----------------------------------------------------------------------------
+# Scores
+# ----------------------------------------------------------------------------
+def _scores(rule) -> dict:
+    return dict(rule.scores_)
+
+
+def _totals(rule) -> dict:
+    # The sums that whalrus divides by the ballots it counted to get its averages
+    return dict(rule.gross_scores_)
+
+
+def _negated_totals(rule) -> dict:
+    return {c: -x for c, x in _totals(rule).items()}
+
+
+def _times_ballots(rule) -> dict:
+    # For rules without gross_scores_ whose averages are over every ballot
+    return {c: x * len(rule.profile_converted_) for c, x in dict(rule.scores_).items()}
+
+
+def _negated_times_ballots(rule) -> dict:
+    return {c: -x for c, x in _times_ballots(rule).items()}
+
+
+def _medians(rule) -> dict:
+    # Majority Judgment: the count compares these (the lower median of an even number of grades)
+    # before anything else, in every version of the rules.
+    return {c: score[0] for c, score in rule.scores_.items()}
+
+
+# How each method's score is shown: (unit, how to read it from the whalrus rule).
+# Methods left out have no score to show. two_round only has scores in its rounds.
+_RULE_SCORES: dict[str, tuple[str, Callable[[Any], dict]]] = {
+    "plurality": ("votes", _totals),
+    "veto": ("votes_against", _negated_totals),
+    "approval": ("approvals", _totals),
+    "range": ("average", _scores),
+    "majority_judgment": ("median_grade", _medians),
+    "borda": ("points", _totals),
+    "kapproval": ("points", _totals),
+    "positional": ("points", _totals),
+    "bucklin_instant": ("median", _scores),  # (median, voters)
+    "bucklin_rounds": ("votes", _times_ballots),
+    "copeland": ("points", _scores),
+    "maximin": ("worst_duel", _times_ballots),
+    "dodgson": ("duel_deficit", _negated_times_ballots),
+    "ranked_pairs": ("options_below", _scores),
+}
+
+# unit -> (singular, plural). These are also the keys of the translations.
+_SCORE_TEXTS = {
+    "votes": ("{n} vote", "{n} votes"),
+    "votes_against": ("{n} vote against", "{n} votes against"),
+    "approvals": ("{n} approval", "{n} approvals"),
+    "points": ("{n} point", "{n} points"),
+    "average": ("average {n}", "average {n}"),
+    "median_grade": ("median grade {n}", "median grade {n}"),
+    "median": ("median {n}, {voters} voter", "median {n}, {voters} voters"),
+    "worst_duel": ("worst duel: {n} vote", "worst duel: {n} votes"),
+    "duel_deficit": ("{n} vote behind in lost duels", "{n} votes behind in lost duels"),
+    "options_below": ("above {n} option", "above {n} options"),
+}
+
+
+# How Majority Judgment orders options that have the same median grade
+_MEDIAN_REMOVAL_NOTE = ("Options with the same median grade are ordered by removing median "
+                        "grades one at a time.")
+_MEDIAN_SHARES_NOTE = ("Options with the same median grade are ordered by their shares of grades "
+                       "above and below it.")
+
+
+def _median_note(rule, order: list[list[str]], scores: dict[str, str]) -> str:
+    """Say how equal medians were told apart, if any were: options that stay tied don't count."""
+    medians = [scores[level[0]] for level in order]
+    if len(medians) == len(set(medians)):
+        return ""
+    return _MEDIAN_REMOVAL_NOTE if isinstance(rule, _RuleMedianRemoval) else _MEDIAN_SHARES_NOTE
+
+
+def format_number(value, *, decimals: int = 2, trim: bool = True) -> str:
+    """Write an exact number with at most `decimals` decimals, or always that many if not
+    `trim`."""
+    text = f"{float(round(Fraction(value), decimals)):.{decimals}f}"
+    return text.rstrip("0").rstrip(".") if trim else text
+
+
+_MAX_DECIMALS = 6  # enough to tell apart the averages of a million ballots
+
+
+def decimals_needed(values) -> int:
+    """Decimals with which the different numbers of a list don't read the same (at least two)."""
+    distinct = {Fraction(value) for value in values}
+    for decimals in range(2, _MAX_DECIMALS):
+        if len({format_number(x, decimals=decimals) for x in distinct}) == len(distinct):
+            return decimals
+    return _MAX_DECIMALS
+
+
+def _score_parts(exact: str) -> tuple[str, str]:
+    """Split an exact score in its number and its number of voters, "" for most methods."""
+    number, _, voters = exact.strip("()").partition(", ")
+    return number, voters
+
+
+def score_decimals(scores) -> int:
+    """decimals_needed for a list of exact scores, as in Outcome.scores."""
+    return decimals_needed(_score_parts(exact)[0] for exact in scores)
+
+
+def score_message(unit: str, exact: str, language: str = "en", *,
+                  decimals: int = 2) -> tuple[str, dict[str, str]]:
+    """Return the English text to translate for a score of Outcome.scores, and its values."""
+    number, voters = _score_parts(exact)
+    values = {"n": format_number(number, decimals=decimals, trim=unit != "average")}
+    if voters:
+        values["voters"] = format_number(voters)
+    counted = Fraction(values.get("voters", values["n"]))
+    # French keeps the singular below two: "0 point", "1.5 point".
+    singular = counted < 2 if language == "fr" else counted == 1
+    return _SCORE_TEXTS[unit][0 if singular else 1], values
 
 
 def _fmt_score(x) -> str:
+    """Write a score exactly: "3", "1/2", or "(1/2, 2)" for a median and its voters."""
+    if isinstance(x, tuple):
+        return f"({', '.join(map(_fmt_score, x))})"
     return str(x)
 
 
@@ -585,10 +713,11 @@ def _run(rule_key: str, builder, wballots: list, names: dict[str, str]) -> Outco
         rule = builder(wballots, set(names))
         order = [real(level) for level in rule.order_]
         winners = real(rule.cowinners_)
-        scores = None
-        if rule_key != "majority_judgment":  # its "scores" are opaque tuples
+        scores, unit = None, ""
+        if rule_key in _RULE_SCORES:
+            unit, read = _RULE_SCORES[rule_key]
             try:
-                scores = {names[c]: _fmt_score(x) for c, x in dict(rule.scores_).items()}
+                scores = {names[c]: _fmt_score(x) for c, x in read(rule).items()}
             except Exception:
                 scores = None
         tie_to = names[rule.winner_] if len(winners) > 1 else None
@@ -611,7 +740,10 @@ def _run(rule_key: str, builder, wballots: list, names: dict[str, str]) -> Outco
                         {names[c]: _fmt_score(score) for c, score in round_scores.items()},
                     )
                 )
-        return Outcome(rule_key, winners, order, scores, tie_to, rounds=rounds)
+        note = (_median_note(rule, order, scores)
+                if rule_key == "majority_judgment" and scores else "")
+        return Outcome(rule_key, winners, order, scores, tie_to, rounds=rounds, score_unit=unit,
+                       ranking_note=note)
     except Exception as e:  # whalrus can raise on exotic cases; never crash the bot
         return Outcome(rule_key, [], [], None, error=f"{type(e).__name__}: {e}")
 
@@ -653,6 +785,17 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
             run(other).winners != outcome.winners for other in _other_orders(order)
         )
     return outcome
+
+
+def first_choices(raw_ballots: list, candidates: list[str],
+                  rules_version: int = CURRENT_RULES) -> dict[str, Fraction]:
+    """Votes of each option in the first round of irv and two_round. Unlike a simple count of
+    first choices, this leaves out the ballots that these methods can't use (issue #196)."""
+    if not raw_ballots:
+        return dict.fromkeys(candidates, Fraction())
+    wballots, names = _prepare("ranking", raw_ballots, sorted(candidates))
+    rule = _PLUR({"rules": rules_version})(wballots, candidates=set(names))
+    return {names[alias]: Fraction(votes) for alias, votes in rule.gross_scores_.items()}
 
 
 # Extra rules that can be derived from *ranked* ballots in "compare" mode

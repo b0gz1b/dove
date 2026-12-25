@@ -157,8 +157,9 @@ async def main():
     first_choice_chart = next(
         field for field in ranking_results.fields if field.name.startswith("First choices")
     )
-    assert "Nashville" in first_choice_chart.value and "1.5 / 2 (75%)" in first_choice_chart.value
-    assert "Memphis" in first_choice_chart.value and "0.5 / 2 (25%)" in first_choice_chart.value
+    # This poll has rules version 0, in which a ballot with a tie for first counts for no option.
+    assert "Nashville" in first_choice_chart.value and "1 / 2 (50%)" in first_choice_chart.value
+    assert "Memphis" in first_choice_chart.value and "0 / 2 (0%)" in first_choice_chart.value
 
     # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
@@ -531,6 +532,7 @@ async def main():
             if "ballots)" in field.name
             or "better)" in field.name
             or "Average grade" in field.name
+            or "Median grade" in field.name
         ]
         assert len(chart_fields) == 1, [field.name for field in result_embed.fields]
         assert all(candidate in chart_fields[0].value for candidate in x.candidates)
