@@ -2094,7 +2094,7 @@ def test_creator_is_told_which_permissions_the_bot_lacks(tmp_path, monkeypatch, 
     store = Store(str(tmp_path / "elections.json"))
     monkeypatch.setattr(bot, "store", store)
     interaction = _interaction(99)
-    interaction.original_response = AsyncMock(return_value=SimpleNamespace(id=5))
+    interaction.response.send_message.return_value = SimpleNamespace(message_id=5)
     interaction.app_permissions = discord.Permissions.all()
     interaction.app_permissions.read_message_history = granted
 
