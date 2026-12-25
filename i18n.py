@@ -2,6 +2,8 @@
 
 import re
 
+import voting as v
+
 
 _FR = {
     "No options yet.": "Aucune option pour l'instant.",
@@ -280,6 +282,7 @@ _FR = {
     "{giver} can give you their proxy again in this poll.": "{giver} peut de nouveau vous donner sa procuration dans ce sondage.",
     "Who can vote": "Qui peut voter",
     "The reminder must come after voting opens and before it closes.": "Le rappel doit arriver après l'ouverture du vote et avant sa clôture.",
+    "A reminder needs a duration, so that voting has a closing time. Set `duration_minutes`.": "Un rappel nécessite une durée, pour que le vote ait une heure de clôture. Définissez `duration_minutes`.",
     "Once voting is open, only the closing time and reminder can change.": "Une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.",
     "Poll updated.": "Sondage modifié.",
     "Voting in **{title}** closes {time}.": "Le vote pour **{title}** se termine {time}.",
@@ -315,6 +318,12 @@ def ballot_error(error: Exception, language: str) -> str:
     text = str(error)
     if text in _FR:
         return _FR[text]
+    unused = re.match(r"^`(.+?)` only applies to these methods: (.+)\. Remove it, or choose one of them\.$", text)
+    if unused:
+        methods = unused[2]
+        for spec in v.RULES.values():
+            methods = methods.replace(spec.label, spec.label_fr)
+        return f"`{unused[1]}` ne s'applique qu'à ces méthodes : {methods}. Retirez ce paramètre ou choisissez l'une d'elles."
     patterns = (
         (r"^There is no option \*\*(.+?)\*\* \(choose from 1 to (.+?)\)\.$", r"Il n'y a pas d'option **\1** (choisissez de 1 à \2)."),
         (r"^“(.+?)” is ambiguous: (.+?)\.$", r"« \1 » est ambiguë : \2."),

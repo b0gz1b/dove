@@ -2327,7 +2327,7 @@ async def create(
     open_submissions: bool = False,
     k: app_commands.Range[int, 1, 24] | None = None,
     points: str | None = None,
-    max_grade: app_commands.Range[int, 1, 100] = 10,
+    max_grade: app_commands.Range[int, 1, 100] | None = None,
     duration_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
     public_ballots: bool = False,
     dummy: bool = False,

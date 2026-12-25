@@ -172,7 +172,7 @@ async def main():
         True,
         2,
         None,
-        10,
+        None,
         10,
         False,
     )
@@ -741,7 +741,7 @@ async def main():
     await B.create.callback(
         creator, "Prefilled alternatives",
         B.app_commands.Choice(name="Plurality", value="plurality"),
-        "Keep current policy, Build a park", True, None, None, 10, None, False)
+        "Keep current policy, Build a park", True, None, None, None, None, False)
     combined = B.store.get(combined_id)
     assert combined.status == "submitting"
     assert combined.candidates == ["Keep current policy", "Build a park"]

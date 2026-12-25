@@ -676,9 +676,9 @@ def compare_rankings(raw_ballots: list, candidates: list[str],
 FORBIDDEN_CHARS = set(">=~:;,")
 
 
-def parse_candidates(text: str) -> list[str]:
+def parse_candidates(text: str, minimum: int = 2) -> list[str]:
     names = [n.strip() for n in text.split(",") if n.strip()]
-    if not 2 <= len(names) <= 25:
+    if not minimum <= len(names) <= 25:
         raise BallotError("Give between 2 and 25 options, separated by commas.")
     result, seen = [], set()
     for raw in names:
