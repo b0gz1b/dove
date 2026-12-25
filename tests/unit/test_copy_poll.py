@@ -300,3 +300,16 @@ def test_copy_in_french(store):
 
     assert (form.title, form.title_field.label) == ("Copier ce sondage", "Titre")
     assert json.dumps(form.to_dict())
+
+
+@pytest.mark.parametrize("settings, expected", [
+    ({"manual_start": True}, (False, True)),
+    ({"start_at": "2100-01-01 10:00 +00:00"}, (False, True)),
+    ({"open_submissions": True}, (True, False)),
+    ({}, (False, False)),
+])
+def test_a_copy_of_a_cancelled_poll_opens_only_if_it_had(store, settings, expected):
+    source = _poll(store, **settings)
+    source.status = "cancelled"
+    copied = services.copy_poll(source)[0]
+    assert (copied["open_submissions"], copied["manual_start"]) == expected

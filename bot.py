@@ -4295,7 +4295,7 @@ def _not_copied_text(guild_id: int | None, what: str) -> str:
 def _create_refusal(interaction: discord.Interaction) -> str | None:
     """Say why the person may not use `/election create` here, as far as the bot can know.
 
-    Discord doesn't tell bots which commands a server's Integrations settings let someone use.
+    A server's Integrations settings aren't read: they restrict this command separately.
     """
     permissions = interaction.permissions
     channel = interaction.channel

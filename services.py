@@ -251,6 +251,11 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
     )))
     collecting = election.status in ("submitting", "nominating") or bool(
         election.option_submissions or election.option_submitters or election.candidate_users
+        or "pending_max_grade" in saved  # cancelled while it collected options
+    )
+    # Voting never opened in a cancelled poll that still has this setting.
+    draft = election.status == "draft" or (
+        election.status == "cancelled" and "duration_minutes" in saved
     )
     names = [name for name in election.candidates if v.name_key(name) not in suggested]
     missing = ["suggestions"] if len(names) < len(election.candidates) else []
@@ -289,7 +294,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
         "public_ballots": election.public_ballots,
         "dummy": election.dummy,
         "start_at": None,
-        "manual_start": election.status == "draft" and not collecting,
+        "manual_start": draft and not collecting,
         "max_suggestions": election.max_suggestions,
         "eligible_role_id": election.eligible_role_id,
         "reminder_minutes": reminder,
