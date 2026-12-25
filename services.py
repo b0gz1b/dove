@@ -1095,14 +1095,29 @@ def unfinished_polls_of(election_store: Store, user_id: str) -> list[Election]:
     return [
         e
         for e in election_store.elections.values()
-        if (accepts_votes(e) or is_not_started(e))
-        and (
-            user_id in e.ballots
-            or user_id in e.procurations
-            or user_id in e.procurations.values()
-            or any(item.user_id == user_id for item in e.pending_options)
-        )
+        if (accepts_votes(e) or is_not_started(e)) and _takes_part(e, user_id)
     ]
+
+
+def closing_polls_of(election_store: Store, user_id: str) -> list[Election]:
+    """Return the polls with someone's data whose time is up, but that aren't closed yet.
+
+    They can neither be withdrawn from nor erased until the bot closes them, seconds later.
+    """
+    return [
+        e
+        for e in election_store.elections.values()
+        if e.status == "open" and not accepts_votes(e) and _takes_part(e, user_id)
+    ]
+
+
+def _takes_part(election: Election, user_id: str) -> bool:
+    return (
+        user_id in election.ballots
+        or user_id in election.procurations
+        or user_id in election.procurations.values()
+        or any(item.user_id == user_id for item in election.pending_options)
+    )
 
 
 @dataclass

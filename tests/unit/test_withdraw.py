@@ -44,8 +44,11 @@ def _poll(store, **fields):
 def _interaction(user_id):
     interaction = MagicMock()
     interaction.guild_id = 1
-    interaction.user = SimpleNamespace(id=user_id, display_name=f"User {user_id}", roles=[])
+    interaction.user = SimpleNamespace(id=user_id, display_name="Nickname elsewhere", global_name=f"User {user_id}",
+                                       name="user", roles=[])
     interaction.permissions = SimpleNamespace(manage_guild=False)
+    member = interaction.client.get_guild.return_value.get_member.return_value
+    member.display_name = f"User {user_id}"  # on the poll's server
     interaction.response.send_message = AsyncMock()
     interaction.response.defer = AsyncMock()
     interaction.edit_original_response = AsyncMock()
@@ -348,6 +351,7 @@ def test_erase_and_withdraw(store):
     assert [item.user_id for item in _saved(store, suggestions).pending_options] == ["6"]
     assert "5" not in _saved(store, closed).ballots
     told = {call.args[2]: call.args[3] for call in bot._send_dm.await_args_list}
+    assert all("User 5" in text for text in told.values())  # the name on the poll's server
     assert "took back their proxy" in told["6"] and "declined your proxy" in told["7"]
     assert len(told) == 2
 
@@ -372,6 +376,53 @@ def test_failed_withdrawal_by_erase_changes_nothing(store, monkeypatch):
     assert [item.id for item in suggestions.pending_options] == [1, 2]
     assert [item.id for item in _saved(store, suggestions).pending_options] == [1, 2]
     bot._send_dm.assert_not_awaited()
+
+
+def test_a_poll_past_its_time_but_not_closed_is_mentioned(store):
+    election = _open_poll(store)
+    view = _erase(5)[1]
+    election.closes_at = time.time() - 1
+    assert "closing right now" in _click(view, 0)
+    assert "closing right now" in _click(_erase(5)[1], 0)
+    election.status = "closed"
+    assert "closing right now" not in _click(_erase(5)[1], 0)
+
+
+def test_a_poll_that_closes_during_the_withdrawal_is_erased(store, monkeypatch):
+    closing = _open_poll(store)
+    _open_poll(store)
+    view = _erase(5)[1]
+    settled = bot._saves_settled
+
+    async def close_meanwhile():
+        closing.status = "closed"
+        await settled()
+
+    monkeypatch.setattr(bot, "_saves_settled", close_meanwhile)
+    _click(view, 1)
+    assert "5" not in closing.ballots and len(closing.ballots) == 2
+
+
+def test_a_suggestion_withdrawn_meanwhile_does_not_stop_a_bulk_rejection(store, monkeypatch):
+    election = _suggestions(store)
+    review = bot._apply_option_review
+
+    async def withdrawn_first(interaction, e, number, *, accept):
+        if number == 1:
+            services.withdraw_suggestion(e, "5", 1)
+        return await review(interaction, e, number, accept=accept)
+
+    monkeypatch.setattr(bot, "_apply_option_review", withdrawn_first)
+    manager = _interaction(99)
+    _message(manager)
+    asyncio.run(bot.reject_option.callback(manager, election.id, everything=True))
+    assert not election.pending_options
+    assert "**Delta** rejected" in manager.followup.send.await_args.args[0]
+
+
+def test_an_expired_answer_keeps_the_ballot_shown(store):
+    election = _poll(store, ballots={"5": "Alpha"})
+    assert bot.WithdrawBallotView(election).expire() == {"view": None}
 
 
 def test_erase_and_withdraw_twice_at_once(store):

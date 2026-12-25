@@ -2816,6 +2816,9 @@ class WithdrawBallotView(_Menu):
         button.callback = self.on_withdraw
         self.add_item(button)
 
+    def expire(self) -> dict:
+        return {"view": None}  # the ballot shown above stays
+
     async def on_withdraw(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
         if e is None:
@@ -4680,15 +4683,20 @@ async def reject_option(
             for item in e.pending_options
             if everything or item.user_id == str(member.id)
         ]
-    rejected = []
+    rejected, error = [], None
     for number in numbers:
         proposal, error = await _apply_option_review(interaction, e, number, accept=False)
-        if error:
-            return await interaction.followup.send(error, ephemeral=True)
-        rejected.append(proposal)
+        if not error:
+            rejected.append(proposal)
+        elif submission_id is None and all(item.id != number for item in e.pending_options):
+            error = None  # withdrawn by its author or reviewed by someone else meanwhile
+        else:
+            break
     for proposal in rejected:
         await _update_submission_message(interaction.client, e, proposal)
-    if not rejected:
+    if error:
+        text = error
+    elif not rejected:
         text = _t(e.guild_id, "No suggestions are waiting for approval.")
     elif len(rejected) == 1:
         text = _t(e.guild_id, "**{option}** rejected.", option=_md(rejected[0].name))
@@ -5909,6 +5917,16 @@ async def privacy_erase(interaction: discord.Interaction):
     guild_id = interaction.guild_id
 
     async def action(click: discord.Interaction) -> str:
+        text = await erase(click)
+        if services.closing_polls_of(store, str(click.user.id)):
+            text += "\n" + _t(
+                guild_id,
+                "Some polls are closing right now and still contain your data. Use "
+                "`/privacy erase` again in a minute.",
+            )
+        return text
+
+    async def erase(click: discord.Interaction) -> str:
         await _saves_settled()
         changed = services.erase_member(store, str(click.user.id))
         try:
@@ -5931,8 +5949,9 @@ async def privacy_erase(interaction: discord.Interaction):
         )
 
     async def withdraw(click: discord.Interaction) -> str:
-        text = await action(click)
-        return "\n".join([text, *await _withdraw_from_unfinished(click, guild_id)])
+        # First, so that a poll that closes meanwhile is then erased with the finished ones.
+        withdrawn = await _withdraw_from_unfinished(click, guild_id)
+        return "\n".join([await action(click), *withdrawn])
 
     text = _t(
         guild_id,
@@ -6041,7 +6060,13 @@ async def _tell_of_withdrawal(
     """Tell the other side of the proxies removed. Return those who couldn't be told."""
     e = withdrawal.election
     names = {"title": _md(e.title)}
-    name = _md(interaction.user.display_name)
+    guild = interaction.client.get_guild(e.guild_id)
+    user = interaction.user
+    # Their name on the poll's server: a nickname from another one may be private.
+    name = await _display_name(guild, str(user.id), timeout=MEMBER_TIMEOUT)
+    if name == str(user.id):
+        name = user.global_name or user.name
+    name = _md(name)
     messages = []
     if withdrawal.holder is not None:
         messages.append(
@@ -6069,7 +6094,6 @@ async def _tell_of_withdrawal(
                 ),
             )
         )
-    guild = interaction.client.get_guild(e.guild_id)
     untold = []
     for other, text in messages:
         if not await _member_can_see(guild, e, other) or not await _send_dm(
