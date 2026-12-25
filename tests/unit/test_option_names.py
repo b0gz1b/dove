@@ -86,7 +86,7 @@ def test_checks_apply_to_the_cleaned_name():
     with pytest.raises(v.BallotError, match="purely numeric"):
         v.parse_candidate_name("12\u200b")
     with pytest.raises(v.BallotError, match="ranking"):
-        v.parse_candidate_name("Tea\u037e")  # NFC turns this Greek mark into ";"
+        v.parse_candidates("Tea\u037e,Other")  # NFC turns this Greek mark into ";"
 
 
 @pytest.mark.parametrize(

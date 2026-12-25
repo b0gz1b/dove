@@ -41,7 +41,7 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 
 ## Utilisation
 
-Créez un sondage avec `/election create` : indiquez un titre, une méthode et 2 à 25 options séparées par des virgules. Avec `open_submissions`, vous pouvez commencer avec une seule option ou aucune. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
+Créez un sondage avec `/election create` : indiquez un titre et une méthode, puis saisissez 2 à 25 options, une par ligne, dans le formulaire qui s'ouvre. Vous pouvez aussi les donner dans `candidates`, séparées par des virgules. Dans le formulaire et dans les propositions, les noms peuvent contenir des virgules, des points-virgules et des deux-points, par exemple `Dune : deuxième partie`, mais ni `>`, ni `=`, ni `~` ; `candidates` refuse tous ces caractères. Quand un nom contient une virgule ou un point-virgule, les votants saisissent une note par ligne. Avec `open_submissions`, vous pouvez commencer avec une seule option ou aucune. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
 
 Réglages facultatifs de `/election create` :
 

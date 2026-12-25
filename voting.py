@@ -444,7 +444,7 @@ def name_key(text: str) -> str:
 
 
 # The number a name starts with: "2 €" and "2nd" start with 2, "20 km" and "2.5 km" don't
-_LEADING_NUMBER = re.compile(r"(\d+)(?![.'’٫]?\d)")
+_LEADING_NUMBER = re.compile(r"(\d+)(?![.,'’٫]?\d)")
 
 
 def _numbered_names(number: int, candidates: list[str]) -> list[str]:
@@ -459,6 +459,14 @@ def _numbered_names(number: int, candidates: list[str]) -> list[str]:
         if name != target and start and int(start.group(1)) == number:
             others.append(name)
     return [target, *others] if others else []
+
+
+# Names can contain them, except when typed in `candidates`, which separates options with commas
+LIST_SEPARATORS = set(",;")
+
+
+def has_list_separator(names: list[str]) -> bool:
+    return any(LIST_SEPARATORS & set(name) for name in names)
 
 
 def ballot_reference(candidate: str, candidates: list[str]) -> str:
@@ -484,7 +492,10 @@ def _quote(text: str) -> str:
 def _quote_all(names: list[str]) -> str:
     """List names in a BallotError, leaving out the last ones if a message can't hold them."""
     shown, length = [], 0
+    marks = has_list_separator(names)  # otherwise, nobody could tell where a name ends
     for name in map(_quote, names):
+        if marks:
+            name = f"“{name}”"
         length += len(name) + 2
         if length > 1000:
             return ", ".join(shown) + ", …"
@@ -574,16 +585,35 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
 
 
 def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, int]:
-    """One 'name: grade' per line (or comma-separated). Every candidate must be graded."""
+    """One 'name: grade' per line (or comma-separated). Every candidate must be graded.
+
+    When a name contains a comma or a semicolon, only line breaks separate the grades.
+    """
     grades: dict[str, int] = {}
-    for part in re.split(r"[\n,;]+", text):
+    one_per_line = has_list_separator(candidates)
+    keys = {name_key(c) for c in candidates}
+    for part in re.split(r"\n" if one_per_line else r"[\n,;]+", text):
         part = part.strip()
+        if one_per_line:
+            part = part.rstrip(",; ")
         if not part:
             continue
+        unreadable = BallotError(
+            f"Couldn't read “{_quote(part)}”. Write one `name: grade` per line, because some option names "
+            "contain commas or semicolons."
+            if one_per_line
+            else f"Couldn't read “{_quote(part)}”. Use `name: grade`."
+        )
         m = re.match(r"^(.*?)\s*[:=]\s*(-?\d+)\s*$", part)
-        if not m:
-            raise BallotError(f"Couldn't read “{_quote(part)}”. Use `name: grade`.")
-        c = _resolve(m.group(1), candidates)
+        # A whole name such as "Dune: 2" is an option without a grade, not "Dune" graded 2.
+        if not m or (name_key(part) in keys and name_key(m.group(1)) not in keys):
+            raise unreadable
+        try:
+            c = _resolve(m.group(1), candidates)
+        except BallotError:
+            if one_per_line and re.search(r"[:=]\s*-?\d+\s*[,;]", m.group(1)):
+                raise unreadable from None  # several grades on one line
+            raise
         g = int(m.group(2))
         if not 0 <= g <= max_grade:
             raise BallotError(f"Grade for **{_quote(c)}** must be between 0 and {max_grade}.")
@@ -1008,16 +1038,32 @@ def compare_rankings(raw_ballots: list, candidates: list[str],
 # ----------------------------------------------------------------------------
 # Candidate list validation (used when creating an election)
 # ----------------------------------------------------------------------------
-FORBIDDEN_CHARS = set(">=~:;,")
+FORBIDDEN_CHARS = set(">=~")  # rankings use them
+# `candidates` also refuses these: it separates options with commas
+SETTING_FORBIDDEN_CHARS = FORBIDDEN_CHARS | set(":;,")
 
 
 def parse_candidates(text: str, minimum: int = 2) -> list[str]:
+    """Read the `candidates` setting: options separated by commas."""
     names = [n.strip() for n in text.split(",") if n.strip()]
     if not minimum <= len(names) <= 25:
         raise BallotError("Give between 2 and 25 options, separated by commas.")
+    # A poll that collects options (minimum 0) has no form to suggest.
+    return _unique_names(names, lambda name: _parse_setting_name(name, form_hint=minimum > 0))
+
+
+def parse_option_lines(text: str) -> list[str]:
+    """Read options typed one per line, where commas, semicolons and colons are allowed."""
+    names = [line.strip() for line in text.splitlines() if line.strip()]
+    if not 2 <= len(names) <= 25:
+        raise BallotError("Give between 2 and 25 options, one per line.")
+    return _unique_names(names, parse_candidate_name)
+
+
+def _unique_names(names: list[str], parse: Callable[[str], str]) -> list[str]:
     result, seen = [], set()
     for raw in names:
-        name = parse_candidate_name(raw)
+        name = parse(raw)
         if name_key(name) in seen:
             raise BallotError(f"**{_quote(name)}** is listed twice.")
         seen.add(name_key(name))
@@ -1025,8 +1071,7 @@ def parse_candidates(text: str, minimum: int = 2) -> list[str]:
     return result
 
 
-def parse_candidate_name(name: str) -> str:
-    """Validate one candidate name using the same rules as poll creation."""
+def _check_name(name: str) -> str:
     n = clean_name(name)
     if not n:
         raise BallotError("An option has no name.")
@@ -1035,8 +1080,28 @@ def parse_candidate_name(name: str) -> str:
     if n.isdecimal():
         raise BallotError(f"“{_quote(n)}”: option names can't be purely numeric "
                           "(numbers are used as shortcuts when voting).")
+    return n
+
+
+def parse_candidate_name(name: str) -> str:
+    """Validate one option name typed on its own line or suggested by a member."""
+    n = _check_name(name)
     bad = FORBIDDEN_CHARS & set(n)
     if bad:
         raise BallotError(f"“{_quote(n)}” contains a character used for ranking ({' '.join(sorted(bad))}). "
-                          "Options can't contain `> = ~ : ; ,`.")
+                          "Options can't contain `> = ~`.")
+    return n
+
+
+def _parse_setting_name(name: str, *, form_hint: bool) -> str:
+    """Validate one name of the `candidates` setting."""
+    n = _check_name(name)
+    bad = SETTING_FORBIDDEN_CHARS & set(n)
+    if bad:
+        raise BallotError(
+            f"“{_quote(n)}” contains a character used for ranking ({' '.join(sorted(bad))}). "
+            "Options can't contain `> = ~ : ; ,`."
+            + (" For names with `: ; ,`, leave `candidates` out and type one option per line."
+               if form_hint and not bad & FORBIDDEN_CHARS else "")
+        )
     return n

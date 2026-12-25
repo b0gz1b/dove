@@ -1487,7 +1487,13 @@ class GradesModal(_Form):
         colon = _t(e.guild_id, ": ")
         lines = [f"{c}{colon}{current[c] if current and c in current else ''}" for c in e.candidates]
         self.field = discord.ui.TextInput(
-            label=_t(e.guild_id, "Grade each option from 0 to {grade}", grade=mg),
+            label=_t(
+                e.guild_id,
+                "One per line, grades 0 to {grade}"
+                if v.has_list_separator(e.candidates)
+                else "Grade each option from 0 to {grade}",
+                grade=mg,
+            ),
             style=discord.TextStyle.paragraph,
             default="\n".join(lines) if text is None else text,
             required=True,
@@ -2904,7 +2910,7 @@ RULE_CHOICES = _localized_rule_choices()
 @app_commands.describe(
     title="What are people voting on? / Sujet du vote",
     rule="Voting method / Méthode de vote",
-    candidates="Options, separated by commas / Options séparées par des virgules",
+    candidates="Comma-separated, or empty to type one per line / Virgules, ou vide : une par ligne",
     open_submissions="Let members suggest options / Laisser les membres proposer des options",
     k="[k-Approval only] number of top choices / [Approbation k] nombre de choix",
     points="[Positional only] points per rank, e.g. 5,3,1 / Points par rang",
@@ -2937,33 +2943,145 @@ async def create(
     eligible_role: discord.Role | None = None,
     reminder_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
 ):
+    poll = {
+        "title": title,
+        "rule_key": rule.value,
+        "open_submissions": open_submissions,
+        "k": k,
+        "points": points,
+        "max_grade": max_grade,
+        "duration_minutes": duration_minutes,
+        "public_ballots": public_ballots,
+        "dummy": dummy,
+        "start_at": start_at,
+        "manual_start": manual_start,
+        "max_suggestions": max_suggestions,
+        "eligible_role_id": eligible_role.id if eligible_role else None,
+        "reminder_minutes": reminder_minutes,
+    }
+    if candidates or open_submissions:
+        refusal = await _create_poll(interaction, candidates=candidates, **poll)
+    else:
+        # A form can only be the first answer: refuse now rather than after the typing.
+        refusal = _settings_refusal(interaction, poll)
+        if not refusal:
+            return await interaction.response.send_modal(
+                OptionsForm(interaction.guild_id, functools.partial(_submit_options, poll=poll))
+            )
+    if refusal:
+        await interaction.response.send_message(refusal, ephemeral=True)
+
+
+def _refusal_text(guild_id: int | None, error: v.BallotError) -> str:
+    return i18n.ballot_error(error, i18n.language_for(store, guild_id))
+
+
+def _settings_refusal(interaction: discord.Interaction, poll: dict) -> str | None:
+    """Explain what is wrong with the settings of a poll whose options aren't typed yet."""
+    role_id = poll["eligible_role_id"]
+    # The role can be deleted while the options are being typed.
+    if role_id is not None and interaction.guild.get_role(role_id) is None:
+        return _t(
+            interaction.guild_id,
+            "The role chosen for this poll no longer exists. Use `/election create` again.",
+        )
+    try:
+        services.check_settings_before_options(**{
+            name: poll[name]
+            for name in ("rule_key", "k", "points", "max_grade", "duration_minutes", "start_at",
+                         "manual_start", "reminder_minutes")
+        })
+    except v.BallotError as err:
+        return _refusal_text(interaction.guild_id, err)
+    return None
+
+
+class OptionsForm(_Form):
+    """Options typed one per line. `submit` receives the interaction and the text."""
+
+    def __init__(self, guild_id: int | None, submit, text: str = ""):
+        super().__init__(title=_t(guild_id, "New poll")[:45])
+        self.submit = submit
+        self.field = discord.ui.TextInput(
+            label=_t(guild_id, "Options, one per line")[:45],
+            style=discord.TextStyle.paragraph,
+            default=text,
+            required=True,
+            max_length=4000,
+        )
+        self.add_item(self.field)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.submit(interaction, self.field.value)
+
+
+class RetryOptionsView(_Menu):
+    """Reopen a refused form with what was typed."""
+
+    def __init__(self, guild_id: int | None, submit, text: str):
+        super().__init__(guild_id)
+        self.submit = submit
+        self.text = text
+        button = discord.ui.Button(
+            label=_t(guild_id, "Edit the options"), style=discord.ButtonStyle.primary
+        )
+        button.callback = self.on_edit
+        self.add_item(button)
+
+    async def on_edit(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(
+            OptionsForm(self.guild_id, self.on_resubmit, self.text)
+        )
+
+    async def on_resubmit(self, interaction: discord.Interaction, text: str):
+        await self.submit(interaction, text)
+        # The answer has its own button if the options were refused again.
+        self.stop()
+        if self.edit_message is not None:
+            try:
+                await self.edit_message(view=None)
+            except DISCORD_ERRORS as exc:
+                log.info("Couldn't remove the button of a refused form: %s", exc)
+
+
+async def _submit_options(interaction: discord.Interaction, text: str, *, poll: dict):
+    """Create the poll described by `poll` with the options typed in a form."""
+    refusal = _settings_refusal(interaction, poll)
+    if refusal:
+        # The command has to be used again: give back what was typed.
+        reply = f"{refusal}\n```\n{text}\n```"
+        if len(reply) <= 2000 and "```" not in text:
+            return await interaction.response.send_message(reply, ephemeral=True)
+        return await interaction.response.send_message(
+            refusal,
+            file=discord.File(io.BytesIO(text.encode()), "options.txt"),
+            ephemeral=True,
+        )
+    refusal = await _create_poll(interaction, option_lines=text, **poll)
+    if refusal:
+        view = RetryOptionsView(
+            interaction.guild_id, functools.partial(_submit_options, poll=poll), text
+        )
+        await interaction.response.send_message(
+            refusal, view=view.sent_by(interaction), ephemeral=True
+        )
+
+
+async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
+    """Create a poll and post it as the answer. `poll` is given to `services.create_election`.
+
+    If it is refused, nothing is sent: return the reason.
+    """
     try:
         e = await services.create_election(
             store,
             guild_id=interaction.guild_id,
             channel_id=interaction.channel_id,
             creator_id=interaction.user.id,
-            title=title,
-            rule_key=rule.value,
-            candidates=candidates,
-            open_submissions=open_submissions,
-            k=k,
-            points=points,
-            max_grade=max_grade,
-            duration_minutes=duration_minutes,
-            public_ballots=public_ballots,
-            dummy=dummy,
-            start_at=start_at,
-            manual_start=manual_start,
-            max_suggestions=max_suggestions,
-            eligible_role_id=eligible_role.id if eligible_role else None,
-            reminder_minutes=reminder_minutes,
+            **poll,
         )
     except v.BallotError as err:
-        return await interaction.response.send_message(
-            i18n.ballot_error(err, i18n.language_for(store, interaction.guild_id)),
-            ephemeral=True,
-        )
+        return _refusal_text(interaction.guild_id, err)
 
     try:
         response = await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))

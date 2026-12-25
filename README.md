@@ -41,7 +41,7 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 
 ## Usage
 
-Create a poll with `/election create`: give a title, a method and 2 to 25 options separated by commas. With `open_submissions`, you can start with one option or none. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
+Create a poll with `/election create`: give a title and a method, then type 2 to 25 options, one per line, in the form that opens. You can also list them in `candidates`, separated by commas. In the form and in suggestions, names can contain commas, semicolons and colons, such as `Dune: Part Two`, but not `>`, `=` or `~`; `candidates` refuses all of these. When a name contains a comma or a semicolon, voters type one grade per line. With `open_submissions`, you can start with one option or none. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
 
 Optional settings of `/election create`:
 
