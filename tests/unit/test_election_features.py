@@ -2500,10 +2500,10 @@ def test_poll_numbers_are_suggested_only_when_usable_and_visible(tmp_path, monke
         choices = asyncio.run(command._params[parameter].autocomplete(interaction, current))
         return [(choice.name, choice.value) for choice in choices]
 
-    assert suggested(bot.close) == [("#1 Lunch", 1)]
-    assert suggested(bot.results) == [("#2 Dinner", 2)]
-    assert suggested(bot.proxy) == [("#4 Other creator", 4), ("#1 Lunch", 1)]
-    assert suggested(bot.option_info, "din") == [("#2 Dinner", 2)]
+    assert suggested(bot.close) == [("#1 · open · Lunch", 1)]
+    assert suggested(bot.results) == [("#2 · closed · Dinner", 2)]
+    assert suggested(bot.proxy) == [("#4 · open · Other creator", 4), ("#1 · open · Lunch", 1)]
+    assert suggested(bot.option_info, "din") == [("#2 · closed · Dinner", 2)]
     assert suggested(bot.option_info, "", "option_number", election_id=1) == [
         ("1. Alpha", 1), ("2. Beta", 2),
     ]

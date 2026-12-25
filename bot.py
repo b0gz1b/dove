@@ -90,6 +90,20 @@ def _rule_blurb(spec: v.RuleSpec, guild_id: int | None) -> str:
     return spec.blurb_fr if i18n.language_for(store, guild_id) == "fr" else spec.blurb
 
 
+def _state_label(e: Election) -> str:
+    """Name a poll's state in words, in the server's language."""
+    collecting = _t(e.guild_id, "collecting options")
+    return {
+        "submitting": collecting,
+        "nominating": collecting,
+        "draft": _t(e.guild_id, "draft"),
+        "scheduled": _t(e.guild_id, "scheduled"),
+        "open": _t(e.guild_id, "open"),
+        "closed": _t(e.guild_id, "closed"),
+        "cancelled": _t(e.guild_id, "cancelled"),
+    }[e.status]
+
+
 # ============================================================================
 # Embeds
 # ============================================================================
@@ -2354,7 +2368,8 @@ def _polls(*statuses: str, managed: bool = False):
     async def autocomplete(interaction: discord.Interaction, current):
         return _match_choices(
             [
-                (f"#{e.id} {e.title}", e.id)
+                # The state comes first: long names are cut at the end.
+                (f"#{e.id} · {_state_label(e)} · {e.title}", e.id)
                 for e in store.in_guild(interaction.guild_id)
                 if (not statuses or e.status in statuses)
                 and (not managed or can_manage(interaction, e))
@@ -3310,7 +3325,7 @@ async def list_(interaction: discord.Interaction):
         "cancelled": "⚫",
     }
     lines = [
-        f"{icon[e.status]} **#{e.id}** {_md(e.title[:60])} · {_rule_label(v.RULES[e.rule_key], e.guild_id)} · "
+        f"{icon[e.status]} **#{e.id}** {_md(e.title[:60])} · {_state_label(e)} · {_rule_label(v.RULES[e.rule_key], e.guild_id)} · "
         f"{len(effective_ballots(e))} {_t(e.guild_id, 'Ballots').lower()}"
         for e in items
     ]

@@ -290,6 +290,12 @@ _FR = {
     "Erase my data": "Effacer mes données",
     "Your data was erased from {count} finished polls.": "Vos données ont été effacées de {count} sondages terminés.",
     "Erase your identity from every finished poll, on all servers? Your ballots stay without your name, so results don't change, and you lose control of the polls you created. Polls that aren't finished and messages already posted are not affected. This can't be undone.": "Effacer votre identité de tous les sondages terminés, sur tous les serveurs ? Vos bulletins restent, sans votre nom, pour ne pas changer les résultats, et vous ne pourrez plus gérer les sondages que vous avez créés. Les sondages non terminés et les messages déjà publiés ne sont pas concernés. C'est irréversible.",
+    "collecting options": "collecte des options",
+    "draft": "brouillon",
+    "scheduled": "programmé",
+    "open": "ouvert",
+    "closed": "clôturé",
+    "cancelled": "annulé",
 }
 
 
