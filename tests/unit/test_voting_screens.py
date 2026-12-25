@@ -176,9 +176,144 @@ def test_confirmation_in_a_test_poll_says_that_voting_again_adds_a_ballot(
     assert reply.endswith("\nVote again to add another ballot.")
 
 
+# Per form: the ballot kind, a text that can't be read, and the same text corrected.
+TYPED = {
+    "ranking": ("ranking", "Gamma > Betta", "Gamma > Beta"),
+    "grades": ("grades", "Alpha: 1\nBetta: 2\nGamma: 3", "Alpha: 1\nBeta: 2\nGamma: 3"),
+}
+
+
+async def _type(form, text, user_id=HOLDER):
+    interaction = _interaction(int(user_id))
+    form.field._value = text
+    await form.on_submit(interaction)
+    return interaction
+
+
+async def _press_correct(view, user_id=HOLDER):
+    interaction = _interaction(int(user_id))
+    interaction.response.send_modal = AsyncMock()
+    await view.children[0].callback(interaction)
+    return interaction
+
+
+async def _refused(election, owner, text):
+    """Submit a text that can't be read. Return the button offered with the error."""
+    if owner is None:
+        form_class = bot.GradesModal if election.ballot_kind == "grades" else bot.RankingModal
+        form = form_class(election, None)
+        election.procurations = {}
+    else:
+        menu, _ = await _open_menu(election)
+        form = await _choose(menu, owner)
+    answer = await _type(form, text)
+    view = answer.response.send_message.await_args.kwargs["view"]
+    assert [button.label for button in view.children] == ["Correct my ballot"]
+    assert view.edit_message is answer.edit_original_response
+    return view
+
+
+@pytest.mark.parametrize("owner", [None, VOTER])
+@pytest.mark.parametrize("name", TYPED)
+def test_refused_text_can_be_corrected(tmp_path, monkeypatch, caplog, name, owner):
+    kind, wrong, right = TYPED[name]
+    _, election = _setup(tmp_path, monkeypatch, kind, already_cast=False)
+
+    async def run():
+        view = await _refused(election, owner, wrong)
+        form = (await _press_correct(view)).response.send_modal.call_args.args[0]
+        assert form.field.default == wrong and form.ballot_owner == owner
+
+        # Wrong again: the new text replaces the old one, in the same message.
+        again = await _type(form, wrong + "x")
+        again.response.send_message.assert_not_awaited()
+        new = again.response.edit_message.await_args.kwargs["view"]
+        assert view.is_finished() and view.text is None and new.text == wrong + "x"
+
+        form = (await _press_correct(new)).response.send_modal.call_args.args[0]
+        assert form.field.default == wrong + "x"
+        done = await _type(form, right)
+        edit = done.response.edit_message.await_args.kwargs
+        saved = "Ballot saved." if owner is None else r"Ballot for Ana\_\*B\* saved."
+        assert edit["content"].startswith(saved) and edit["view"] is None
+        assert new.is_finished() and new.text is None and form.field.value == ""
+
+    with caplog.at_level("DEBUG"):
+        asyncio.run(run())
+
+    stored = (
+        election.ballots[HOLDER] if owner is None else election.proxy_ballots[HOLDER][VOTER]
+    )
+    assert stored
+    assert "Betta" not in caplog.text
+
+
+def test_expired_correction_button_forgets_the_text(tmp_path, monkeypatch):
+    _, election = _setup(tmp_path, monkeypatch, "ranking", already_cast=False)
+
+    async def run():
+        view = await _refused(election, None, "Betta")
+        form = (await _press_correct(view)).response.send_modal.call_args.args[0]
+        await view.on_timeout()
+        assert view.text is None and view.children[0].disabled
+        assert form.field.value == "" and form.field.default is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", ["closed", "revoked", "deleted"])
+def test_correction_is_refused_like_any_ballot(tmp_path, monkeypatch, change):
+    store, election = _setup(tmp_path, monkeypatch, "ranking", already_cast=False)
+
+    async def run():
+        view = await _refused(election, VOTER, "Betta")
+        if change == "closed":
+            election.status = "closed"
+        elif change == "revoked":
+            election.procurations = {}
+        else:
+            await store.delete(election)
+        return await _press_correct(view)
+
+    click = asyncio.run(run())
+
+    click.response.send_modal.assert_not_awaited()
+    assert click.response.send_message.await_args.args[0] == {
+        "closed": "This poll is closed.",
+        "revoked": "You no longer have this person's proxy.",
+        "deleted": "Poll not found.",
+    }[change]
+
+
+@pytest.mark.parametrize("form_class", FORMS)
+def test_forms_list_the_numbered_options_within_discords_limits(tmp_path, monkeypatch, form_class):
+    _, election = _setup(tmp_path, monkeypatch, "ranking", already_cast=False)
+    election.candidates = [f"{i:02}" + "_" * 58 for i in range(25)]
+
+    form = form_class(election, None)
+
+    listed, field = form.to_dict()["components"]
+    assert listed["type"] == 10 and len(listed["content"]) <= 4000
+    lines = listed["content"].split("\n")
+    assert len(lines) == 25 and lines[24] == "`25.` 24" + "\\_" * 58
+    assert field["components"][0]["custom_id"] == form.field.custom_id
+
+
+def test_overlong_grade_error_still_offers_to_correct(tmp_path, monkeypatch):
+    _, election = _setup(tmp_path, monkeypatch, "grades", already_cast=False)
+
+    async def run():
+        return await _type(bot.GradesModal(election, None), "a" * 3000)
+
+    call = asyncio.run(run()).response.send_message.await_args
+
+    assert len(call.args[0]) == 2000 and call.kwargs["view"].text == "a" * 3000
+
+
 def test_voting_screen_messages_are_translated():
     for text in (
         OWN_STILL_COUNTS,
+        "Correct my ballot",
         "Ballot saved. {ballot}\nVote again to add another ballot.",
         "For {name}: {title}",
         "Ballot for {name}. Pick one:",

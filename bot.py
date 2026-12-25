@@ -1208,8 +1208,100 @@ def _form_saved_text(e: Election, ballot, name: str | None) -> str:
     return _t(e.guild_id, "Ballot for {name} saved.\n{ballot}", name=_md(name), ballot=ballot)
 
 
+def _numbered_options(e: Election) -> discord.ui.TextDisplay:
+    """List the options in a form, which can cover the poll on a phone."""
+    lines = (f"`{i}.` {_md(c)}" for i, c in enumerate(e.candidates, 1))
+    return discord.ui.TextDisplay("\n".join(lines)[:4000])  # Discord's limit
+
+
+class CorrectView(_Menu):
+    """Under a refused ballot, a button to correct the typed text instead of starting over.
+
+    That text is a ballot: it is forgotten as soon as this menu is done.
+    """
+
+    def __init__(
+        self, e: Election, form: type, text: str, ballot_owner: str | None = None, menu=None
+    ):
+        super().__init__(e.guild_id)
+        self.election_id = e.id
+        self.form = form
+        self.text = text
+        self.ballot_owner = ballot_owner
+        self.menu = menu
+        self.opened = []  # forms showing the text
+        button = discord.ui.Button(
+            label=_t(e.guild_id, "Correct my ballot"), style=discord.ButtonStyle.primary
+        )
+        button.callback = self.on_correct
+        self.add_item(button)
+
+    async def on_correct(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        user_id = str(interaction.user.id)
+        refusal = None
+        if not services.accepts_votes(e):
+            refusal = _not_open_text(e)
+        elif self.ballot_owner is None:
+            if user_id in e.procurations:
+                refusal = _t(e.guild_id, "Take back your proxy before voting yourself.")
+        elif e.procurations.get(self.ballot_owner) != user_id:
+            refusal = _t(e.guild_id, "You no longer have this person's proxy.")
+        if refusal:
+            return await interaction.response.send_message(refusal, ephemeral=True)
+        form = self.form(
+            e, None, self.ballot_owner, self.menu, text=self.text, correcting=self
+        )
+        self.opened.append(form)
+        await interaction.response.send_modal(form)
+
+    def forget(self):
+        self.text = None
+        for form in self.opened:
+            form.field.default = None
+            form.field._value = None  # discord.py keeps a second copy
+        self.opened.clear()
+
+    def stop(self):
+        self.forget()
+        super().stop()
+
+    async def on_timeout(self):
+        self.forget()
+        await super().on_timeout()
+
+
+async def _answer_form(
+    interaction: discord.Interaction,
+    correcting: CorrectView | None,
+    content: str,
+    view: CorrectView | None = None,
+):
+    """Answer a ballot form. After a correction, replace the earlier error and its button."""
+    if view is not None:
+        view.sent_by(interaction)
+    if correcting is not None:
+        correcting.stop()
+        await interaction.response.edit_message(content=content, view=view)
+    elif view is not None:
+        await interaction.response.send_message(content, view=view, ephemeral=True)
+    else:
+        await interaction.response.send_message(content, ephemeral=True)
+
+
 class RankingModal(_Form):
-    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+    def __init__(
+        self,
+        e: Election,
+        current,
+        ballot_owner: str | None = None,
+        menu=None,
+        *,
+        text: str | None = None,
+        correcting: CorrectView | None = None,
+    ):
         name = _represented(ballot_owner, menu)
         super().__init__(
             title=_form_title(e, _t(e.guild_id, "Rank: {title}", title=e.title), name)
@@ -1217,7 +1309,11 @@ class RankingModal(_Form):
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         self.menu = menu
+        self.correcting = correcting
+        self.add_item(_numbered_options(e))
         default = describe_plain_ranking(current, e.candidates) if current else ""
+        if text is not None:
+            default = text
         self.field = discord.ui.TextInput(
             label=_t(e.guild_id, "Best to worst, = for ties")[:45],
             style=discord.TextStyle.paragraph,
@@ -1235,9 +1331,12 @@ class RankingModal(_Form):
         if e is None:
             return
         spec = v.RULES[e.rule_key]
+        typed = self.field.value
+        if self.correcting is not None:
+            self.correcting.text = typed  # keep the latest text, in case the save fails
         try:
             ranking = v.parse_ranking(
-                self.field.value, e.candidates, spec.strict_only, listed_only=e.rules_version >= 1
+                typed, e.candidates, spec.strict_only, listed_only=e.rules_version >= 1
             )
         except v.BallotError as err:
             error = i18n.ballot_error(err, i18n.language_for(store, e.guild_id))
@@ -1247,15 +1346,14 @@ class RankingModal(_Form):
                 error=error,
                 example=_example_ranking(e),
             )
+            view = CorrectView(e, type(self), typed, self.ballot_owner, self.menu)
             # With full names, the example may not fit in a message.
-            return await interaction.response.send_message(
-                text if len(text) <= 2000 else error[:2000], ephemeral=True
+            return await _answer_form(
+                interaction, self.correcting, text if len(text) <= 2000 else error[:2000], view
             )
         if await _save_ballot(interaction, e, ranking, self.ballot_owner):
             name = _represented(self.ballot_owner, self.menu)
-            await interaction.response.send_message(
-                _form_saved_text(e, ranking, name), ephemeral=True
-            )
+            await _answer_form(interaction, self.correcting, _form_saved_text(e, ranking, name))
             await _update_proxy_menu(self.ballot_owner, self.menu)
 
 
@@ -1264,7 +1362,16 @@ def _example_ranking(e: Election) -> str:
 
 
 class GradesModal(_Form):
-    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+    def __init__(
+        self,
+        e: Election,
+        current,
+        ballot_owner: str | None = None,
+        menu=None,
+        *,
+        text: str | None = None,
+        correcting: CorrectView | None = None,
+    ):
         mg = e.options.get("max_grade", 10)
         name = _represented(ballot_owner, menu)
         super().__init__(
@@ -1273,12 +1380,14 @@ class GradesModal(_Form):
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         self.menu = menu
+        self.correcting = correcting
+        self.add_item(_numbered_options(e))
         colon = _t(e.guild_id, ": ")
         lines = [f"{c}{colon}{current[c] if current and c in current else ''}" for c in e.candidates]
         self.field = discord.ui.TextInput(
             label=_t(e.guild_id, "Grade each option from 0 to {grade}", grade=mg),
             style=discord.TextStyle.paragraph,
-            default="\n".join(lines),
+            default="\n".join(lines) if text is None else text,
             required=True,
             max_length=4000,
         )
@@ -1288,17 +1397,19 @@ class GradesModal(_Form):
         e = await _poll_or_reply(interaction, self.election_id)
         if e is None:
             return
+        typed = self.field.value
+        if self.correcting is not None:
+            self.correcting.text = typed  # keep the latest text, in case the save fails
         try:
-            grades = v.parse_grades(self.field.value, e.candidates, e.options.get("max_grade", 10))
+            grades = v.parse_grades(typed, e.candidates, e.options.get("max_grade", 10))
         except v.BallotError as err:
-            return await interaction.response.send_message(
-                i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
-            )
+            error = i18n.ballot_error(err, i18n.language_for(store, e.guild_id))
+            view = CorrectView(e, type(self), typed, self.ballot_owner, self.menu)
+            # The error can quote a whole line, longer than a message allows.
+            return await _answer_form(interaction, self.correcting, error[:2000], view)
         if await _save_ballot(interaction, e, grades, self.ballot_owner):
             name = _represented(self.ballot_owner, self.menu)
-            await interaction.response.send_message(
-                _form_saved_text(e, grades, name), ephemeral=True
-            )
+            await _answer_form(interaction, self.correcting, _form_saved_text(e, grades, name))
             await _update_proxy_menu(self.ballot_owner, self.menu)
 
 

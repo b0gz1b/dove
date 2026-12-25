@@ -165,6 +165,7 @@ _FR = {
     "The methods give **{count}** different results:": "Les méthodes donnent **{count}** résultats différents :",
     "Vote": "Voter",
     "My ballot": "Mon bulletin",
+    "Correct my ballot": "Corriger mon bulletin",
     "Close and count": "Clôturer et dépouiller",
     "Vote against an option…": "Votez contre une option…",
     "Vote for an option…": "Votez pour une option…",
