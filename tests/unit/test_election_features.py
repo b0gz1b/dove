@@ -2016,7 +2016,7 @@ def test_test_polls_are_labelled_on_the_poll_and_its_results(tmp_path, monkeypat
 def test_database_path_is_read_from_the_env_file(tmp_path):
     (tmp_path / ".env").write_text("BALLOTBOT_DB=custom.db\n")
     root = os.path.dirname(bot.__file__)
-    for name in ("bot.py", "i18n.py", "services.py", "store.py", "voting.py"):
+    for name in ("bot.py", "i18n.py", "services.py", "store.py", "tie_search.py", "voting.py"):
         shutil.copy(os.path.join(root, name), tmp_path)
     environment = {
         key: value for key, value in os.environ.items()

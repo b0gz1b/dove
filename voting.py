@@ -17,6 +17,8 @@ import whalrus as w
 from whalrus.utils.utils import cached_property  # Rule.delete_cache() only clears this kind
 from whalrus.utils.utils import NiceDict
 
+import tie_search
+
 logging.getLogger().setLevel(logging.ERROR)  # whalrus warns about partial ballots
 
 # Internal tie-breaks. Options reach whalrus as "00", "01"… in tie_break_order(), so this
@@ -665,6 +667,8 @@ class Outcome:
     rounds: list[RoundResult] = field(default_factory=list)
     # True if settling the ties inside the method in another order would change the winners.
     tie_break_decided: bool = False
+    # True if it would keep the winners but change the order of the places below them.
+    lower_places_drawn: bool = False
     score_unit: str = ""  # what `scores` counts, a key of _SCORE_TEXTS
     ranking_note: str = ""  # sentence to translate and show under the ranking
 
@@ -880,7 +884,8 @@ _INTERNAL_TIE_RULES = {"irv", "two_round", "coombs", "baldwin", "ranked_pairs"}
 
 def _other_orders(order: list[str]):
     """Tie-break orders worth trying to see if another one changes the winners: favour each
-    option in turn. Trying all n! orders is impossible, so a rare case may be missed."""
+    option in turn. Trying all n! orders is impossible, so a rare case may be missed. For
+    elimination methods, this is only used if the exact search of tie_search is too long."""
     yield order[::-1]
     for favoured in order:
         rest = [c for c in order if c != favoured]
@@ -907,9 +912,24 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
     # polls the other runs.
     if (rule_key in _INTERNAL_TIE_RULES and not outcome.error
             and run(order, tie_break=w.Priority.UNAMBIGUOUS).error):
-        outcome.tie_break_decided = any(
-            run(other).winners != outcome.winners for other in _other_orders(order)
-        )
+        decided = search = None
+        reordered = False
+        if rule_key in tie_search.ELIMINATION_RULES:
+            rankings = [_complete_ranking(b, order) for b in raw_ballots]
+            search = tie_search.Search(rule_key, rankings, order, rules_version)
+            decided = search.other_winner(outcome.winners)
+        if decided is None:
+            decided = False
+            for other in map(run, _other_orders(order)):
+                if other.winners != outcome.winners:
+                    decided = True
+                    break
+                reordered = reordered or other.order != outcome.order
+        outcome.tie_break_decided = decided
+        if not decided:
+            outcome.lower_places_drawn = (
+                search.other_order(outcome.winners) if search else reordered
+            )
     return outcome
 
 

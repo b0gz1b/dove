@@ -287,6 +287,7 @@ make build   # construit l'image dove:local
 | Fichier | Rôle |
 |---|---|
 | `voting.py` | Registre des méthodes, lecture des bulletins et dépouillement |
+| `tie_search.py` | Cherche les tirages au sort qui auraient changé un résultat |
 | `services.py` | Déroulement des sondages, indépendant de Discord |
 | `store.py` | Modèle de données et persistance SQLite |
 | `bot.py` | Commandes, vues et embeds Discord |

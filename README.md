@@ -287,6 +287,7 @@ make build   # build the container image as dove:local
 | File | Role |
 |---|---|
 | `voting.py` | Voting method registry, ballot parsing and tallying |
+| `tie_search.py` | Looks for draws that would have changed a result |
 | `services.py` | Poll workflows, independent of Discord |
 | `store.py` | Data model and SQLite persistence |
 | `bot.py` | Discord commands, views and embeds |

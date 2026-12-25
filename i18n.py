@@ -108,6 +108,7 @@ _FR = {
     "Tie between {winners}.": "Égalité entre {winners}.",
     "A tie during the count decided this result. It was settled by random draw (seed `{seed}`).": "Une égalité pendant le dépouillement a décidé de ce résultat. Elle a été départagée par tirage au sort (graine `{seed}`).",
     "A tie during the count decided this result. It was settled by alphabetical order.": "Une égalité pendant le dépouillement a décidé de ce résultat. Elle a été départagée par ordre alphabétique.",
+    "Some places below the winner were settled by random draw.": "Certaines places sous le gagnant ont été départagées par tirage au sort.",
     "⚖️ = decided by a tie-break during the count.": "⚖️ = décidé par un départage pendant le dépouillement.",
     "There are no ballots to compare.": "Aucun bulletin à comparer.",
     "None of the methods gave a result.": "Aucune méthode n'a donné de résultat.",
