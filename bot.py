@@ -870,10 +870,12 @@ class RankingModal(discord.ui.Modal):
         self.field = discord.ui.TextInput(
             label=_t(e.guild_id, "Best to worst, = for ties")[:45],
             style=discord.TextStyle.paragraph,
-            placeholder=_t(e.guild_id, "e.g.  2 > 1 = 3 > 4"),
+            # No example with numbers if DOVE would refuse some of them.
+            placeholder=None if v.has_unclear_numbers(e.candidates)
+            else _t(e.guild_id, "e.g.  2 > 1 = 3 > 4"),
             default=default,
             required=True,
-            max_length=1500,
+            max_length=2000,  # 25 full names of 60 characters need 1572
         )
         self.add_item(self.field)
 
@@ -887,14 +889,16 @@ class RankingModal(discord.ui.Modal):
                 self.field.value, e.candidates, spec.strict_only, listed_only=e.rules_version >= 1
             )
         except v.BallotError as err:
+            error = i18n.ballot_error(err, i18n.language_for(store, e.guild_id))
+            text = _t(
+                e.guild_id,
+                "{error}\nExample: `{example}`",
+                error=error,
+                example=_example_ranking(e),
+            )
+            # With full names, the example may not fit in a message.
             return await interaction.response.send_message(
-                _t(
-                    e.guild_id,
-                    "{error}\nExample: `{example}`",
-                    error=i18n.ballot_error(err, i18n.language_for(store, e.guild_id)),
-                    example=_example_ranking(e),
-                ),
-                ephemeral=True,
+                text if len(text) <= 2000 else error[:2000], ephemeral=True
             )
         if await _save_ballot(interaction, e, ranking, self.ballot_owner):
             await interaction.response.send_message(
@@ -904,7 +908,7 @@ class RankingModal(discord.ui.Modal):
 
 
 def _example_ranking(e: Election) -> str:
-    return " > ".join(str(index) for index in range(1, len(e.candidates) + 1))
+    return describe_plain_ranking([[c] for c in e.candidates], e.candidates)
 
 
 class GradesModal(discord.ui.Modal):
@@ -942,8 +946,10 @@ class GradesModal(discord.ui.Modal):
 
 
 def describe_plain_ranking(ranking, candidates) -> str:
-    numbers = {candidate: str(i + 1) for i, candidate in enumerate(candidates)}
-    return " > ".join(" = ".join(numbers[candidate] for candidate in level) for level in ranking)
+    return " > ".join(
+        " = ".join(v.ballot_reference(candidate, candidates) for candidate in level)
+        for level in ranking
+    )
 
 
 async def _display_name(
@@ -1838,6 +1844,10 @@ async def _apply_option_review(
             return None, _t(e.guild_id, "This poll already has 25 options, the maximum.")
 
         if accept:
+            try:
+                proposal.name = services.approved_name(e, proposal)
+            except v.BallotError as err:
+                return None, i18n.ballot_error(err, i18n.language_for(store, e.guild_id))
             e.candidates.append(proposal.name)
             e.option_submitters[proposal.name] = proposal.user_id
             if proposal.description:

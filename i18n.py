@@ -314,6 +314,7 @@ def ballot_error(error: Exception, language: str) -> str:
     patterns = (
         (r"^There is no option \*\*(.+?)\*\* \(choose from 1 to (.+?)\)\.$", r"Il n'y a pas d'option **\1** (choisissez de 1 à \2)."),
         (r"^“(.+?)” is ambiguous: (.+?)\.$", r"« \1 » est ambiguë : \2."),
+        (r"^“(.+?)” could be an option number or the start of a name\. Write the full name: (.+)\.$", r"« \1 » peut être le numéro d'une option ou le début d'un nom. Écrivez le nom complet : \2."),
         (r"^There is no option “(.+?)”\.$", r"Il n'y a pas d'option « \1 »."),
         (r"^\*\*(.+?)\*\* appears twice in your ranking\.$", r"**\1** apparaît deux fois dans votre classement."),
         (r"^This method needs every option ranked\. Missing: (.+)$", r"Cette méthode exige de classer toutes les options. Il manque : \1"),
