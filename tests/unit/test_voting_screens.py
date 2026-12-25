@@ -143,9 +143,43 @@ def test_giving_a_proxy_after_voting_says_that_the_ballot_still_counts(
     assert (OWN_STILL_COUNTS in click.followup.send.await_args.args[0]) == voted
 
 
+def test_empty_approval_ballot_cast_by_proxy_counts_in_a_test_poll(tmp_path, monkeypatch):
+    _, election = _setup(tmp_path, monkeypatch, "approval", already_cast=False)
+    election.dummy = True
+    election.ballots = {HOLDER: [["Alpha"]], VOTER: [["Beta"]]}
+
+    async def run():
+        menu, _ = await _open_menu(election)
+        await _submit((await _choose(menu, VOTER)), [])
+
+    asyncio.run(run())
+
+    assert bot.effective_ballots(election) == [(HOLDER, ["Alpha"]), (VOTER, [])]
+    fields = bot.results_embed(election, bot.tally(election)).fields
+    assert next(field.value for field in fields if field.name == "Ballots") == "2"
+    assert "Ballots: 2" in bot.poll_embed(election).footer.text
+
+
+@pytest.mark.parametrize("kind", ["single", "approval"])
+def test_confirmation_in_a_test_poll_says_that_voting_again_adds_a_ballot(
+    tmp_path, monkeypatch, kind
+):
+    _, election = _setup(tmp_path, monkeypatch, kind, already_cast=False)
+    election.dummy = True
+    election.ballots, election.procurations = {}, {}
+    entry = KINDS[kind][2]
+    view = bot.PickOneView(election) if kind == "single" else bot.ApprovalView(election, None)
+
+    answer = asyncio.run(_submit(view, entry))
+
+    reply = answer.response.edit_message.await_args.kwargs["content"]
+    assert reply.endswith("\nVote again to add another ballot.")
+
+
 def test_voting_screen_messages_are_translated():
     for text in (
         OWN_STILL_COUNTS,
+        "Ballot saved. {ballot}\nVote again to add another ballot.",
         "For {name}: {title}",
         "Ballot for {name}. Pick one:",
         "Ballot for {name}. Pick every option you approve of:",

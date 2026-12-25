@@ -180,6 +180,7 @@ _FR = {
     "Ballot for {name} saved. {ballot}\nPress **Vote** again to change it.": "Bulletin de {name} enregistré. {ballot}\nCliquez de nouveau sur **Voter** pour le modifier.",
     "Ballot saved. {ballot}\nUse the menu again to change it.": "Bulletin enregistré. {ballot}\nUtilisez de nouveau le menu pour le modifier.",
     "Ballot for {name} saved. {ballot}\nUse the menu again to change it.": "Bulletin de {name} enregistré. {ballot}\nUtilisez de nouveau le menu pour le modifier.",
+    "Ballot saved. {ballot}\nVote again to add another ballot.": "Bulletin enregistré. {ballot}\nVotez de nouveau pour ajouter un autre bulletin.",
     "Ballot saved.\n{ballot}": "Bulletin enregistré.\n{ballot}",
     "Ballot for {name} saved.\n{ballot}": "Bulletin de {name} enregistré.\n{ballot}",
     "{error}\nExample: `{example}`": "{error}\nExemple : `{example}`",

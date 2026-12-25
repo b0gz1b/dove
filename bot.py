@@ -1122,7 +1122,9 @@ class PickOneView(_Menu):
             await interaction.response.edit_message(
                 content=_t(
                     e.guild_id,
-                    "Ballot saved. {ballot}\nPress **Vote** again to change it.",
+                    "Ballot saved. {ballot}\nVote again to add another ballot."
+                    if e.dummy
+                    else "Ballot saved. {ballot}\nPress **Vote** again to change it.",
                     ballot=ballot,
                 )
                 if name is None
@@ -1174,7 +1176,9 @@ class ApprovalView(_Menu):
             await interaction.response.edit_message(
                 content=_t(
                     e.guild_id,
-                    "Ballot saved. {ballot}\nUse the menu again to change it.",
+                    "Ballot saved. {ballot}\nVote again to add another ballot."
+                    if e.dummy
+                    else "Ballot saved. {ballot}\nUse the menu again to change it.",
                     ballot=ballot,
                 )
                 if name is None
@@ -2345,7 +2349,8 @@ def effective_ballots(e: Election) -> list[tuple[str, object]]:
         for giver, data in delegated_ballots.items():
             if e.procurations.get(giver) != holder:
                 continue
-            if e.dummy and isinstance(data, list) and not data:
+            # An empty list holds no ballot, except for approval: approving nothing is one.
+            if e.dummy and data == [] and e.ballot_kind != "approval":
                 continue
             # Proxy payloads are already one delegated ballot. A ranked ballot
             # is list-shaped, so do not split its tiers into separate ballots.
