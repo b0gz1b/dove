@@ -16,6 +16,8 @@ import whalrus as w
 from whalrus.utils.utils import cached_property  # Rule.delete_cache() only clears this kind
 from whalrus.utils.utils import NiceDict
 
+import tie_search
+
 logging.getLogger().setLevel(logging.ERROR)  # whalrus warns about partial ballots
 
 # Internal tie-breaks. Options reach whalrus as "00", "01"… in tie_break_order(), so this
@@ -606,7 +608,8 @@ _INTERNAL_TIE_RULES = {"irv", "two_round", "coombs", "baldwin", "ranked_pairs"}
 
 def _other_orders(order: list[str]):
     """Tie-break orders worth trying to see if another one changes the winners: favour each
-    option in turn. Trying all n! orders is impossible, so a rare case may be missed."""
+    option in turn. Trying all n! orders is impossible, so a rare case may be missed. For
+    elimination methods, this is only used if the exact search of tie_search is too long."""
     yield order[::-1]
     for favoured in order:
         rest = [c for c in order if c != favoured]
@@ -633,9 +636,14 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
     # polls the other runs.
     if (rule_key in _INTERNAL_TIE_RULES and not outcome.error
             and run(order, tie_break=w.Priority.UNAMBIGUOUS).error):
-        outcome.tie_break_decided = any(
-            run(other).winners != outcome.winners for other in _other_orders(order)
-        )
+        decided = None
+        if rule_key in tie_search.ELIMINATION_RULES:
+            rankings = [_complete_ranking(b, order) for b in raw_ballots]
+            search = tie_search.Search(rule_key, rankings, order, rules_version)
+            decided = search.other_winner(outcome.winners)
+        if decided is None:
+            decided = any(run(other).winners != outcome.winners for other in _other_orders(order))
+        outcome.tie_break_decided = decided
     return outcome
 
 
