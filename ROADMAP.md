@@ -17,7 +17,6 @@ Each numbered line is one pull request unless it says otherwise.
 ### Features
 
 19. #181. Needed for 1.0.
-20. #182, after #167. Then #187, which uses the same kind of button under the results.
 21. #209, with the new behaviour of `/privacy erase`. Then #216, which also changes **My ballot**.
 22. #208, #211 and #213, after #183: they reuse its form.
 23. #186 and #184, independent of the rest. Then the first phase of #231, a static guide that uses the table of #184.
