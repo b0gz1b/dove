@@ -92,7 +92,7 @@ def test_every_menu_form_and_persistent_button_explains_its_failures():
     forms = {cls for cls in _subclasses(discord.ui.Modal) if cls.__module__ == "bot"}
     assert forms - {bot._Form} and all(issubclass(cls, bot._Form) for cls in forms)
     buttons = {cls for cls in _subclasses(discord.ui.DynamicItem) if cls.__module__ == "bot"}
-    assert len(buttons) == 8 and all(hasattr(cls.callback, "__wrapped__") for cls in buttons)
+    assert len(buttons) == 9 and all(hasattr(cls.callback, "__wrapped__") for cls in buttons)
 
 
 def test_failing_vote_button_says_so(election, monkeypatch):

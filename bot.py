@@ -1968,6 +1968,82 @@ class ProxyBallotView(_Menu):
         await interaction.edit_original_response(view=self)
 
 
+class WithdrawView(_Menu):
+    """Under **My ballot**, a button to remove the ballot one cast."""
+
+    def __init__(self, e: Election):
+        super().__init__(e.guild_id)
+        self.election_id = e.id
+        button = discord.ui.Button(
+            label=_t(e.guild_id, "Withdraw my ballot"), style=discord.ButtonStyle.danger
+        )
+        button.callback = self.on_withdraw
+        self.add_item(button)
+
+    async def on_withdraw(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return self.stop()
+        await interaction.response.defer()
+        user_id = str(interaction.user.id)
+        ballot_lock = _ballot_locks.setdefault((e.id, interaction.user.id), asyncio.Lock())
+        # The poll doesn't close while a withdrawal may still be undone.
+        async with _close_locks.setdefault(e.id, asyncio.Lock()), ballot_lock:
+            if self.is_finished():  # clicked twice at once
+                return
+            if not services.accepts_votes(e):
+                text = _not_open_text(e)
+            else:
+                try:
+                    with _undoable_save():
+                        undo = services.withdraw_ballot(e, user_id)
+                        if undo:
+                            try:
+                                await store.save(e)
+                            except Exception:
+                                undo()
+                                raise
+                except Exception:
+                    log.exception("Couldn't save a withdrawal from election %s", e.id)
+                    schedule_refresh(interaction.client, e)
+                    return await interaction.followup.send(
+                        _t(
+                            e.guild_id,
+                            "Your ballot couldn't be withdrawn, so nothing changed. Please try "
+                            "again.",
+                        ),
+                        ephemeral=True,
+                    )
+                text = _withdrawal_text(e, user_id, withdrawn=bool(undo))
+                if undo:
+                    schedule_refresh(interaction.client, e)
+            self.stop()
+        await interaction.edit_original_response(content=text, view=None)
+
+
+def _withdrawal_text(e: Election, user_id: str, *, withdrawn: bool) -> str:
+    proxy_cast = user_id in e.procurations and services.proxy_ballot_is_cast(e, user_id)
+    if not withdrawn:
+        if proxy_cast:
+            return _t(
+                e.guild_id,
+                "Your proxy's ballot counts, not one of yours. To remove it, take back your proxy "
+                "with **Give my proxy**.",
+            )
+        return _t(e.guild_id, "You have no ballot to withdraw.")
+    if proxy_cast:
+        return _t(
+            e.guild_id,
+            "Your own ballot was withdrawn. Your proxy's ballot still counts: to remove it, take "
+            "back your proxy with **Give my proxy**.",
+        )
+    if user_id in e.procurations:
+        return _t(e.guild_id, "Your own ballot was withdrawn. Your proxy can still vote for you.")
+    if e.dummy:
+        return _t(e.guild_id, "All the ballots you cast yourself were withdrawn.")
+    return _t(e.guild_id, "Your ballot was withdrawn. You can vote again while the poll is open.")
+
+
 class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vote:(?P<id>[0-9]+)"):
     def __init__(self, election_id: int):
         e = store.get(election_id)
@@ -2088,7 +2164,12 @@ class MyBallotButton(
                 + "\n"
                 + _own_ballot(e, data)
             )
-        await interaction.response.send_message(text, ephemeral=True)
+        extra = {}
+        # With a proxy's ballot, the button also says that it can't be withdrawn this way.
+        proxy_cast = user_id in e.procurations and services.proxy_ballot_is_cast(e, user_id)
+        if services.accepts_votes(e) and (user_id in e.ballots or proxy_cast):
+            extra["view"] = WithdrawView(e).sent_by(interaction)
+        await interaction.response.send_message(text, ephemeral=True, **extra)
 
 
 class ProxyButton(
@@ -2328,6 +2409,76 @@ class RejectOptionButton(
     @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         await _review_option(interaction, self.election_id, self.submission_id, accept=False)
+
+
+class WithdrawSuggestionButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"^option:withdraw:(?P<election_id>[0-9]+):(?P<submission_id>[0-9]+)$",
+):
+    """On a suggestion's message, for the member who made it."""
+
+    def __init__(self, election_id: int, submission_id: int):
+        e = store.get(election_id)
+        super().__init__(
+            discord.ui.Button(
+                label=_t(e.guild_id, "Withdraw my suggestion") if e else "Withdraw my suggestion",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"option:withdraw:{election_id}:{submission_id}",
+            )
+        )
+        self.election_id = election_id
+        self.submission_id = submission_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["election_id"]), int(match["submission_id"]))
+
+    @_explain_failures
+    async def callback(self, interaction: discord.Interaction):
+        await _withdraw_suggestion(interaction, self.election_id, self.submission_id)
+
+
+async def _withdraw_suggestion(
+    interaction: discord.Interaction, election_id: int, submission_id: int
+):
+    e = store.get(election_id, interaction.guild_id)
+    if not e:
+        return await interaction.response.send_message(
+            _t(interaction.guild_id, "Poll not found."), ephemeral=True
+        )
+    await interaction.response.defer(ephemeral=True)
+    # Not while the poll is opened or cancelled, or the suggestion reviewed.
+    async with (
+        _close_locks.setdefault(e.id, asyncio.Lock()),
+        _option_approval_locks.setdefault(e.id, asyncio.Lock()),
+    ):
+        try:
+            with _undoable_save():
+                proposal, undo = services.withdraw_suggestion(
+                    e, str(interaction.user.id), submission_id
+                )
+                try:
+                    await store.save(e)
+                except Exception:
+                    undo()
+                    raise
+        except v.BallotError as err:
+            return await interaction.followup.send(
+                i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
+            )
+        except Exception:
+            log.exception("Couldn't save a withdrawn suggestion of election %s", e.id)
+            return await interaction.followup.send(
+                _t(
+                    e.guild_id,
+                    "Your suggestion couldn't be withdrawn, so nothing changed. Please try again.",
+                ),
+                ephemeral=True,
+            )
+    await _update_submission_message(interaction.client, e, proposal)
+    await interaction.followup.send(
+        _t(e.guild_id, "**{option}** withdrawn.", option=_md(proposal.name)), ephemeral=True
+    )
 
 
 def poll_view(e: Election) -> discord.ui.View | None:
@@ -2702,6 +2853,7 @@ class BallotBot(commands.Bot):
             CloseButton,
             AcceptOptionButton,
             RejectOptionButton,
+            WithdrawSuggestionButton,
         )
         dev_guild = os.environ.get("DEV_GUILD_ID")  # instant command sync while developing
         if dev_guild:
@@ -3014,6 +3166,7 @@ async def _suggest(interaction: discord.Interaction, e: Election, option: str, d
     view = discord.ui.View(timeout=None)
     view.add_item(AcceptOptionButton(e.id, proposal.id))
     view.add_item(RejectOptionButton(e.id, proposal.id))
+    view.add_item(WithdrawSuggestionButton(e.id, proposal.id))
 
     # Post to the channel
     try:
@@ -3023,6 +3176,9 @@ async def _suggest(interaction: discord.Interaction, e: Election, option: str, d
         message = await channel.send(embed=em, view=view)
     except DISCORD_ERRORS as exc:
         log.warning("Couldn't post option submission %s: %s", proposal.id, exc)
+        # Without a message, this answer is the only place to withdraw it.
+        own = discord.ui.View(timeout=None)
+        own.add_item(WithdrawSuggestionButton(e.id, proposal.id))
         return await interaction.followup.send(
             _t(
                 e.guild_id,
@@ -3032,12 +3188,15 @@ async def _suggest(interaction: discord.Interaction, e: Election, option: str, d
                 option=_md(proposal.name),
                 number=proposal.id,
             ),
+            view=own,
             ephemeral=True,
         )
     proposal.message_id = message.id
     # Track this message ID so we can wipe it on start
     e.proposal_message_ids.append(message.id)
     await store.save(e)
+    if proposal.review_status == "withdrawn":  # by `/privacy erase`, while it was being posted
+        await _update_submission_message(interaction.client, e, proposal)
 
     await interaction.followup.send(
         _t(
@@ -3083,16 +3242,18 @@ async def _update_submission_message(bot: commands.Bot, e: Election, proposal: O
             if proposal.review_status == "approved"
             else _t(e.guild_id, "Rejected")
         )
-        embed.add_field(
-            name=_t(e.guild_id, "Decision"),
-            value=_t(
+        # A withdrawal doesn't name anyone: suggestions are anonymous.
+        value = (
+            _t(e.guild_id, "Withdrawn by its author")
+            if proposal.review_status == "withdrawn"
+            else _t(
                 e.guild_id,
                 "{status} by <@{reviewer}>",
                 status=status,
                 reviewer=proposal.reviewed_by,
-            ),
-            inline=True,
+            )
         )
+        embed.add_field(name=_t(e.guild_id, "Decision"), value=value, inline=True)
         await message.edit(embed=embed, view=None)
     except DISCORD_ERRORS as exc:
         log.warning("Couldn't update option submission %s: %s", proposal.id, exc)
@@ -3603,10 +3764,13 @@ class ConfirmView(_Menu):
         self.add_item(button)
 
     async def on_confirm(self, interaction: discord.Interaction):
+        await self._run(interaction, self.action)
+
+    async def _run(self, interaction: discord.Interaction, action):
         self.stop()
         await interaction.response.defer()
         try:
-            text = await self.action(interaction)
+            text = await action(interaction)
         except v.BallotError as err:
             text = i18n.ballot_error(err, i18n.language_for(store, interaction.guild_id))
         except Exception as error:
@@ -3621,6 +3785,20 @@ class ConfirmView(_Menu):
             "content": _t(self.guild_id, "This confirmation has expired. Nothing was changed."),
             "view": None,
         }
+
+
+class EraseView(ConfirmView):
+    """The confirmation of `/privacy erase`, with a second choice for unfinished polls."""
+
+    def __init__(self, guild_id: int, label: str, action, withdraw_label: str, withdraw_action):
+        super().__init__(guild_id, label, action)
+        self.withdraw_action = withdraw_action
+        button = discord.ui.Button(label=withdraw_label, style=discord.ButtonStyle.danger)
+        button.callback = self.on_withdraw
+        self.add_item(button)
+
+    async def on_withdraw(self, interaction: discord.Interaction):
+        await self._run(interaction, self.withdraw_action)
 
 
 async def _delete_proposal_messages(bot: commands.Bot, e: Election):
@@ -4402,17 +4580,151 @@ async def privacy_erase(interaction: discord.Interaction):
             return _t(guild_id, "Finished polls no longer contain any of your data.")
         return _t(guild_id, "Your data was erased from {count} finished polls.", count=len(changed))
 
-    await interaction.response.send_message(
+    async def withdraw(click: discord.Interaction) -> str:
+        text = await action(click)
+        return "\n".join([text, *await _withdraw_from_unfinished(click, guild_id)])
+
+    text = _t(
+        guild_id,
+        "Erase your identity from every finished poll, on all servers? Your ballots stay "
+        "without your name, so results don't change, and you lose control of the polls you "
+        "created. Polls that aren't finished and messages already posted are not affected. "
+        "This can't be undone.",
+    )
+    label = _t(guild_id, "Erase my data")
+    unfinished = services.unfinished_polls_of(store, str(interaction.user.id))
+    if not unfinished:
+        view = ConfirmView(guild_id, label, action)
+    else:
+        text += "\n\n" + _t(
+            guild_id,
+            "Polls taking votes or not started yet where you have a ballot, a proxy or a waiting "
+            "suggestion: {count}. **Erase and withdraw** also takes you out of them: it removes "
+            "your ballots, your proxies given and received and your waiting suggestions, which "
+            "changes those polls and their results. A proxy you gave counts as revoked. To keep "
+            "the limits, your revocations and refusals of proxies stay there, as do the polls you "
+            "created and your approved or rejected suggestions: use this command again once those "
+            "polls are finished.",
+            count=len(unfinished),
+        )
+        view = EraseView(
+            guild_id, label, action, _t(guild_id, "Erase and withdraw"), withdraw
+        )
+    await interaction.response.send_message(text, view=view.sent_by(interaction), ephemeral=True)
+
+
+async def _withdraw_from_unfinished(
+    interaction: discord.Interaction, guild_id: int | None
+) -> list[str]:
+    """Take someone out of the polls that aren't finished. Return what to tell them."""
+    user_id = str(interaction.user.id)
+    numbers = sorted(e.id for e in services.unfinished_polls_of(store, user_id))
+    async with contextlib.AsyncExitStack() as stack:
+        # Nothing else changes these polls for them until this is saved or undone.
+        for number in numbers:
+            for lock in (
+                _close_locks.setdefault(number, asyncio.Lock()),
+                _option_approval_locks.setdefault(number, asyncio.Lock()),
+                _ballot_locks.setdefault((number, interaction.user.id), asyncio.Lock()),
+            ):
+                await stack.enter_async_context(lock)
+        await _saves_settled()
+        polls = [
+            e for e in services.unfinished_polls_of(store, user_id) if e.id in numbers
+        ]
+        if not polls:
+            return []
+        try:
+            with _undoable_save():
+                withdrawals = [services.withdraw_member(e, user_id) for e in polls]
+                try:
+                    await store.save(*polls)
+                except Exception:
+                    for withdrawal in withdrawals:
+                        withdrawal.undo()
+                    raise
+        except Exception:
+            log.exception("Couldn't save a withdrawal from unfinished polls")
+            for e in polls:
+                schedule_refresh(interaction.client, e)
+            return [
+                _t(
+                    guild_id,
+                    "You couldn't be withdrawn from the polls that aren't finished, so nothing "
+                    "changed there. Please try again.",
+                )
+            ]
+    untold = []
+    for withdrawal in withdrawals:
+        e = withdrawal.election
+        schedule_refresh(interaction.client, e)
+        for proposal in withdrawal.suggestions:
+            await _update_submission_message(interaction.client, e, proposal)
+        untold += await _tell_of_withdrawal(interaction, withdrawal)
+    lines = [
         _t(
             guild_id,
-            "Erase your identity from every finished poll, on all servers? Your ballots stay "
-            "without your name, so results don't change, and you lose control of the polls you "
-            "created. Polls that aren't finished and messages already posted are not affected. "
-            "This can't be undone.",
-        ),
-        view=ConfirmView(guild_id, _t(guild_id, "Erase my data"), action).sent_by(interaction),
-        ephemeral=True,
-    )
+            "You were withdrawn from {count} polls that aren't finished.",
+            count=len(polls),
+        )
+    ]
+    if untold:
+        listed = list(dict.fromkeys(untold))
+        mentions = ", ".join(f"<@{other}>" for other in listed[:20])
+        if len(listed) > 20:
+            mentions += f" (+{len(listed) - 20})"
+        lines.append(
+            _t(
+                guild_id,
+                "{holder} could not be told by direct message. Please tell them yourself.",
+                holder=mentions,
+            )
+        )
+    return lines
+
+
+async def _tell_of_withdrawal(
+    interaction: discord.Interaction, withdrawal: services.Withdrawal
+) -> list[str]:
+    """Tell the other side of the proxies removed. Return those who couldn't be told."""
+    e = withdrawal.election
+    names = {"title": _md(e.title)}
+    name = _md(interaction.user.display_name)
+    messages = []
+    if withdrawal.holder is not None:
+        messages.append(
+            (
+                withdrawal.holder,
+                _t(
+                    e.guild_id,
+                    "{giver} took back their proxy for the poll **{title}**. You no longer vote "
+                    "for them.",
+                    giver=name,
+                    **names,
+                ),
+            )
+        )
+    for giver in withdrawal.givers:
+        messages.append(
+            (
+                giver,
+                _t(
+                    e.guild_id,
+                    "{holder} declined your proxy for the poll **{title}**. Vote yourself, or give "
+                    "your proxy to someone else.",
+                    holder=name,
+                    **names,
+                ),
+            )
+        )
+    guild = interaction.client.get_guild(e.guild_id)
+    untold = []
+    for other, text in messages:
+        if not await _member_can_see(guild, e, other) or not await _send_dm(
+            interaction.client, e, other, text
+        ):
+            untold.append(other)
+    return untold
 
 
 bot.tree.add_command(privacy)

@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.8 — **Date d'entrée en vigueur :** 25 décembre 2026
+**Version :** 1.9 — **Date d'entrée en vigueur :** 25 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -28,9 +28,11 @@ Le créateur du sondage et les membres ayant la permission **Gérer le serveur**
 
 Lorsqu'une procuration est donnée ou révoquée, et à l'ouverture du vote, DOVE envoie au mandataire un message privé Discord contenant le nom affiché du votant, le titre du sondage et un lien vers celui-ci. Si le mandataire ne peut pas être prévenu à l'ouverture, le votant reçoit un message privé contenant le nom affiché du mandataire, le titre du sondage et un lien vers celui-ci. Lorsqu'un mandataire refuse une procuration, le votant reçoit un message privé contenant le nom affiché du mandataire, le titre du sondage et un lien vers celui-ci. DOVE n'envoie pas ces messages à une personne qui ne peut pas voir le sondage, ou si cela n'a pas pu être vérifié. Ces messages ne contiennent aucun bulletin et restent dans Discord ; DOVE n'en conserve pas de copie.
 
+Tant qu'un sondage accepte des votes, le bouton **Retirer mon bulletin**, sous la réponse de « Mon bulletin », supprime le bulletin que vous avez déposé vous-même ; celui qu'un mandataire a déposé pour vous se retire en reprenant votre procuration. Tant qu'une proposition attend sa validation, son auteur peut la retirer avec le bouton de son message : elle est supprimée de la base, et le message, qui reste dans Discord, indique qu'elle a été retirée sans nommer son auteur.
+
 ### Finalités et base juridique
 
-Les données servent à créer les sondages, enregistrer et remplacer les bulletins avant clôture, empêcher les doublons, calculer et afficher les résultats, répondre aux demandes « Mon bulletin », appliquer les réglages du serveur et assurer la sécurité et le fonctionnement du bot.
+Les données servent à créer les sondages, enregistrer, remplacer et retirer les bulletins avant clôture, empêcher les doublons, calculer et afficher les résultats, répondre aux demandes « Mon bulletin », appliquer les réglages du serveur et assurer la sécurité et le fonctionnement du bot.
 
 Le responsable du traitement doit documenter, pour son déploiement, la base juridique applicable au titre du RGPD et de la loi française « Informatique et Libertés » (par exemple l'intérêt légitime à organiser un sondage privé et à prévenir les doublons, après mise en balance des droits des participants). La base retenue, les intérêts poursuivis et les modalités d'information doivent être vérifiés par le responsable ; ce modèle ne présume pas qu'une même base convient à tous les serveurs.
 
@@ -52,7 +54,7 @@ Par défaut, les sondages clos ou annulés restent dans la base SQLite. `/settin
 
 Selon les conditions prévues par le RGPD, vous pouvez demander l'accès, la rectification, l'effacement, la limitation du traitement, vous opposer au traitement et, lorsque le droit s'applique, demander la portabilité. Vous pouvez également retirer un consentement lorsqu'un traitement est effectivement fondé sur celui-ci. Envoyez votre demande à **[adresse e-mail de contact]**, en précisant le serveur et l'élection concernés ; seules les informations nécessaires à la vérification de la demande vous seront demandées.
 
-`/privacy export` vous envoie en privé vos données dans tous les sondages. Il nomme la personne à qui vous avez donné procuration, mais pas celles qui vous ont donné la leur ni celles qui ont refusé la vôtre : les bulletins que vous avez déposés pour d'autres sont donnés sans leur nom. `/privacy erase` remplace votre identifiant par un alias aléatoire dans les sondages terminés : vos bulletins restent comptés, sans lien avec vous, pour que les résultats ne changent pas. Cette commande ne modifie ni les sondages en cours, ni les sondages illisibles, ni les messages déjà publiés sur Discord, ni les sauvegardes, que le responsable doit traiter. Une demande d'effacement peut affecter le dépouillement ou les obligations de conservation ; toute limitation ou tout refus doit être justifié et expliqué. Vous pouvez introduire une réclamation auprès de la [CNIL](https://www.cnil.fr/fr/plaintes) si vous résidez en France, ou de l'autorité de contrôle compétente.
+`/privacy export` vous envoie en privé vos données dans tous les sondages. Il nomme la personne à qui vous avez donné procuration, mais pas celles qui vous ont donné la leur ni celles qui ont refusé la vôtre : les bulletins que vous avez déposés pour d'autres sont donnés sans leur nom. `/privacy erase` remplace votre identifiant par un alias aléatoire dans les sondages terminés : vos bulletins restent comptés, sans lien avec vous, pour que les résultats ne changent pas. Si vous participez à des sondages ouverts au vote ou pas encore commencés, la confirmation propose en plus un choix distinct, qui n'est jamais automatique : vous en retirer. Vos bulletins, vos procurations données et reçues et vos propositions en attente y sont alors supprimés, ce qui modifie ces sondages et leurs résultats, et les personnes concernées par les procurations sont prévenues par message privé. Y restent, jusqu'à ce que vous relanciez la commande une fois ces sondages terminés : le nombre de fois où vous avez révoqué votre procuration et les procurations refusées par ou pour vous (pour que les limites restent valables), votre identifiant de créateur et vos propositions déjà validées ou refusées. Sans ce choix, la commande ne modifie pas les sondages en cours. Elle ne modifie pas non plus les sondages illisibles, ni les messages déjà publiés sur Discord, ni les sauvegardes, que le responsable doit traiter. Une demande d'effacement peut affecter le dépouillement ou les obligations de conservation ; toute limitation ou tout refus doit être justifié et expliqué. Vous pouvez introduire une réclamation auprès de la [CNIL](https://www.cnil.fr/fr/plaintes) si vous résidez en France, ou de l'autorité de contrôle compétente.
 
 ### Enfants, changements et contact
 
@@ -64,7 +66,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.8 — **Effective date:** 25 December 2026
+**Version:** 1.9 — **Effective date:** 25 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -90,9 +92,11 @@ The poll creator and members with **Manage Server** can see who gave a proxy to 
 
 When a proxy is given or revoked, and when voting opens, DOVE sends the holder a Discord direct message with the voter's display name, the poll title, and a link to the poll. If the holder cannot be told when voting opens, the voter receives a direct message with the holder's display name, the poll title, and a link to the poll. When a holder declines a proxy, the voter receives a direct message with the holder's display name, the poll title, and a link to the poll. DOVE does not send these messages to someone who cannot see the poll, or if this could not be checked. These messages never contain ballots and remain in Discord; DOVE does not keep a copy.
 
+While a poll accepts votes, the **Withdraw my ballot** button under the answer to “My ballot” deletes the ballot you cast yourself; a ballot your proxy holder cast for you is removed by taking back your proxy. While a suggestion is waiting for approval, the person who made it can withdraw it with the button on its message: it is deleted from the database, and the message, which stays in Discord, says it was withdrawn without naming them.
+
 ### Purposes and legal basis
 
-Data is used to create polls, record and replace ballots before closure, prevent duplicate votes, calculate and display results, answer “My ballot” requests, apply server settings, and operate and secure the bot.
+Data is used to create polls, record, replace and withdraw ballots before closure, prevent duplicate votes, calculate and display results, answer “My ballot” requests, apply server settings, and operate and secure the bot.
 
 For each deployment, the controller must document the applicable GDPR and French Data Protection Act (*Loi Informatique et Libertés*) legal basis (for example, legitimate interests in running a private poll and preventing duplicate votes, after balancing participants' rights). The controller must verify the chosen basis, interests, and notices; this template does not assume one basis is appropriate for every server.
 
@@ -114,7 +118,7 @@ By default, closed or cancelled polls remain in the SQLite database. `/settings 
 
 Subject to GDPR conditions, you may request access, rectification, erasure, restriction, object to processing, and, where applicable, data portability. You may withdraw consent where processing is actually based on consent. Contact **[contact email]**, identifying the server and election; only information needed to verify the request will be requested.
 
-`/privacy export` privately sends you your data from every poll. It names the person you gave your proxy to, but not those who gave you theirs or declined yours: ballots you cast for others are given without their names. `/privacy erase` replaces your ID with a random alias in finished polls: your ballots still count, without any link to you, so that results do not change. It does not change polls in progress, polls the bot can't read, messages already posted on Discord, or backups, which the controller must handle. Erasure may affect a tally or legal retention requirements; any restriction or refusal must be justified and explained. You may complain to your local supervisory authority; people in France may contact the [CNIL](https://www.cnil.fr/fr/plaintes).
+`/privacy export` privately sends you your data from every poll. It names the person you gave your proxy to, but not those who gave you theirs or declined yours: ballots you cast for others are given without their names. `/privacy erase` replaces your ID with a random alias in finished polls: your ballots still count, without any link to you, so that results do not change. If you take part in polls that are taking votes or haven't started, the confirmation also offers a separate choice, never automatic: withdrawing from them. Your ballots, your proxies given and received and your waiting suggestions are then deleted there, which changes those polls and their results, and the people on the other side of those proxies are told by direct message. Until you run the command again once these polls are finished, they keep how many times you revoked your proxy and the proxies declined by or for you (so that the limits still apply), your ID as creator, and your suggestions already approved or rejected. Without that choice, the command does not change polls in progress. It never changes polls the bot can't read, messages already posted on Discord, or backups, which the controller must handle. Erasure may affect a tally or legal retention requirements; any restriction or refusal must be justified and explained. You may complain to your local supervisory authority; people in France may contact the [CNIL](https://www.cnil.fr/fr/plaintes).
 
 ### Children, changes, and contact
 

@@ -269,7 +269,8 @@ Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one
 - **Backups:** copies contain ballots and identities, including those erased since. See [how to make and restore them](#backing-up-restoring-and-upgrading).
 - **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or [restore a backup](#restore).
 - **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls and settings are deleted after 30 days unless the bot is invited back.
-- **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.
+- **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results. It can also, as a separate choice, withdraw your ballots, proxies and waiting suggestions from polls that are taking votes or haven't started, which changes them.
+- **Withdrawing:** while a poll is open, **My ballot** offers **Withdraw my ballot** for the ballot you cast yourself (a proxy's ballot goes when you take back your proxy). The author of a suggestion waiting for approval can withdraw it with the button on its message.
 - **Anonymity:** publishing without names omits voter IDs, but choices may still be guessed from context. The operator can read the database.
 
 [PRIVACY.md](PRIVACY.md) and [TERMS.md](TERMS.md) are templates: complete them before offering the bot to others.
