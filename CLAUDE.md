@@ -17,6 +17,7 @@ Discord bot for polls with 23 voting methods. Tallies are computed by `whalrus`.
 - `services.py`: election workflows on top of `Store`. No Discord code.
 - `store.py`: `Election` dataclass and SQLite persistence.
 - `bot.py`: Discord views, embeds and slash commands. Put new logic in the modules above so it can be tested without Discord.
+- `backup.py`: copies the database; `deploy/dove-update.sh` runs it on the host before each update.
 - `i18n.py`: English and French messages.
 
 ## Gotchas

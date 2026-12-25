@@ -12,8 +12,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Safe deployments and data
 
-2. #163 with #203. Ask the owner how production is set up before starting, because part of the work is on the host.
-3. #177, after #163: it describes the same backups and the way back.
+3. #177: describe how to restore the copies that `backup.py` makes (#163), and the way back.
 
 ### Tests that protect the later changes
 
@@ -63,7 +62,8 @@ Release it when the high and medium bugs are fixed (#162 to #175), backup and re
 
 The owner chose these on 24 December 2026. Follow them instead of the "For the owner to decide" sections of the issues.
 
-- **Backups (#163):** copy the database before each deployment. Keep the last 3 copies, and none older than 7 days. `PRIVACY.md` must say so.
+- **Backups (#163):** `backup.py` copies the database before each deployment. Keep the last 3 copies, and none older than 7 days, as `PRIVACY.md` says.
+- **Failed deployments (#163):** the host reports them and doesn't go back by itself.
 - **Detailed results (#182, #210):** everyone can see the rounds and the number of people who gave each grade, even in very small polls.
 - **Blank ballots (#185):** only in polls where the organiser turns them on.
 - **Word grades (#210):** the default for new Majority Judgment polls, with numbers still available. Excellent, Very good, Good, Fairly good, Poor, Reject; in French: Excellent, Très bien, Bien, Assez bien, Passable, À rejeter. Existing polls keep their numbers.
@@ -95,7 +95,7 @@ Defaults suggested by the audit, which the owner has not reviewed one by one:
 
 ## 5. After merging to `main`
 
-Pull requests skip the publish job, so watch the run on `main` after each merge. If publish fails, nothing is deployed. Otherwise the production host fetches the new image within about 5 minutes. GitHub doesn't show whether that worked: check on the host with `journalctl -u dove-update` and `docker ps`. A change to `compose.yaml` or `deploy/` must be copied to the host by hand.
+Pull requests skip the publish job, so watch the run on `main` after each merge. If publish fails, nothing is deployed. Otherwise the production host fetches the new image within about 5 minutes. GitHub doesn't show whether that worked: check on the host with `systemctl status dove-update`, which fails if the bot didn't get ready, and `journalctl -u dove-update`. A change to `compose.yaml` or `deploy/` must be copied to the host by hand.
 
 ## 6. What the live tests don't cover
 

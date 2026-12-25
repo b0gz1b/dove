@@ -7,3 +7,4 @@ elections.json
 *.tmp
 test_bot.py
 fuzz.py
+backups
