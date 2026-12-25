@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any, Callable
@@ -353,6 +354,122 @@ COMPARABLE_ON_RANKINGS = [s.key for s in _SPECS
 
 
 # ----------------------------------------------------------------------------
+# Option names
+# ----------------------------------------------------------------------------
+# clean_name() is what gets saved for a new option; name_key() is only used to compare. Saved
+# names are never rewritten: the tie-break draw depends on them.
+_ZWNJ, _ZWJ = "\u200c", "\u200d"
+# Format characters that are drawn (Arabic number signs, hieroglyph layout, and the like)
+_VISIBLE_FORMAT = re.compile("[\u0600-\u0605\u06dd\u070f\u0890\u0891\u08e2"
+                             "\U000110bd\U000110cd\U00013430-\U0001345f]")
+# Drawn as nothing without being format characters
+_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u2065\u3164\uffa0\ufff0-\ufff8"
+                    "\U000e0080-\U000e00ff\U000e01f0-\U000e0fff]")
+# Variation selectors, and the Mongolian vowel separator that works like one
+_SELECTORS = "\u180b-\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef"
+_SELECTOR = re.compile(f"[{_SELECTORS}]")
+# Tag characters only show after a black flag, to make the flag of a region
+_TAGS = re.compile("(\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f)|[\U000e0000-\U000e007f]")
+_PICTOGRAPH = re.compile("[\u2194\u2195\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]")
+# Spaces and blank Braille cells, which show nothing at either end of a name
+_OUTER_BLANKS = re.compile("^[\\s\u2800]+|[\\s\u2800]+$")
+# Scripts in which a joiner changes how letters are drawn: Arabic, Syriac, N'Ko, Indic,
+# Myanmar, Khmer and Mongolian
+_JOINING = re.compile("[\u0600-\u08ff\u0900-\u0dff\u1000-\u109f\u1780-\u18af"
+                      "\ufb50-\ufdff\ufe70-\ufefc]")
+
+
+def _joins_letters(char: str) -> bool:
+    return bool(_JOINING.fullmatch(char)) and unicodedata.category(char)[0] in "LMN"
+
+
+def _joins_pictographs(before: str, after: str) -> bool:
+    """Tell whether a joiner between these texts is part of an emoji."""
+    before = _SELECTOR.sub("", before)
+    return bool(_PICTOGRAPH.fullmatch(before[-1:]) and _PICTOGRAPH.fullmatch(after[:1]))
+
+
+def _drop_invisible(char: str) -> str:
+    if char in (_ZWNJ, _ZWJ) or _SELECTOR.fullmatch(char) or "\U000e0000" <= char <= "\U000e007f":
+        return char  # depends on what is around
+    category = unicodedata.category(char)
+    if category in ("Cc", "Zl", "Zp"):
+        return " " if char.isspace() else ""
+    if category == "Cs" or (category == "Cf" and not _VISIBLE_FORMAT.fullmatch(char)):
+        return ""
+    return "" if _BLANK.fullmatch(char) else char
+
+
+def clean_name(text: str) -> str:
+    """Write a name in Unicode NFC, without invisible and direction-control characters.
+
+    Joiners and variation selectors stay where they can change what is drawn.
+    """
+    text = "".join(map(_drop_invisible, unicodedata.normalize("NFC", text)))
+    text = _TAGS.sub(lambda m: m.group(1) or "", text)
+    kept = ""
+    for i, char in enumerate(text):
+        before, after = kept[-1:], text[i + 1:i + 2]
+        if char == _ZWJ and _joins_pictographs(kept, after):
+            keep = True
+        elif char in (_ZWNJ, _ZWJ):
+            # After a virama, a joiner also matters at the end of a word.
+            keep = _joins_letters(before) and (
+                _joins_letters(after) or unicodedata.combining(before) == 9)
+        elif _SELECTOR.fullmatch(char):
+            # Not on plain text, except in keycaps such as 1️⃣
+            keep = bool(_OUTER_BLANKS.sub("", before)) and before not in (_ZWNJ, _ZWJ) and not (
+                _SELECTOR.fullmatch(before)) and (
+                not before.isascii() or (before in "0123456789#*" and after == "\u20e3"))
+        else:
+            keep = True
+        if keep:
+            kept += char
+    kept = _OUTER_BLANKS.sub("", unicodedata.normalize("NFC", kept))
+    # Selectors and blanks alone show nothing.
+    return kept if _OUTER_BLANKS.sub("", _SELECTOR.sub("", kept)) else ""
+
+
+def name_key(text: str) -> str:
+    """Return what two names must share to count as the same one."""
+    text = _SELECTOR.sub("", clean_name(text)).replace(_ZWNJ, "")
+    text = "".join(
+        char for i, char in enumerate(text)
+        if char != _ZWJ or _joins_pictographs(text[:i], text[i + 1:])
+    )
+    # All spaces are equal, however many, and so is a blank Braille cell.
+    return " ".join(unicodedata.normalize("NFC", text.casefold()).replace("\u2800", " ").split())
+
+
+# The number a name starts with: "2 €" and "2nd" start with 2, "20 km" and "2.5 km" don't
+_LEADING_NUMBER = re.compile(r"(\d+)(?![.'’٫]?\d)")
+
+
+def _numbered_names(number: int, candidates: list[str]) -> list[str]:
+    """Return the options that typing `number` could mean, when that isn't clear.
+
+    The first is the option with that number; the others have names starting with it.
+    """
+    target = candidates[number - 1]
+    others = []
+    for name in candidates:
+        start = _LEADING_NUMBER.match(clean_name(name))
+        if name != target and start and int(start.group(1)) == number:
+            others.append(name)
+    return [target, *others] if others else []
+
+
+def ballot_reference(candidate: str, candidates: list[str]) -> str:
+    """Return what to prefill to vote for an option: its number, or its name if that is unclear."""
+    number = candidates.index(candidate) + 1
+    return candidate if _numbered_names(number, candidates) else str(number)
+
+
+def has_unclear_numbers(candidates: list[str]) -> bool:
+    return any(_numbered_names(i, candidates) for i in range(1, len(candidates) + 1))
+
+
+# ----------------------------------------------------------------------------
 # Ballot parsing
 # ----------------------------------------------------------------------------
 def _resolve(token: str, candidates: list[str]) -> str:
@@ -360,16 +477,25 @@ def _resolve(token: str, candidates: list[str]) -> str:
     token = token.strip()
     if not token:
         raise BallotError("An option has no name.")
-    if token.isdecimal():  # unlike isdigit(), refuses "²", which int() can't read
-        i = int(token)
-        if 1 <= i <= len(candidates):
-            return candidates[i - 1]
-        raise BallotError(f"There is no option **{i}** (choose from 1 to {len(candidates)}).")
-    lowered = {c.lower(): c for c in candidates}
-    if token.lower() in lowered:
-        return lowered[token.lower()]
-    # unique prefix match
-    matches = [c for c in candidates if c.lower().startswith(token.lower())]
+    if token in candidates:  # only an exact match wins over look-alikes in older polls
+        return token
+    number = clean_name(token)
+    if number.isdecimal():  # unlike isdigit(), refuses "²", which int() can't read
+        i = int(number)
+        if not 1 <= i <= len(candidates):
+            raise BallotError(f"There is no option **{i}** (choose from 1 to {len(candidates)}).")
+        unclear = _numbered_names(i, candidates)
+        if unclear:
+            raise BallotError(f"“{number}” could be an option number or the start of a name. "
+                              f"Write the full name: {', '.join(unclear)}.")
+        return candidates[i - 1]
+    key, lowered = name_key(token), token.lower()
+    if not key:
+        raise BallotError("An option has no name.")
+    matches = [c for c in candidates if name_key(c) == key]
+    if not matches:  # unique prefix match, also as typed for names saved without normalisation
+        matches = [c for c in candidates
+                   if name_key(c).startswith(key) or c.lower().startswith(lowered)]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
@@ -842,16 +968,16 @@ def parse_candidates(text: str, minimum: int = 2) -> list[str]:
     result, seen = [], set()
     for raw in names:
         name = parse_candidate_name(raw)
-        if name.lower() in seen:
+        if name_key(name) in seen:
             raise BallotError(f"**{name}** is listed twice.")
-        seen.add(name.lower())
+        seen.add(name_key(name))
         result.append(name)
     return result
 
 
 def parse_candidate_name(name: str) -> str:
     """Validate one candidate name using the same rules as poll creation."""
-    n = name.strip()
+    n = clean_name(name)
     if not n:
         raise BallotError("An option has no name.")
     if len(n) > 60:

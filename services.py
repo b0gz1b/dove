@@ -347,15 +347,16 @@ def suggest_option(
     if election.status not in ("submitting", "nominating"):
         raise v.BallotError("This poll isn't taking suggestions.")
     name = v.parse_candidate_name(option)
-    if any(name.lower() == taken.lower() for taken in election.candidates) or any(
-        name.lower() == item.name.lower() for item in election.pending_options
+    key = v.name_key(name)
+    if any(key == v.name_key(taken) for taken in election.candidates) or any(
+        key == v.name_key(item.name) for item in election.pending_options
     ):
         raise v.BallotError("That option is already in the poll or waiting for approval.")
     if len(election.pending_options) >= 100:
         raise v.BallotError("This poll already has 100 suggestions waiting for approval.")
     if not is_manager:
         if any(
-            item.review_status == "rejected" and item.name.lower() == name.lower()
+            item.review_status == "rejected" and v.name_key(item.name) == key
             for item in election.option_submissions
         ):
             raise v.BallotError("That option was already rejected.")
@@ -375,6 +376,17 @@ def suggest_option(
     election.pending_options.append(submission)
     election.option_submissions.append(submission)
     return submission
+
+
+def approved_name(election: Election, proposal: OptionSubmission) -> str:
+    """Return the name under which a suggestion joins the poll.
+
+    It is checked again: an older version may have accepted it.
+    """
+    name = v.parse_candidate_name(proposal.name)
+    if v.name_key(name) in map(v.name_key, election.candidates):
+        raise v.BallotError("That option is already in the poll or waiting for approval.")
+    return name
 
 
 def _drop_proxy(election: Election, giver_id: str, *, by_giver: bool = True) -> str | None:
