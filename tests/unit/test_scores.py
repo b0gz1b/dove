@@ -1,0 +1,231 @@
+"""Scores are shown as readable numbers with a unit (issue #167)."""
+
+import asyncio
+import re
+
+import pytest
+
+import bot
+import voting
+from store import Store
+
+OPTIONS = ["A", "B", "C"]
+SETTINGS = {"k": 2, "points": [5, 3, 1]}
+# Invented ballots: 5 × A > B > C and 2 × B > A > C
+RANKINGS = [[["A"], ["B"], ["C"]]] * 5 + [[["B"], ["A"], ["C"]]] * 2
+BALLOTS = {
+    "single": ["A", "A", "B"],
+    "veto": ["A", "B", "B"],
+    "approval": [["A"], ["A", "B"], []],
+    "grades": [{"A": 7, "B": 1, "C": 0}, {"A": 6, "B": 1, "C": 0}, {"A": 4, "B": 1, "C": 0}],
+    "ranking": RANKINGS,
+}
+
+# Scores of A, B and C in the full ranking, worked out by hand. Methods left out show none.
+ENGLISH = {
+    "plurality": ("2 votes", "1 vote", "0 votes"),
+    "veto": ("1 vote against", "2 votes against", "0 votes against"),
+    "approval": ("2 approvals", "1 approval", "0 approvals"),  # the empty ballot counts
+    "range": ("average 5.67", "average 1.00", "average 0.00"),
+    "borda": ("12 points", "9 points", "0 points"),  # 5×2 + 2×1, 5×1 + 2×2
+    "kapproval": ("7 points", "7 points", "0 points"),
+    "positional": ("31 points", "25 points", "7 points"),  # 5×5 + 2×3, 5×3 + 2×5, 7×1
+    "bucklin_instant": ("median 2, 5 voters", "median 1, 7 voters", "median 0, 7 voters"),
+    "bucklin_rounds": ("5 votes", "2 votes", "0 votes"),
+    "copeland": ("2 points", "1 point", "0 points"),
+    "maximin": ("worst duel: 5 votes", "worst duel: 2 votes", "worst duel: 0 votes"),
+    # B loses to A by 5 to 2; C loses both duels by 7 to 0.
+    "dodgson": (
+        "0 votes behind in lost duels",
+        "3 votes behind in lost duels",
+        "14 votes behind in lost duels",
+    ),
+    "ranked_pairs": ("above 2 options", "above 1 option", "above 0 options"),
+}
+FRENCH = {
+    "plurality": ("2 voix", "1 voix", "0 voix"),
+    "veto": ("1 voix contre", "2 voix contre", "0 voix contre"),
+    "approval": ("2 approbations", "1 approbation", "0 approbation"),
+    "range": ("moyenne 5.67", "moyenne 1.00", "moyenne 0.00"),
+    "borda": ("12 points", "9 points", "0 point"),
+    "kapproval": ("7 points", "7 points", "0 point"),
+    "positional": ("31 points", "25 points", "7 points"),
+    "bucklin_instant": ("médiane 2, 5 votants", "médiane 1, 7 votants", "médiane 0, 7 votants"),
+    "bucklin_rounds": ("5 voix", "2 voix", "0 voix"),
+    "copeland": ("2 points", "1 point", "0 point"),
+    "maximin": ("pire duel : 5 voix", "pire duel : 2 voix", "pire duel : 0 voix"),
+    "dodgson": tuple(f"{n} voix de retard dans les duels perdus" for n in (0, 3, 14)),
+    "ranked_pairs": ("devant 2 options", "devant 1 option", "devant 0 option"),
+}
+LINE = re.compile(r"`\d+\.` (?P<names>.+?)(?: — (?P<score>.+))?")
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    store = Store(str(tmp_path / "elections.sqlite3"))
+    monkeypatch.setattr(bot, "store", store)
+    return store
+
+
+def _election(store, rule_key, ballots, *, language="en", options=OPTIONS, version=voting.CURRENT_RULES):
+    asyncio.run(store.set_guild_setting(1, "language", language))
+    election = asyncio.run(
+        store.create(
+            guild_id=1,
+            channel_id=10,
+            creator_id=99,
+            title="Scores",
+            rule_key=rule_key,
+            ballot_kind=voting.RULES[rule_key].ballot,
+            candidates=list(options),
+            options=dict(SETTINGS),
+            closes_at=None,
+        )
+    )
+    election.rules_version = version
+    election.status = "closed"
+    election.ballots = {str(100 + i): ballot for i, ballot in enumerate(ballots)}
+    return election
+
+
+def _results(election):
+    return bot.results_embed(election, bot.tally(election))
+
+
+def _field(embed, name):
+    return next(field.value for field in embed.fields if field.name == name)
+
+
+def _scores(embed, name="Full ranking"):
+    """Read {option: score shown} from a field of ranked options."""
+    scores = {}
+    for line in _field(embed, name).splitlines():
+        match = LINE.fullmatch(line)
+        for option in re.findall(r"\*\*(.+?)\*\*", match["names"]):
+            scores[option] = match["score"]
+    return scores
+
+
+@pytest.mark.parametrize("language, expected", [("en", ENGLISH), ("fr", FRENCH)])
+@pytest.mark.parametrize("rule_key", list(voting.RULES))
+def test_every_method_shows_scores_with_a_unit(store, rule_key, language, expected):
+    ballots = BALLOTS[voting.RULES[rule_key].ballot]
+
+    embed = _results(_election(store, rule_key, ballots, language=language))
+
+    name = "Full ranking" if language == "en" else "Classement complet"
+    scores = expected.get(rule_key, (None, None, None))
+    assert _scores(embed, name) == dict(zip(OPTIONS, scores))
+    assert "Fraction" not in str(embed.to_dict())
+    assert not re.search(r"\d/\d", _field(embed, name))
+
+
+def test_every_method_is_covered():
+    assert len(voting.RULES) == 23
+    assert ENGLISH.keys() == FRENCH.keys() <= voting.RULES.keys()
+
+
+@pytest.mark.parametrize(
+    "rule_key, ballots, expected",
+    [
+        # The examples of issue #167
+        (
+            "bucklin_instant",
+            [[["A", "B"]], [["A"], ["B"]]],
+            {"A": "median 0.5, 2 voters", "B": "median 0, 2 voters"},
+        ),
+        ("range", [{"A": 7}, {"A": 6}, {"A": 4}], {"A": "average 5.67"}),
+        ("borda", RANKINGS, {"A": "12 points", "B": "9 points", "C": "0 points"}),
+        (
+            "veto",
+            ["A", "B", "B"],
+            {"A": "1 vote against", "B": "2 votes against", "C": "0 votes against"},
+        ),
+        # Fractional totals: A = B = C gives 1 point each, A = B > C gives 1.5, 1.5 and 0.
+        (
+            "borda",
+            [[["A", "B", "C"]]] * 2 + [[["A", "B"], ["C"]]],
+            {"A": "3.5 points", "B": "3.5 points", "C": "2 points"},
+        ),
+        # Options left out get no support, but their ballots still count.
+        ("bucklin_rounds", [[["A"]], [["B"]], [["C"]]], dict.fromkeys(OPTIONS, "1 vote")),
+    ],
+)
+def test_examples(store, rule_key, ballots, expected):
+    options = [option for option in OPTIONS if option in expected]
+
+    embed = _results(_election(store, rule_key, ballots, options=options))
+
+    assert _scores(embed) == expected
+
+
+def test_range_score_and_chart_agree(store):
+    ballots = [{"A": 7}, {"A": 6}, {"A": 4}]
+
+    embed = _results(_election(store, "range", ballots, options=["A"]))
+
+    assert _field(embed, "Average grade (out of 10)").endswith("5.67 / 10")
+
+
+@pytest.mark.parametrize(
+    "language, unit, one_and_a_half",
+    [("en", "0.5 votes", "1.5 votes"), ("fr", "0.5 voix", "1.5 voix")],
+)
+def test_two_round_shows_fractions_of_votes(store, language, unit, one_and_a_half):
+    ballots = [[["A", "B"], ["C"]], [["A"], ["B"], ["C"]]]
+    first_round = "Round 1: first choices" if language == "en" else "Tour 1 : premiers choix"
+
+    split = _results(_election(store, "two_round", ballots[:1], language=language))
+    more = _results(_election(store, "two_round", ballots, language=language))
+
+    assert _scores(split, first_round)["A"] == unit
+    assert _scores(more, first_round)["A"] == one_and_a_half
+
+
+def test_first_choices_chart_has_at_most_two_decimals(store):
+    ballots = [[["A", "B", "C"]]] * 2 + [[["A", "B"], ["C"]]]
+
+    embed = _results(_election(store, "borda", ballots))
+
+    chart = _field(embed, "First choices (3 ballots)")
+    assert "1.17 / 3 (39%)" in chart
+    assert "0.67 / 3 (22%)" in chart
+
+
+@pytest.mark.parametrize(
+    "value, language, template",
+    [
+        ("1", "en", "{n} point"),
+        ("0", "en", "{n} points"),
+        ("3/2", "en", "{n} points"),
+        ("3/2", "fr", "{n} point"),
+        ("2", "fr", "{n} points"),
+    ],
+)
+def test_singular_and_plural(value, language, template):
+    assert voting.score_message("points", value, language)[0] == template
+
+
+@pytest.mark.parametrize(
+    "rule_key, ballots, expected",
+    [
+        ("bucklin_instant", [[["A", "B"]], [["A"], ["B"]]], {"A": "(1/2, 2)", "B": "(0, 2)"}),
+        ("range", [{"A": 7, "B": 0}, {"A": 6, "B": 0}, {"A": 4, "B": 0}], {"A": "17/3", "B": "0"}),
+        ("borda", [[["A", "B"]], [["A"], ["B"]]], {"A": "3/2", "B": "1/2"}),
+        ("veto", ["A", "B", "B"], {"A": "1", "B": "2"}),
+    ],
+)
+def test_export_keeps_exact_values(store, rule_key, ballots, expected):
+    election = _election(store, rule_key, ballots, options=["A", "B"])
+
+    data = bot.export_data(election, bot.tally(election), identified=False)
+
+    assert data["results"]["scores"] == expected
+
+
+def test_export_keeps_exact_rounds(store):
+    election = _election(store, "two_round", [[["A", "B"], ["C"]]])
+
+    data = bot.export_data(election, bot.tally(election), identified=False)
+
+    assert data["results"]["rounds"][0]["scores"] == {"A": "1/2", "B": "1/2", "C": "0"}

@@ -19,6 +19,7 @@ import signal
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import aiohttp
@@ -237,6 +238,11 @@ def poll_embed(e: Election) -> discord.Embed:
     return em
 
 
+def _score_text(unit: str, score: str, guild_id: int | None) -> str:
+    template, values = v.score_message(unit, score, i18n.language_for(store, guild_id))
+    return _t(guild_id, template, **values)
+
+
 def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
     lines, pos = [], 1
     for level in outcome.order:
@@ -245,7 +251,7 @@ def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
         if outcome.scores:
             vals = {outcome.scores.get(c) for c in level}
             if len(vals) == 1 and None not in vals:
-                score = f" — {vals.pop()}"
+                score = f" — {_score_text(outcome.score_unit, vals.pop(), guild_id)}"
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         lines.append(f"`{pos}.` {names}{tie}{score}")
         pos += len(level)
@@ -257,9 +263,8 @@ def _round_lines(round_result: v.RoundResult, guild_id: int | None) -> list[str]
     for level in round_result.order:
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         for candidate in level:
-            score = round_result.scores[candidate]
-            unit = _t(guild_id, "vote" if score == "1" else "votes")
-            lines.append(f"`{pos}.` **{_md(candidate)}**{tie} — {score} {unit}")
+            score = _score_text("votes", round_result.scores[candidate], guild_id)
+            lines.append(f"`{pos}.` **{_md(candidate)}**{tie} — {score}")
         pos += len(level)
     return lines
 
@@ -356,19 +361,25 @@ def _result_chart(e: Election) -> tuple[str, list[str]]:
         for ballot in ballots:
             for candidate, grade in ballot.items():
                 counts[candidate] += grade
-        counts = {candidate: total / len(ballots) for candidate, total in counts.items()}
+        counts = {
+            candidate: Fraction(int(total), len(ballots)) for candidate, total in counts.items()
+        }
         maximum = e.options.get("max_grade", 10)
         label = _t(
             e.guild_id, "Average grade (out of {max_grade})", max_grade=maximum
         )
         scale = maximum
-        values = {candidate: f"{grade:.2f} / {maximum}" for candidate, grade in counts.items()}
+        values = {
+            candidate: f"{v.format_number(grade, trim=False)} / {maximum}"
+            for candidate, grade in counts.items()
+        }
     else:
+        counts = dict.fromkeys(e.candidates, Fraction())
         for ballot in ballots:
             if ballot:
                 first_choices = ballot[0]
                 for candidate in first_choices:
-                    counts[candidate] += 1 / len(first_choices)
+                    counts[candidate] += Fraction(1, len(first_choices))
         label = _t(
             e.guild_id,
             "First choices ({count} ballots)",
@@ -376,7 +387,8 @@ def _result_chart(e: Election) -> tuple[str, list[str]]:
         )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: f"{v.format_number(count)} / {len(ballots)} "
+            f"({float(count / len(ballots)):.0%})"
             for candidate, count in counts.items()
         }
 
