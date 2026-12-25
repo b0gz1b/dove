@@ -18,6 +18,7 @@ import secrets
 import signal
 import sys
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -710,11 +711,26 @@ async def _refuse_over_limit(
     return True
 
 
+# One ballot at a time for each voter, so that undoing one can't undo another.
+_ballot_locks: weakref.WeakValueDictionary[tuple[int, int], asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
+
+
 async def _save_ballot(
     interaction: discord.Interaction,
     e: Election,
     data,
     ballot_owner: str | None = None,
+) -> bool:
+    """Check and save a ballot. If this returns False, the voter has been told why."""
+    lock = _ballot_locks.setdefault((e.id, interaction.user.id), asyncio.Lock())
+    async with lock:
+        return await _check_and_save_ballot(interaction, e, data, ballot_owner)
+
+
+async def _check_and_save_ballot(
+    interaction: discord.Interaction, e: Election, data, ballot_owner: str | None
 ) -> bool:
     if not e.is_open:
         await interaction.response.send_message(_not_open_text(e), ephemeral=True)
@@ -739,10 +755,7 @@ async def _save_ballot(
             return False
         if await _refuse_over_limit(interaction, e, ballot_owner):
             return False
-        e.proxy_ballots.setdefault(user_id, {})[ballot_owner] = data
-        await store.save(e)
-        schedule_refresh(interaction.client, e)
-        return True
+        return await _store_ballot(interaction, e, data, ballot_owner)
     # The voter may have given their proxy after opening this menu.
     if user_id in e.procurations:
         await interaction.response.send_message(
@@ -756,12 +769,51 @@ async def _save_ballot(
         return False
     if await _refuse_over_limit(interaction, e):
         return False
-    # In dummy mode, accumulate multiple ballots per user; otherwise overwrite
-    if e.dummy:
-        e.ballots[user_id] = [*e.ballots.get(user_id, []), data]
-    else:
-        e.ballots[user_id] = data
-    await store.save(e)
+    return await _store_ballot(interaction, e, data)
+
+
+_undoable_saves = 0
+
+
+@contextlib.contextmanager
+def _undoable_save():
+    """Mark a save whose change is undone if it fails, for `_saves_settled`."""
+    global _undoable_saves
+    _undoable_saves += 1
+    try:
+        yield
+    finally:
+        _undoable_saves -= 1
+
+
+async def _saves_settled():
+    """Wait until no change can be undone.
+
+    Erasing someone from a poll that then reopens would let them vote twice.
+    """
+    while _undoable_saves:
+        await asyncio.sleep(0.05)
+
+
+async def _store_ballot(
+    interaction: discord.Interaction, e: Election, data, ballot_owner: str | None = None
+) -> bool:
+    try:
+        with _undoable_save():
+            undo = services.put_ballot(e, str(interaction.user.id), data, ballot_owner)
+            try:
+                await store.save(e)
+            except Exception:
+                undo()
+                raise
+    except Exception:
+        log.exception("Couldn't save a ballot of election %s", e.id)
+        schedule_refresh(interaction.client, e)  # the poll may show this ballot in its count
+        await interaction.response.send_message(
+            _t(e.guild_id, "The ballot couldn't be saved, so nothing changed. Please try again."),
+            ephemeral=True,
+        )
+        return False
     schedule_refresh(interaction.client, e)
     return True
 
@@ -2038,16 +2090,17 @@ async def close_election(bot: commands.Bot, e: Election):
         if not e.is_open:
             return
         previous_order = e.ballot_order
-        services.close_election(e)
-        await _cancel_refresh(e)
-        _ensure_ballot_order(e)
-        try:
-            await store.save(e)
-        except Exception:
-            services.undo_close(e)
-            e.ballot_order = previous_order
-            schedule_refresh(bot, e)
-            raise
+        with _undoable_save():
+            services.close_election(e)
+            await _cancel_refresh(e)
+            _ensure_ballot_order(e)
+            try:
+                await store.save(e)
+            except Exception:
+                services.undo_close(e)
+                e.ballot_order = previous_order
+                schedule_refresh(bot, e)
+                raise
         await _announce_results(bot, e)
 
 
@@ -2209,6 +2262,10 @@ class BallotBot(commands.Bot):
             _close_in_background(
                 _retry_results(self, e), "publishing results failed for %s", e.id
             )
+        try:
+            await store.save_unsaved()
+        except Exception:
+            log.exception("Couldn't save the polls whose last save failed")
         try:
             expired = services.expired_elections(store, now)
             if expired:
@@ -3017,13 +3074,33 @@ async def _delete_proposal_messages(bot: commands.Bot, e: Election):
     e.proposal_message_ids = []
 
 
-async def cancel_election(bot: commands.Bot, e: Election):
+async def cancel_election(bot: commands.Bot, e: Election) -> bool:
+    """Cancel a poll. Return False if this couldn't be saved: the poll then goes on."""
     async with _close_locks.setdefault(e.id, asyncio.Lock()):
-        services.cancel_election(e)
-        await store.save(e)
+        try:
+            with _undoable_save():
+                undo = services.cancel_election(e)
+                try:
+                    await store.save(e)
+                except Exception:
+                    undo()
+                    raise
+        except v.BallotError:
+            raise
+        except Exception:
+            log.exception("Couldn't save that election %s was cancelled", e.id)
+            # A refresh in the meantime may have shown it as cancelled.
+            await _cancel_refresh(e)
+            schedule_refresh(bot, e)
+            return False
         await _refresh_poll_message(bot, e)
         await _delete_proposal_messages(bot, e)
-        await store.save(e)
+        try:
+            await store.save(e)
+        except Exception:
+            # `auto_close` tries again.
+            log.exception("Couldn't save the deleted messages of election %s", e.id)
+        return True
 
 
 @election.command(name="cancel", description="Cancel a poll for good / Annuler un sondage")
@@ -3046,7 +3123,10 @@ async def cancel(interaction: discord.Interaction, election_id: int):
     async def action(click: discord.Interaction) -> str:
         if not can_manage(click, e):
             return _not_manager_text(e)
-        await cancel_election(click.client, e)
+        if not await cancel_election(click.client, e):
+            return _t(
+                e.guild_id, "The poll couldn't be cancelled, so nothing changed. Please try again."
+            )
         return _t(e.guild_id, "Poll cancelled.")
 
     await interaction.response.send_message(
@@ -3722,9 +3802,22 @@ async def privacy_erase(interaction: discord.Interaction):
     guild_id = interaction.guild_id
 
     async def action(click: discord.Interaction) -> str:
+        await _saves_settled()
         changed = services.erase_member(store, str(click.user.id))
-        if changed:
-            await store.save(*changed)
+        try:
+            if changed:
+                await store.save(*changed)
+            else:
+                await store.save_unsaved()  # maybe an earlier erasure
+        except Exception:
+            log.exception("Couldn't save an erasure")
+            return _t(
+                guild_id,
+                "Your data was erased, but this isn't saved yet. DOVE will keep trying. Use "
+                "`/privacy erase` again in a few minutes to check.",
+            )
+        if not changed:
+            return _t(guild_id, "Finished polls no longer contain any of your data.")
         return _t(guild_id, "Your data was erased from {count} finished polls.", count=len(changed))
 
     await interaction.response.send_message(
