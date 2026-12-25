@@ -35,25 +35,25 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 
 **Syntaxe des classements.** `2 > 1 = 3` place l'option 2 en tête et les options 1 et 3 ex æquo. Les options s'écrivent par numéro ou par nom, et `~` indique aussi une égalité. Les options omises sont ex æquo à la dernière place, sauf avec Bucklin (par tours), où elles ne reçoivent aucun soutien de ce bulletin. La k-approbation et le barème personnalisé exigent un classement complet, sans égalité.
 
-**Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à la clôture et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas, et elle est publiée avec les bulletins, donc chacun peut vérifier le départage. Les résultats signalent lorsqu'un tel départage a décidé du gagnant.
+**Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à la clôture et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas, et elle est publiée avec les bulletins, donc chacun peut vérifier le départage. Les résultats signalent lorsqu'un tel départage a décidé du gagnant. Avec la méthode de Tideman, ce sont les duels qu'il faut ordonner : les duels de même force sont pris dans l'ordre de leur vainqueur, l'option favorisée par le départage en premier. Les duels qui ont le même vainqueur sont pris dans l'ordre inverse de leur perdant. Un duel à égalité parfaite est compté aussi, une fois dans chaque sens.
 
 **Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
 
 ## Utilisation
 
-Créez un sondage avec `/election create` : indiquez un titre, une méthode et 2 à 25 options séparées par des virgules. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
+Créez un sondage avec `/election create` : indiquez un titre, une méthode et 2 à 25 options séparées par des virgules. Avec `open_submissions`, vous pouvez commencer avec une seule option ou aucune. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
 
 Réglages facultatifs de `/election create` :
 
 | Réglage | Effet |
 |---|---|
 | `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes |
-| `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote |
+| `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote. Sur un sondage ouvert, `/election edit` compte à partir du moment où la commande est utilisée : le sondage peut alors durer plus longtemps |
 | `reminder_minutes` | Publie un rappel ce nombre de minutes avant la clôture |
 | `start_at` | Ouvre le vote à une date ISO 8601 avec fuseau horaire, comme `2030-01-31T18:00+00:00` |
 | `manual_start` | Garde le sondage à l'état d'ébauche jusqu'à `/election start` |
 | `open_submissions`, `max_suggestions` | Laisse les membres proposer des options à valider avant l'ouverture du vote, avec une limite de propositions en attente par membre (5 par défaut) |
-| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
+| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Un mandataire n'a pas besoin du rôle pour voter à la place d'une personne qui l'a. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
 | `public_ballots` | Autorise la publication des bulletins avec les noms |
 | `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins, au plus 100 en comptant ceux déposés par procuration |
 
@@ -75,7 +75,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 - **Modification :** une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.
 - **Résultats :** ils n'apparaissent qu'après la clôture. Pour les classements, `compare` montre ce qu'auraient donné les autres méthodes applicables. Quand une méthode change, les sondages existants gardent les règles en vigueur à leur création ; `recompute` recompte un sondage avec les règles actuelles, sans changer son résultat officiel.
 - **Publication :** `ballots` publie les bulletins s'il est utilisé dans le salon du sondage ; ailleurs, vous seul les voyez. `results` suit la même règle, mais le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent publier les résultats partout. Enfin, `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
-- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente, et doit pouvoir voir le sondage. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage, et un votant qui révoque ou change la sienne ne peut plus en donner. `/settings proxies` modifie ces deux limites.
+- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente, et doit pouvoir voir le sondage. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage. Un votant ne peut pas changer de mandataire : il peut seulement révoquer sa procuration, et ne peut alors plus en donner. Si le mandataire la refuse, il peut choisir quelqu'un d'autre. `/settings proxies` modifie ces deux limites.
 
 ## Héberger le bot
 

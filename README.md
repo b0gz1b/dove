@@ -35,25 +35,25 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 
 **Ranking syntax.** `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
 
-**Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when the poll closes and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable, and it is published with the ballots, so anyone can check the tie-break. The results say when such a tie-break decided the winner.
+**Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when the poll closes and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable, and it is published with the ballots, so anyone can check the tie-break. The results say when such a tie-break decided the winner. In Ranked Pairs, it is duels that are put in order: equally strong duels are taken in the order of their winner, the option favoured by the tie-break first. Duels with the same winner are taken in the reverse order of their loser. An exactly tied duel is included too, once in each direction.
 
 **Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
 
 ## Usage
 
-Create a poll with `/election create`: give a title, a method and 2 to 25 options separated by commas. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
+Create a poll with `/election create`: give a title, a method and 2 to 25 options separated by commas. With `open_submissions`, you can start with one option or none. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
 
 Optional settings of `/election create`:
 
 | Setting | Effect |
 |---|---|
 | `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods |
-| `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens |
+| `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens. `/election edit` on an open poll counts from the moment you use it, so the poll can then last longer |
 | `reminder_minutes` | Posts a reminder this long before closing |
 | `start_at` | Opens voting at an ISO 8601 time with a timezone, such as `2030-01-31T18:00+00:00` |
 | `manual_start` | Keeps the poll as a draft until `/election start` |
 | `open_submissions`, `max_suggestions` | Lets members suggest options for approval before voting opens, with a limit on pending suggestions per member (5 by default) |
-| `eligible_role` | Only members with this role can vote or give a proxy. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
+| `eligible_role` | Only members with this role can vote or give a proxy. A proxy holder doesn't need the role to vote for someone who has it. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
 | `public_ballots` | Allows ballots to be published with names |
 | `dummy` | Test poll: one person can cast several ballots, up to 100 including those cast by proxy |
 
@@ -75,7 +75,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 - **Editing:** once voting is open, only the closing time and the reminder can change.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
 - **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
-- **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll, and a voter who revokes or changes theirs cannot give another. `/settings proxies` changes both limits.
+- **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll. A voter can't change who holds theirs: they can only revoke it, and then can't give another. If the holder declines it, they can choose someone else. `/settings proxies` changes both limits.
 
 ## Running the bot
 

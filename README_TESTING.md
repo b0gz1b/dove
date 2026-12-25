@@ -1,6 +1,6 @@
 # Testing DOVE
 
-DOVE's unit tests do not connect to Discord and do not require a bot token. The live smoke test uses a separate test bot and guild; do not point it at a production server.
+DOVE's unit tests do not connect to Discord and do not require a bot token. The live tests use a separate test bot and guild; do not point it at a production server.
 
 ## Unit tests
 
@@ -19,9 +19,11 @@ python -m pytest -m "not integration"
 
 Election creation and rule-option validation live in `services.py`. The service accepts a `Store` dependency and does not depend on Discord objects, while command callbacks remain covered by mocked interactions.
 
-## Discord integration smoke test
+## Discord integration tests
 
-The integration test starts the bot against Discord, syncs its application commands to the configured test guild, checks the complete registered command surface, and verifies guild/channel/message API access. It exercises language settings and the open-poll workflow, including option descriptions, proposals, review/privacy, approval and rejection, proposal recaps, starting the poll, and identifying approved-option submitters. It then drives single-choice, veto, approval, grade, ranking, and repeat-ballot voting; checks ballot review, proxy delegation and proxy listings, closed results and ranked-method comparison; and verifies anonymous/identified ballot publication rules. Persisted state and the actual Discord poll, proposal, result, and publication messages are checked. Interaction objects are mocked because a bot token cannot create genuine user slash-command interactions; command registration and the resulting Discord message operations use the live API.
+`test_discord_smoke.py` starts the bot against Discord, syncs its application commands to the configured test guild, checks the complete registered command surface, and verifies guild/channel/message API access. It exercises language settings and the open-poll workflow, including option descriptions, proposals, review/privacy, approval and rejection, proposal recaps, starting the poll, and identifying approved-option submitters. It then drives single-choice, veto, approval, grade, ranking, and repeat-ballot voting; checks ballot review, proxy delegation and proxy listings, closed results and ranked-method comparison; and verifies anonymous/identified ballot publication rules. Persisted state and the actual Discord poll, proposal, result, and publication messages are checked. Interaction objects are mocked because a bot token cannot create genuine user slash-command interactions; command registration and the resulting Discord message operations use the live API.
+
+`test_discord_comprehensive.py` runs more polls from creation to closing: k-Approval, custom points, Instant-Runoff, Majority Judgment and Schulze with `compare`, scheduled and manual starts, a duration (closed by hand, without waiting), proxies held for several voters and revoked, French messages, `/election list` and `learn`, a suggestion with a description, the **Close** button and who may use it, and polls staying hidden from other servers.
 
 `test_discord_data_commands.py` covers the commands that change, export or erase a poll's data: `delete`, `/privacy erase`, `/privacy export`, `/settings retention`, `cancel`, `edit`, `export` and `decline_proxy`. For those that erase data, it reads the test's temporary database directly and checks what is kept as well as what is removed.
 
@@ -36,7 +38,7 @@ Each test creates a uniquely named temporary text channel and messages and delet
    export DEV_GUILD_ID="$TEST_GUILD_ID"
    ```
 
-3. Run the integration smoke test:
+3. Run the integration tests:
 
    ```bash
    python -m pytest -m integration
