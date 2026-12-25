@@ -486,7 +486,9 @@ def _quote(text: str) -> str:
     """Repeat typed text or a name in a BallotError: short, and without formatting the message."""
     if len(text) > 60:  # an option's name always fits
         text = text[:50] + "…"
-    return re.sub(r"([\\*_~`|\[])", r"\\\1", text)
+    # Links stay as they are: Discord doesn't format them, and would show the backslashes.
+    return re.sub(r"(https?://\S+)|([\\*_~`|\[])",
+                  lambda m: m[1] or "\\" + m[2], text)
 
 
 def _quote_all(names: list[str]) -> str:
@@ -584,6 +586,11 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
     return in_poll_order("ranking", levels, candidates)
 
 
+def _loose_key(name: str) -> str:
+    """Like name_key, for a name typed with other spaces around colons or other final commas."""
+    return re.sub(r"\s*:\s*", ":", name_key(name)).rstrip(",; ")
+
+
 def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, int]:
     """One 'name: grade' per line (or comma-separated). Every candidate must be graded.
 
@@ -591,7 +598,7 @@ def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, 
     """
     grades: dict[str, int] = {}
     one_per_line = has_list_separator(candidates)
-    keys = {name_key(c) for c in candidates}
+    keys = {_loose_key(c) for c in candidates}
     for part in re.split(r"\n" if one_per_line else r"[\n,;]+", text):
         part = part.strip()
         if one_per_line:
@@ -606,7 +613,7 @@ def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, 
         )
         m = re.match(r"^(.*?)\s*[:=]\s*(-?\d+)\s*$", part)
         # A whole name such as "Dune: 2" is an option without a grade, not "Dune" graded 2.
-        if not m or (name_key(part) in keys and name_key(m.group(1)) not in keys):
+        if not m or (_loose_key(part) in keys and _loose_key(m.group(1)) not in keys):
             raise unreadable
         try:
             c = _resolve(m.group(1), candidates)

@@ -185,7 +185,7 @@ def test_a_role_deleted_while_typing_is_refused(store):
     form.field._value = TYPED
     asyncio.run(form.on_submit(interaction))
 
-    reply = _reply(interaction).args[0]
+    reply = _reply(interaction).kwargs["content"]
     assert "no longer exists" in reply and TYPED in reply
     assert store.elections == {}
 
@@ -273,3 +273,69 @@ def test_the_grade_form_says_to_keep_one_per_line(store):
         return bot.GradesModal(e, None).field.label
 
     assert asyncio.run(label()) == "One per line, grades 0 to 10"
+
+
+def test_an_expired_refusal_gives_the_options_back(store):
+    form = _form(_command("kapproval", k=3))
+    menu = _reply(_fill(form, "Alien\nHeat")).kwargs["view"]
+    shown = menu.expire()
+    assert "Alien\nHeat" in shown["content"] and shown["view"] is None
+
+    menu.text = "x" * 3000
+    shown = menu.expire()
+    assert shown["attachments"][0].filename == "options.txt" and "file" not in shown
+
+
+def test_a_form_opened_twice_creates_one_poll(store):
+    async def run():
+        menu = bot.RetryOptionsView(1, submit, "Alien")
+        forms = []
+        for _ in range(2):
+            click = _caller()
+            await menu.on_edit(click)
+            forms.append(click.response.send_modal.await_args.args[0])
+        answers = []
+        for form in forms:
+            form.field._value = "Alien\nHeat"
+            answers.append(_caller())
+        await asyncio.gather(*(form.on_submit(a) for form, a in zip(forms, answers)))
+        return answers
+
+    sent = []
+
+    async def submit(interaction, text):
+        await asyncio.sleep(0)
+        sent.append(text)
+
+    answers = asyncio.run(run())
+    assert sent == ["Alien\nHeat"]
+    assert _reply(answers[1]).args[0] == "You already sent these options."
+
+
+def test_options_can_be_sent_again_after_a_failure(store):
+    async def run():
+        submit = AsyncMock(side_effect=[OSError("no network"), None])
+        menu = bot.RetryOptionsView(1, submit, "Alien")
+        with pytest.raises(OSError):
+            await menu.on_resubmit(_caller(), "Alien\nHeat")
+        assert menu.text == "Alien\nHeat"
+        await menu.on_resubmit(_caller(), "Alien\nHeat")
+        assert submit.await_count == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("name, typed", [
+    ("Rocky: 4", "Rocky:4"), ("Rocky : 4", "Rocky: 4"),
+    ("Good, Bad: 3", "Good, Bad : 3"), ("B: 2;", "B: 2;"),
+])
+def test_a_name_without_its_grade_is_never_read_as_one(name, typed):
+    with pytest.raises(v.BallotError, match="Couldn't read"):
+        v.parse_grades(f"{typed}\nAlien: 2", [name, "Alien"], 10)
+    assert v.parse_grades(f"{name}: 7\nAlien: 2", [name, "Alien"], 10) == {name: 7, "Alien": 2}
+
+
+def test_links_are_repeated_as_typed():
+    links = ["https://youtu.be/a_b", "https://youtu.be/c_d"]
+    with pytest.raises(v.BallotError, match="Missing: https://youtu.be/c_d$"):
+        v.parse_grades("https://youtu.be/a_b: 3", links, 10)

@@ -274,6 +274,7 @@ _FR = {
     "New poll": "Nouveau sondage",
     "Options, one per line": "Options, une par ligne",
     "Edit the options": "Modifier les options",
+    "You already sent these options.": "Vous avez déjà envoyé ces options.",
     "The role chosen for this poll no longer exists. Use `/election create` again.": "Le rôle choisi pour ce sondage n'existe plus. Utilisez de nouveau `/election create`.",
     "One per line, grades 0 to {grade}": "Une par ligne, notes de 0 à {grade}",
     "Plurality (top choice only)": "Pluralité (premier choix uniquement)",

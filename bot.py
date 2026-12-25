@@ -3426,6 +3426,7 @@ class RetryOptionsView(_Menu):
         super().__init__(guild_id)
         self.submit = submit
         self.text = text
+        self.submitted = False
         button = discord.ui.Button(
             label=_t(guild_id, "Edit the options"), style=discord.ButtonStyle.primary
         )
@@ -3438,7 +3439,17 @@ class RetryOptionsView(_Menu):
         )
 
     async def on_resubmit(self, interaction: discord.Interaction, text: str):
-        await self.submit(interaction, text)
+        if self.submitted:  # the form can be open twice, on a phone and a computer
+            return await interaction.response.send_message(
+                _t(self.guild_id, "You already sent these options."), ephemeral=True
+            )
+        self.submitted = True
+        try:
+            await self.submit(interaction, text)
+        except Exception:
+            self.submitted = False
+            self.text = text
+            raise
         # The answer has its own button if the options were refused again.
         self.stop()
         if self.edit_message is not None:
@@ -3448,18 +3459,32 @@ class RetryOptionsView(_Menu):
                 log.info("Couldn't remove the button of a refused form: %s", exc)
 
 
+    def expire(self) -> dict:
+        """Give back what was typed, as nothing else has it."""
+        text = _t(self.guild_id, "This menu has expired. Open it again.")
+        reply = _with_options(text, self.text)
+        if "file" in reply:
+            reply["attachments"] = [reply.pop("file")]
+        return {**reply, "view": None}
+
+
+def _with_options(message: str, options: str) -> dict:
+    """Return the arguments of a message that repeats typed options, in a file if needed."""
+    whole = f"{message}\n```\n{options}\n```"
+    if len(whole) <= 2000 and "```" not in options:
+        return {"content": whole}
+    return {
+        "content": message, "file": discord.File(io.BytesIO(options.encode()), "options.txt")
+    }
+
+
 async def _submit_options(interaction: discord.Interaction, text: str, *, poll: dict):
     """Create the poll described by `poll` with the options typed in a form."""
     refusal = _settings_refusal(interaction, poll)
     if refusal:
         # The command has to be used again: give back what was typed.
-        reply = f"{refusal}\n```\n{text}\n```"
-        if len(reply) <= 2000 and "```" not in text:
-            return await interaction.response.send_message(reply, ephemeral=True)
         return await interaction.response.send_message(
-            refusal,
-            file=discord.File(io.BytesIO(text.encode()), "options.txt"),
-            ephemeral=True,
+            **_with_options(refusal, text), ephemeral=True
         )
     refusal = await _create_poll(interaction, option_lines=text, **poll)
     if refusal:
