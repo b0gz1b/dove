@@ -103,3 +103,35 @@ def test_proxies_command_describes_its_parameter():
     parameter = bot.proxies.parameters[0]
 
     assert parameter.description == "The poll number / Numéro du sondage"
+
+
+CLOSED = {"en": "This poll is closed.", "fr": "Ce sondage est clôturé."}
+SETTINGS = [
+    ("kapproval", {"k": 2}, {"en": "(k = 2)", "fr": "(k = 2)"}),
+    ("positional", {"points": [5, 3, 1]}, {"en": "(points: 5, 3, 1)", "fr": "(points : 5, 3, 1)"}),
+]
+
+
+@pytest.mark.parametrize("rule_key", ["plurality", "veto", "approval", "range", "borda"])
+def test_closed_poll_says_it_is_closed_instead_of_how_to_vote(language, rule_key):
+    embed = bot.poll_embed(_poll(rule_key, status="closed"))
+
+    assert embed.description == CLOSED[language]
+
+
+@pytest.mark.parametrize("status", ["draft", "scheduled", "open", "closed", "cancelled"])
+@pytest.mark.parametrize("rule_key,options,shown", SETTINGS)
+def test_poll_always_shows_the_method_settings(language, status, rule_key, options, shown):
+    embed = bot.poll_embed(_poll(rule_key, options, status=status))
+
+    assert shown[language] in _method_field(embed)
+
+
+@pytest.mark.parametrize("rule_key,options,shown", SETTINGS)
+def test_results_show_the_method_settings(language, rule_key, options, shown):
+    election = _poll(rule_key, options, status="closed")
+    election.ballots = {"100": [["A"], ["B"], ["C"], ["D"]]}
+
+    embed = bot.results_embed(election, bot.tally(election))
+
+    assert shown[language] in _method_field(embed)

@@ -98,7 +98,21 @@ def _rule_blurb(spec: v.RuleSpec, guild_id: int | None,
 # ============================================================================
 # Embeds
 # ============================================================================
+def _rule_line(e: Election) -> str:
+    """Name the poll's method, with the settings needed to check its count."""
+    line = _rule_label(v.RULES[e.rule_key], e.guild_id)
+    if e.rule_key == "kapproval":
+        line += f" (k = {e.options.get('k', 1)})"
+    if e.rule_key == "positional":
+        line += _t(
+            e.guild_id, " (points: {points})", points=", ".join(map(str, e.options["points"]))
+        )
+    return line
+
+
 def _instructions(e: Election) -> str:
+    if e.status == "closed":
+        return _t(e.guild_id, "This poll is closed.")
     if e.status in ("submitting", "nominating"):
         return _t(
             e.guild_id,
@@ -185,16 +199,9 @@ def poll_embed(e: Election) -> discord.Embed:
         em.description += "\n\n" + _t(
             e.guild_id, "Some options have a description: `/election option_info`."
         )
-    rule_line = _rule_label(spec, e.guild_id)
-    if e.status in ("open", "draft", "scheduled") and e.rule_key == "kapproval":
-        rule_line += f" (k = {e.options['k']})"
-    if e.status in ("open", "draft", "scheduled") and e.rule_key == "positional":
-        rule_line += _t(
-            e.guild_id, " (points: {points})", points=", ".join(map(str, e.options["points"]))
-        )
     em.add_field(
         name=_t(e.guild_id, "Voting method"),
-        value=f"**{rule_line}**\n{_rule_blurb(spec, e.guild_id, e.rules_version)}\n"
+        value=f"**{_rule_line(e)}**\n{_rule_blurb(spec, e.guild_id, e.rules_version)}\n"
         f"[{_t(e.guild_id, 'Wikipedia')}]({spec.wikipedia_url})",
         inline=False,
     )
@@ -425,7 +432,6 @@ def _rules_note(e: Election, recompute: bool) -> str:
 
 
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
-    spec = v.RULES[e.rule_key]
     if outcome.error:
         return discord.Embed(
             title=f"{_md(e.title)}{_t(e.guild_id, ': no result')}",
@@ -483,7 +489,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     _add_chunked_lines(
         em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
     )
-    em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_label(spec, e.guild_id), inline=True)
+    em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_line(e), inline=True)
     em.add_field(name=_t(e.guild_id, "Ballots"), value=str(len(effective_ballots(e))), inline=True)
     em.add_field(
         name=_t(e.guild_id, "Publishing ballots"),
