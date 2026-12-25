@@ -157,6 +157,8 @@ _FR = {
     "Results": "Résultats",
     "All tied winners are shown.": "Tous les gagnants ex æquo sont indiqués.",
     "Comparison of voting methods: {title}": "Comparaison des méthodes de vote : {title}",
+    "This comparison uses the earlier rules, from when the poll was created. To compare with the current ones, use `/election results` with `compare` and `recompute`.": "Cette comparaison utilise les règles antérieures, en vigueur à la création du sondage. Pour comparer avec les règles actuelles, utilisez `/election results` avec `compare` et `recompute`.",
+    "This comparison uses the current rules, not those from when the poll was created.": "Cette comparaison utilise les règles actuelles, et non celles en vigueur à la création du sondage.",
     "Every method gives the same result.": "Toutes les méthodes donnent le même résultat.",
     "The methods give **{count}** different results:": "Les méthodes donnent **{count}** résultats différents :",
     "Vote": "Voter",

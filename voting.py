@@ -939,8 +939,12 @@ def breaks_ties_while_counting(rule_key: str) -> bool:
 
 def compare_rankings(raw_ballots: list, candidates: list[str],
                      seed: str | None = None,
-                     rules_version: int = CURRENT_RULES) -> dict[str, Outcome]:
-    """Run every option-free rule on the same ranked ballots. Returns {label: Outcome}."""
+                     rules_version: int = CURRENT_RULES, rule_key: str | None = None,
+                     options: dict | None = None) -> dict[str, Outcome]:
+    """Run every option-free rule on the same ranked ballots. Returns {label: Outcome}.
+
+    `rule_key` and `options` are the poll's method and settings. They add that method if it
+    needs settings, since it isn't option-free."""
     results: dict[str, Outcome] = {}
     if not raw_ballots:
         return results
@@ -952,6 +956,10 @@ def compare_rankings(raw_ballots: list, candidates: list[str],
     for key in COMPARABLE_ON_RANKINGS:
         results[RULES[key].label] = evaluate(key, "ranking", raw_ballots, candidates, seed=seed,
                                              rules_version=rules_version)
+    if rule_key and RULES[rule_key].ballot == "ranking" and RULES[rule_key].needs:
+        results[RULES[rule_key].label] = evaluate(
+            rule_key, "ranking", raw_ballots, candidates, options, seed=seed,
+            rules_version=rules_version)
     return results
 
 
