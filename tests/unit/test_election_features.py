@@ -178,8 +178,8 @@ def test_ballot_publication_and_counts_use_effective_proxy_ballots(tmp_path, mon
     asyncio.run(bot.ballots.callback(identified, election.id, identified=True))
     identified_text = identified.response.send_message.await_args.args[0]
     assert "<@200>" in identified_text and "<@300>" in identified_text
-    assert "Beta" in identified_text.split("<@200>: ", 1)[1].splitlines()[0]
-    assert "Alpha" in identified_text.split("<@300>: ", 1)[1].splitlines()[0]
+    assert "Beta" in identified_text.split("<@200> (by proxy): ", 1)[1].splitlines()[0]
+    assert "Alpha" in identified_text.split("<@300> (by proxy): ", 1)[1].splitlines()[0]
 
 
 def test_raw_but_ineffective_ballots_are_not_published_or_counted(tmp_path, monkeypatch):
@@ -2565,7 +2565,7 @@ def test_export_allows_a_recount_and_follows_the_publication_rules(
     asyncio.run(bot.export.callback(creator, election.id, identified=identified))
     reply = creator.followup.send.await_args.kwargs
     assert reply["ephemeral"] is True
-    content = reply["file"].fp.read().decode()
+    content = reply["files"][0].fp.read().decode()
     data = json.loads(content)
 
     assert ("100001" in content) == identified

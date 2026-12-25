@@ -273,3 +273,59 @@ def test_new_buttons_are_registered_and_translated():
     assert bot.WithdrawButton.__discord_ui_compiled_template__.fullmatch("results:without:12")
     assert bot.CountButton.__discord_ui_compiled_template__.fullmatch("results:count:12")
     assert "Show the count" in i18n._FR
+
+
+def _withdraw_view(e, removed):
+    view = bot.WithdrawView(e)
+    view.selected = view.previewed = removed
+    view.nonce = "abc"
+    return view
+
+
+def test_second_click_that_arrives_late_does_not_publish_again(store):
+    e = _closed(store)
+
+    async def run():
+        view, channel = _withdraw_view(e, ["B"]), MagicMock()
+        channel.send = AsyncMock()
+        first, late = _click(99), _click(99)
+        for click in (first, late):
+            click.client.get_channel = MagicMock(return_value=channel)
+
+        async def slow_defer():
+            await view.on_publish(first)
+
+        late.response.defer = slow_defer  # the first click is handled in the meantime
+        await view.on_publish(late)
+        channel.send.assert_awaited_once()
+        assert channel.send.await_args.kwargs["nonce"] == "abc"
+
+    asyncio.run(run())
+
+
+def test_outdated_choices_are_not_counted(store, monkeypatch):
+    e = _closed(store, candidates=["A", "B", "C", "D"], ballots=[[["A"], ["B"], ["C"], ["D"]]])
+    counted = []
+    evaluate = bot.v.evaluate
+
+    def spy(rule, kind, ballots, names, *args, **kwargs):
+        counted.append(names)
+        return evaluate(rule, kind, ballots, names, *args, **kwargs)
+
+    monkeypatch.setattr(bot.v, "evaluate", spy)
+
+    async def run():
+        view = bot.WithdrawView(e)
+        lock = bot._count_locks.setdefault(e.guild_id, asyncio.Lock())
+        async with lock:  # another count is running
+            tasks = []
+            for index in "012":
+                view.select._values = [index]
+                tasks.append(asyncio.create_task(view.on_select(_click(99))))
+                for _ in range(5):
+                    await asyncio.sleep(0)
+        await asyncio.gather(*tasks)
+        return view.previewed
+
+    assert asyncio.run(run()) == ["C"]
+    assert counted == [["A", "B", "D"]]

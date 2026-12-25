@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
 import json
 import secrets
 import time
@@ -172,7 +175,9 @@ async def create_election(
         if manual_start or scheduled_start is not None:
             options["duration_minutes"] = duration_minutes
 
+    opens_now = not (open_submissions or manual_start or scheduled_start is not None)
     return await election_store.create(
+        tie_break_seed=_draw_seed() if opens_now else None,
         guild_id=guild_id,
         channel_id=channel_id,
         creator_id=creator_id,
@@ -245,9 +250,11 @@ def start_election(election: Election, *, now: float | None = None):
     _check_enough_options(election)
 
     before = {
-        name: getattr(election, name) for name in ("options", "closes_at", "starts_at", "status")
+        name: getattr(election, name)
+        for name in ("options", "closes_at", "starts_at", "status", "tie_break_seed")
     }
     election.options = options
+    election.tie_break_seed = _draw_seed()
     election.closes_at = (
         (time.time() if now is None else now) + duration * 60 if duration else None
     )
@@ -261,20 +268,39 @@ def start_election(election: Election, *, now: float | None = None):
     return undo
 
 
-def close_election(election: Election) -> None:
-    """Stop the vote and draw the seed that settles ties inside the voting method.
+# Tells these seeds from those that older versions draw at closing. It is part of the seed.
+_DRAWN_AT_OPENING = "opening-"
 
-    Drawing it any earlier would let someone who can read it predict who wins ties.
+
+def _draw_seed() -> str:
+    """Draw the seed that settles ties inside the voting method, when voting opens."""
+    return _DRAWN_AT_OPENING + secrets.token_hex(16)
+
+
+def seed_fingerprint(election: Election) -> str | None:
+    """Return the SHA-256 shown on the poll from its opening, if the seed was drawn then.
+
+    It proves that the seed wasn't drawn again after the votes.
     """
-    election.tie_break_seed = secrets.token_hex(16)
+    seed = election.tie_break_seed or ""
+    if not seed.startswith(_DRAWN_AT_OPENING):
+        return None
+    return hashlib.sha256(seed.encode()).hexdigest()
+
+
+def close_election(election: Election) -> None:
+    """Stop the vote."""
+    if seed_fingerprint(election) is None:  # opened by an older version
+        election.tie_break_seed = secrets.token_hex(16)
     election.status = "closed"
     election.closed_at = time.time()
     election.pending_results_page = 0
 
 
 def undo_close(election: Election) -> None:
-    """Reopen a poll whose closure couldn't be saved. The next closure draws a new seed."""
-    election.tie_break_seed = None
+    """Reopen a poll whose closure couldn't be saved."""
+    if seed_fingerprint(election) is None:
+        election.tie_break_seed = None  # the next closure draws it
     election.status = "open"
     election.closed_at = None
     election.pending_results_page = None
@@ -665,6 +691,43 @@ def note_present_guilds(election_store: Store, present: set[int], now: float) ->
     known = {election.guild_id for election in election_store.elections.values()}
     for guild_id in known | {int(guild_id) for guild_id in election_store.guild_settings}:
         note_guild(election_store, guild_id, None if guild_id in present else now)
+
+
+def ballots_csv(data: dict, *, labels: tuple[str, str, str], delimiter: str = ",") -> bytes:
+    """Write the ballots of `bot.export_data` for a spreadsheet, one row per ballot.
+
+    Each option has a column: its rank (tied options share it), its grade, or 1 and 0. It is
+    empty if the ballot leaves the option out. `labels` name the first columns.
+    """
+    poll, ballots = data["poll"], data["ballots"]
+    named = any("voter_id" in entry for entry in ballots)
+    text = io.StringIO()
+    writer = csv.writer(text, delimiter=delimiter)
+    writer.writerow([*(labels if named else labels[:1]), *map(_not_a_formula, poll["options"])])
+    for number, entry in enumerate(ballots, 1):
+        row = [number]
+        if named:
+            voter = entry["voter_id"]
+            # As a bare number, a spreadsheet would round it.
+            row += [f"<@{voter}>" if voter.isdecimal() else voter, int(entry["by_proxy"])]
+        row += _ballot_cells(poll["ballot"], entry["ballot"], poll["options"])
+        writer.writerow(row)
+    return text.getvalue().encode("utf-8-sig")  # Excel needs the byte order mark
+
+
+def _not_a_formula(name: str) -> str:
+    """Members choose the names of options: a spreadsheet must not run them."""
+    return "'" + name if name.startswith(("=", "+", "-", "@")) else name
+
+
+def _ballot_cells(kind: str, ballot, options: list[str]) -> list:
+    if kind == "ranking":
+        ranks = {name: rank for rank, level in enumerate(ballot, 1) for name in level}
+        return [ranks.get(name, "") for name in options]
+    if kind == "grades":
+        return [ballot.get(name, "") for name in options]
+    chosen = ballot if kind == "approval" else [ballot]
+    return [int(name in chosen) for name in options]
 
 
 def member_data(election_store: Store, user_id: str) -> dict:

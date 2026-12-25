@@ -274,8 +274,21 @@ def poll_embed(e: Election) -> discord.Embed:
             e.guild_id,
             " • Ties during the count: alphabetical order"
             if e.status == "closed" and e.tie_break_seed is None
+            else " • Ties during the count: random draw when voting opens"
+            if services.is_not_started(e) or services.seed_fingerprint(e)
             else " • Ties during the count: random draw at closing",
         )
+        fingerprint = services.seed_fingerprint(e)
+        if fingerprint:
+            value = _t(
+                e.guild_id,
+                "A random seed settles them. It was drawn when voting opened, and is shown when "
+                "the poll closes. Its SHA-256: `{fingerprint}`",
+                fingerprint=fingerprint,
+            )
+            if e.status == "closed":
+                value += "\n" + _t(e.guild_id, "Tie-break seed: `{seed}`", seed=e.tie_break_seed)
+            em.add_field(name=_t(e.guild_id, "Ties during the count"), value=value, inline=False)
     em.set_footer(text=footer)
     if e.status == "cancelled":
         em.description = (
@@ -2066,7 +2079,9 @@ async def _withdrawal_poll(
     return None
 
 
-async def _count_without(e: Election, removed: list[str]) -> v.Outcome | None:
+async def _count_without(
+    e: Election, removed: list[str], still_wanted=lambda: True
+) -> v.Outcome | None:
     """Count a closed poll again without some options. None: fewer than two would be left."""
     remaining = [c for c in e.candidates if c not in removed]
     if len(remaining) < 2:
@@ -2085,7 +2100,7 @@ async def _count_without(e: Election, removed: list[str]) -> v.Outcome | None:
             rules_version=rules_version,
         )
 
-    return await _count_once(e, f"without:{json.dumps(sorted(removed))}", prepare)
+    return await _count_once(e, f"without:{json.dumps(sorted(removed))}", prepare, still_wanted)
 
 
 def _bold_names(names: list[str]) -> str:
@@ -2157,6 +2172,7 @@ class WithdrawView(_Menu):
         self.selected: list[str] = []
         self.previewed: list[str] = []  # what the message shows, and Publish posts
         self.publishing = False
+        self.nonce = None
         self.select = discord.ui.Select(
             placeholder=_t(e.guild_id, "Choose one or more options"),
             max_values=len(e.candidates) - 1,
@@ -2180,10 +2196,15 @@ class WithdrawView(_Menu):
         if e is None:
             return
         removed = self.selected = [e.candidates[int(value)] for value in values]
-        outcome = await _count_without(e, removed)
-        if removed is not self.selected or self.is_finished():
-            return  # a newer choice, or already published
+
+        def still_wanted() -> bool:  # not after a newer choice, or once published
+            return removed is self.selected and not self.is_finished()
+
+        outcome = await _count_without(e, removed, still_wanted)
+        if not still_wanted():
+            return
         self.previewed = removed
+        self.nonce = secrets.token_hex(8)
         for option in self.select.options:
             option.default = option.value in values
         self.publish_button.disabled = outcome is None or bool(outcome.error)
@@ -2194,7 +2215,7 @@ class WithdrawView(_Menu):
     async def on_publish(self, interaction: discord.Interaction):
         await interaction.response.defer()
         e = await _withdrawal_poll(interaction, self.election_id)
-        if e is None or self.publishing or not self.previewed:
+        if e is None or self.publishing or self.is_finished() or not self.previewed:
             return
         self.publishing = True
         try:
@@ -2211,6 +2232,7 @@ class WithdrawView(_Menu):
                 )
             await channel.send(
                 embed=withdrawal_embed(e, removed, outcome),
+                nonce=self.nonce,  # Discord ignores it if a first try arrived after all
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except DISCORD_ERRORS as exc:
@@ -3048,16 +3070,19 @@ def tally(e: Election, *, recompute: bool = False) -> v.Outcome:
     return _prepare_count(e, recompute)()
 
 
-async def _count_once(e: Election, key: str, prepare):
+async def _count_once(e: Election, key: str, prepare, still_wanted=lambda: True):
     """Run a slow count of a closed poll in a thread, or return the result of the last time.
 
     `prepare` returns the function to run. It is called here, not in the thread, so that the poll
     can't change while it reads the ballots. The result is shared between callers, so they must not change it.
+    `still_wanted` is asked after waiting for other counts: if it says no, return None.
     """
     # A closure that couldn't be saved is undone, and the next one draws another seed.
     key = (e.tie_break_seed, key)
     async with _count_locks.setdefault(e.guild_id, asyncio.Lock()):
         if key not in e._counts:
+            if not still_wanted():
+                return None
             e._counts[key] = await asyncio.get_running_loop().run_in_executor(
                 _count_threads, prepare()
             )
@@ -4785,7 +4810,11 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
     by_key = dict(zip(_effective_ballot_order_keys(ballots), ballots))
     for i, key in enumerate(order, 1):
         user_id, data = by_key[key]
-        identity = f"{_mention(e, user_id)}{colon}" if identified else ""
+        identity = ""
+        if identified:  # without names, a proxy would help to guess whose ballot it is
+            by_proxy = services.proxy_ballot_is_cast(e, user_id)
+            identity = _mention(e, user_id) + (_t(e.guild_id, " (by proxy)") if by_proxy else "")
+            identity += colon
         lines.append(
             f"**{_t(e.guild_id, 'Ballot {number}', number=i)}**{colon}"
             f"{identity}{describe_ballot(e, data)}"
@@ -4843,7 +4872,11 @@ def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
             "error": outcome.error,
         },
         "ballots": [
-            {"voter_id": by_key[key][0], "ballot": by_key[key][1]}
+            {
+                "voter_id": by_key[key][0],
+                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
+                "ballot": by_key[key][1],
+            }
             if identified
             else {"ballot": by_key[key][1]}
             for key in _ensure_ballot_order(e)
@@ -4870,8 +4903,18 @@ async def export(interaction: discord.Interaction, election_id: int, identified:
     data = export_data(e, await count_closed(e), identified=identified)
     await store.save(e)  # exporting may have drawn the ballot order
     content = json.dumps(data, ensure_ascii=False, indent=2).encode()
+    table = services.ballots_csv(
+        data,
+        labels=tuple(_t(e.guild_id, label) for label in ("Ballot", "Voter", "By proxy")),
+        # What a spreadsheet expects where decimals are written with a comma
+        delimiter=";" if i18n.language_for(store, e.guild_id) == "fr" else ",",
+    )
     await interaction.followup.send(
-        file=discord.File(io.BytesIO(content), f"dove-poll-{e.id}.json"), ephemeral=True
+        files=[
+            discord.File(io.BytesIO(content), f"dove-poll-{e.id}.json"),
+            discord.File(io.BytesIO(table), f"dove-poll-{e.id}.csv"),
+        ],
+        ephemeral=True,
     )
 
 

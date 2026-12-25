@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -239,7 +240,7 @@ def test_create_election_rejects_invalid_input_without_persisting(
     assert store.next_id == 1
 
 
-def test_close_election_draws_a_new_seed_only_when_the_poll_closes(tmp_path):
+def test_seed_is_drawn_when_voting_opens_and_kept_at_closing(tmp_path):
     store = Store(str(tmp_path / "elections.db"))
 
     async def create():
@@ -249,13 +250,17 @@ def test_close_election_draws_a_new_seed_only_when_the_poll_closes(tmp_path):
         )
 
     first, second = asyncio.run(create()), asyncio.run(create())
-    assert first.tie_break_seed is None
+    seed, fingerprint = first.tie_break_seed, services.seed_fingerprint(first)
+    assert fingerprint == hashlib.sha256(seed.encode()).hexdigest()
 
     services.close_election(first)
-    services.close_election(second)
+    assert first.tie_break_seed == seed
+    services.undo_close(first)
+    services.close_election(first)
 
-    assert first.status == "closed"
-    assert len(first.tie_break_seed) == 32
+    assert first.status == "closed" and first.tie_break_seed == seed
+    assert services.seed_fingerprint(first) == fingerprint
+    assert len(first.tie_break_seed) == len("opening-") + 32
     assert first.tie_break_seed != second.tie_break_seed
 
 

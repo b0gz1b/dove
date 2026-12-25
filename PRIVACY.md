@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.8 — **Date d'entrée en vigueur :** 25 décembre 2026
+**Version :** 1.9 — **Date d'entrée en vigueur :** 25 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -17,7 +17,7 @@ Pour faire fonctionner les élections, DOVE enregistre les données dans une bas
 - les identifiants Discord du serveur, du salon, de l'élection, de son créateur, des votants et des auteurs ou réviseurs de propositions ;
 - le titre de l'élection, les options, les descriptions facultatives, la règle et ses paramètres, les dates, l'état et les identifiants des messages du sondage et des propositions ;
 - les bulletins (choix, classement, approbations ou notes), les procurations, le nombre de fois où chaque votant a révoqué la sienne, les procurations refusées et les bulletins déposés par un mandataire pour chaque votant ;
-- le rôle autorisé à voter, le réglage du rappel et l'heure de clôture pour laquelle il a été publié, la graine aléatoire de départage (tirée à la clôture) et l'ordre dans lequel les bulletins sont publiés, qui contient les identifiants des votants ;
+- le rôle autorisé à voter, le réglage du rappel et l'heure de clôture pour laquelle il a été publié, la graine aléatoire de départage (tirée à l'ouverture du vote) et l'ordre dans lequel les bulletins sont publiés, qui contient les identifiants des votants ;
 - les réglages du serveur : la langue, les limites de procuration, la durée de conservation et la date de son activation, ainsi que la date à laquelle le serveur a retiré le bot (effacée s'il est réinvité).
 
 Les bulletins sont associés aux identifiants des votants afin d'empêcher les votes multiples et de permettre à chacun de consulter son bulletin. SQLite utilise le mode WAL : les fichiers `-wal` et `-shm` associés peuvent contenir des données et doivent être protégés avec la base. Pour une sauvegarde cohérente, utiliser une méthode compatible avec SQLite ou arrêter le bot, et conserver ensemble la base et ses fichiers WAL/SHM. Le bot ne chiffre pas ces fichiers ; l'exploitant doit protéger l'accès au serveur, à la base et aux sauvegardes. Le bot n'a besoin d'aucun intent privilégié et le code ne met en place ni publicité, ni profilage, ni suivi analytique. Discord et l'hébergeur peuvent toutefois traiter des données selon leurs propres politiques.
@@ -36,7 +36,7 @@ Le responsable du traitement doit documenter, pour son déploiement, la base jur
 
 ### Publication facultative des bulletins
 
-Après clôture, le créateur du sondage ou une personne ayant la permission **Gérer le serveur** peut demander la publication de bulletins anonymisés, même si `public_ballots` n'a pas été activé. Si l'organisateur active `public_ballots` à la création de l'élection, cette personne peut aussi choisir de publier les bulletins accompagnés de l'identité Discord du votant. Les identifiants ne sont pas inclus dans le mode anonymisé, mais les préférences individuelles peuvent rester déductibles du contexte ou d'informations externes. Les mêmes personnes peuvent aussi télécharger les bulletins d'un sondage clos avec `/election export`, sans rien publier dans un salon, avec les identifiants des votants si `public_ballots` est activé. La publication nominative est facultative et n'est pas nécessaire au fonctionnement du bot ; l'organisateur doit en informer les participants avant le vote et évaluer les risques. Une publication sur Discord peut être copiée ou conservée par d'autres personnes et le responsable ne peut garantir l'effacement de ces copies.
+Après clôture, le créateur du sondage ou une personne ayant la permission **Gérer le serveur** peut demander la publication de bulletins anonymisés, même si `public_ballots` n'a pas été activé. Si l'organisateur active `public_ballots` à la création de l'élection, cette personne peut aussi choisir de publier les bulletins accompagnés de l'identité Discord du votant ; les bulletins déposés par procuration sont alors signalés, sans nommer le mandataire. Les identifiants ne sont pas inclus dans le mode anonymisé, mais les préférences individuelles peuvent rester déductibles du contexte ou d'informations externes. Les mêmes personnes peuvent aussi télécharger les bulletins d'un sondage clos avec `/election export`, sans rien publier dans un salon, avec les identifiants des votants si `public_ballots` est activé. La publication nominative est facultative et n'est pas nécessaire au fonctionnement du bot ; l'organisateur doit en informer les participants avant le vote et évaluer les risques. Une publication sur Discord peut être copiée ou conservée par d'autres personnes et le responsable ne peut garantir l'effacement de ces copies.
 
 ### Destinataires et transferts
 
@@ -64,7 +64,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.8 — **Effective date:** 25 December 2026
+**Version:** 1.9 — **Effective date:** 25 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -79,7 +79,7 @@ To operate elections, DOVE stores data in a SQLite database at the path configur
 - Discord server, channel, election, creator, voter, and option submitter or reviewer identifiers;
 - election title, choices, optional descriptions, rule and parameters, timestamps, status, and identifiers of the poll and suggestion messages;
 - ballots (choices, rankings, approvals, or grades), proxy assignments, how many times each voter revoked theirs, which proxies were declined, and ballots cast by a proxy holder for each voter;
-- the role allowed to vote, the reminder setting and the closing time it was last posted for, the random tie-break seed (drawn when the poll closes), and the order in which ballots are published, which contains voter identifiers;
+- the role allowed to vote, the reminder setting and the closing time it was last posted for, the random tie-break seed (drawn when voting opens), and the order in which ballots are published, which contains voter identifiers;
 - server settings: language, proxy limits, the retention period and the date it was turned on, and the date when the server removed the bot (cleared if it is invited back).
 
 Ballots are associated with voter identifiers to prevent duplicate voting and let users view their own ballot. SQLite uses write-ahead logging (WAL); the related `-wal` and `-shm` files may contain data and must be protected along with the database. For a consistent backup, use a SQLite-aware method or stop the bot, and keep the database and its WAL/SHM files together. The bot does not encrypt these files; the operator must protect access to the server, database, and backups. The bot does not require privileged Discord intents and the code does not implement advertising, profiling, or analytics tracking. Discord and the hosting provider may process data under their own policies.
@@ -98,7 +98,7 @@ For each deployment, the controller must document the applicable GDPR and French
 
 ### Optional ballot publication
 
-After closure, the poll creator or someone with **Manage Server** permission may request publication of anonymized ballots, whether or not `public_ballots` was enabled. If the organizer enables `public_ballots` at creation, that person may also choose to publish ballots with the voter's Discord identity. Identifiers are omitted in anonymized mode, but individual preferences may still be inferred from context or other information. The same people can also download the ballots of a closed poll with `/election export`, without posting anything in a channel, with voter IDs if `public_ballots` is enabled. Identified publication is optional and not required for the bot to work; organizers must notify participants before voting and assess the risks. Discord content may be copied or retained by others, and the controller cannot ensure deletion of those copies.
+After closure, the poll creator or someone with **Manage Server** permission may request publication of anonymized ballots, whether or not `public_ballots` was enabled. If the organizer enables `public_ballots` at creation, that person may also choose to publish ballots with the voter's Discord identity; ballots cast by proxy are then marked as such, without naming the holder. Identifiers are omitted in anonymized mode, but individual preferences may still be inferred from context or other information. The same people can also download the ballots of a closed poll with `/election export`, without posting anything in a channel, with voter IDs if `public_ballots` is enabled. Identified publication is optional and not required for the bot to work; organizers must notify participants before voting and assess the risks. Discord content may be copied or retained by others, and the controller cannot ensure deletion of those copies.
 
 ### Recipients and transfers
 
