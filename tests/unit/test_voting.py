@@ -310,6 +310,7 @@ def test_harmless_internal_ties_are_not_reported(rule_key):
 
     assert result.winners == ["A"]
     assert not result.tie_break_decided
+    assert result.lower_places_drawn  # B and C are second and third in the order drawn
 
 
 def test_ties_announced_by_the_method_are_not_internal_tie_breaks():

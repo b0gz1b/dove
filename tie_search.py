@@ -145,6 +145,38 @@ class Search:
         tied = [c for c, score in votes.items() if score == second]
         return [above | sum(chosen) for chosen in combinations(tied, 2 - above.bit_count())]
 
+    def other_order(self, winners: list[str]) -> bool:
+        """Tell whether some draw changes the order shown under the results. Only call this when
+        every draw gives these winners. It needs no bound."""
+        if self.rule_key == "two_round":  # other finalists, other first places
+            return len(self._finalists()) > 1
+        if self.rule_key == "coombs" and self.split:
+            return self._elimination_order(self.full, self.bit[winners[0]], {}) is None
+        # The order is that of the eliminations, so any tie along the way changes it
+        remaining = self.full
+        while remaining.bit_count() > 1:
+            tied = self._step(remaining)[0]
+            if len(tied) > 1:
+                return True
+            remaining &= ~tied[0]
+        return False
+
+    def _elimination_order(self, remaining: int, winner: int, known: dict) -> tuple | None:
+        """Return the order in which the options other than `winner` are eliminated, or None
+        if it depends on the draw. Coombs moves a majority winner to the top (since version 1),
+        so a tie between the winner and one other option may not change anything."""
+        if remaining.bit_count() == 1:
+            return () if remaining == winner else (remaining,)
+        if remaining not in known:
+            tied = self._step(remaining)[0]
+            orders = set()
+            if sum(c != winner for c in tied) < 2:  # else two options can swap places
+                for c in tied:
+                    rest = self._elimination_order(remaining & ~c, winner, known)
+                    orders.add(rest if rest is None or c == winner else (c, *rest))
+            known[remaining] = orders.pop() if len(orders) == 1 else None
+        return known[remaining]
+
     def other_winner(self, winners: list[str]) -> bool | None:
         """Tell whether some draw gives other winners, or None if the search is too long."""
         actual = sum(self.bit[c] for c in winners)

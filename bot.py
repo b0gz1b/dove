@@ -417,6 +417,13 @@ def _rules_note(e: Election, recompute: bool) -> str:
     return note + "\n\n"
 
 
+def _lower_places_notice(e: Election, outcome: v.Outcome) -> list[str]:
+    # Without a seed, ties were settled by alphabetical order: nothing was drawn.
+    if not outcome.lower_places_drawn or e.tie_break_seed is None:
+        return []
+    return [_t(e.guild_id, "Some places below the winner were settled by random draw.")]
+
+
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
     spec = v.RULES[e.rule_key]
     if outcome.error:
@@ -458,7 +465,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     _add_chunked_lines(
         em,
         _t(e.guild_id, "Full ranking"),
-        _rank_lines(outcome, e.guild_id).splitlines(),
+        _rank_lines(outcome, e.guild_id).splitlines() + _lower_places_notice(e, outcome),
         _t(e.guild_id, "Full ranking (continued)"),
     )
     round_labels = {

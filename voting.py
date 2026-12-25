@@ -525,6 +525,8 @@ class Outcome:
     rounds: list[RoundResult] = field(default_factory=list)
     # True if settling the ties inside the method in another order would change the winners.
     tie_break_decided: bool = False
+    # True if it would keep the winners but change the order of the places below them.
+    lower_places_drawn: bool = False
 
 
 def _fmt_score(x) -> str:
@@ -636,14 +638,24 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
     # polls the other runs.
     if (rule_key in _INTERNAL_TIE_RULES and not outcome.error
             and run(order, tie_break=w.Priority.UNAMBIGUOUS).error):
-        decided = None
+        decided = search = None
+        reordered = False
         if rule_key in tie_search.ELIMINATION_RULES:
             rankings = [_complete_ranking(b, order) for b in raw_ballots]
             search = tie_search.Search(rule_key, rankings, order, rules_version)
             decided = search.other_winner(outcome.winners)
         if decided is None:
-            decided = any(run(other).winners != outcome.winners for other in _other_orders(order))
+            decided = False
+            for other in map(run, _other_orders(order)):
+                if other.winners != outcome.winners:
+                    decided = True
+                    break
+                reordered = reordered or other.order != outcome.order
         outcome.tie_break_decided = decided
+        if not decided:
+            outcome.lower_places_drawn = (
+                search.other_order(outcome.winners) if search else reordered
+            )
     return outcome
 
 
