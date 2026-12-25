@@ -127,9 +127,113 @@ cd /opt/appdata/compose
 docker compose up -d
 ```
 
-To update, run `docker compose pull && docker compose up -d --wait`: it fails if the bot doesn't get ready. To stay on a fixed version, set it in `.env`, for example `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. The [releases](https://github.com/b0gz1b/dove/releases) list what changed. Until 1.0, a new middle number (0.**2**.0) may need action from you, and a new last number (0.1.**1**) only brings fixes.
+To update, see [Backing up, restoring and upgrading](#backing-up-restoring-and-upgrading). To stay on a fixed version, set it in `.env`, for example `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`.
 
-**Going back to an earlier version** is possible, but only to versions released after 0.1.0. [Back up the database](#data-and-privacy) first. The earlier version keeps the saved information it doesn't know, but ignores it: newer settings of a poll have no effect, `/privacy` doesn't cover them, and a poll that uses a newer voting method or newer counting rules may not work or may be counted differently. Version 0.1.0 may not start with a database used by a later version: restore a backup made with 0.1.0 instead.
+### Backing up, restoring and upgrading
+
+With Docker, run these commands from `/opt/appdata/compose`. From source, run them from the `dove` directory, with the virtual environment active. `backups/` is always next to the database. If `BALLOTBOT_DB` points elsewhere, restore from the database's directory, with its file name instead of `elections.json`, then return to `dove` to start the bot.
+
+#### Back up
+
+This works whether the bot is running or stopped:
+
+```bash
+docker compose run --rm --no-deps dove python backup.py   # with Docker
+python backup.py                                          # from source
+```
+
+It saves a copy in `backups/`, next to the database (`/opt/appdata/dove/backups` with Docker), and deletes the copies beyond the last 3 or older than 7 days. The image has no `sqlite3` command, and versions up to 0.1.1 have no `backup.py`: get a newer version first, as described under [Upgrade](#upgrade).
+
+**Copies contain ballots and identities**, including those erased since. Protect them like the database. They are on the same disk: if you also keep some elsewhere, delete those in time too. Without the [timer](#continuous-deployment), old copies are only deleted when you make a new one: delete them yourself after 7 days.
+
+#### Restore
+
+Everything that happened since the copy is lost, including votes. Don't make a new copy first: it could delete the one you need.
+
+With Docker, stop the bot, and the timer first if you [installed it](#continuous-deployment). Otherwise it would start the bot again:
+
+```bash
+sudo systemctl stop dove-update.timer dove-update.service   # only with the timer
+docker compose stop
+sudo ls -l /opt/appdata/dove/backups
+```
+
+Choose a copy and put its name in the first line. These commands move the current database to `/opt/appdata/dove/replaced` and put the copy in its place, owned by user 10001. The `-wal` and `-shm` files must move too: left beside another database, they can damage it or mix old data into it.
+
+```bash
+copy=elections-20260131T180000Z.sqlite3
+sudo sh -euc '
+  cd /opt/appdata/dove
+  install -o 10001 -g 10001 -m 0600 "backups/$1" backups/restored.tmp
+  mkdir -m 0700 replaced
+  find . -maxdepth 1 -name "elections.json*" -exec mv {} replaced/ \;
+  mv backups/restored.tmp elections.json
+' sh "$copy"
+```
+
+If this shows an error, fix it and run it again before going on. If `replaced` is still there from an earlier restore, check that the bot works with the current database, then delete it. To [go back to an older version](#go-back-to-an-earlier-version) as well, set `DOVE_IMAGE` now. Then start the bot, and the timer last:
+
+```bash
+docker compose up -d --wait
+docker compose logs --tail 20 dove
+sudo systemctl start dove-update.timer   # only with the timer
+```
+
+From source, stop the bot with Ctrl+C and choose a copy with `ls -l backups`. The commands do the same, and start the bot only if there was no error:
+
+```bash
+copy=elections-20260131T180000Z.sqlite3
+sh -euc '
+  install -m 0600 "backups/$1" backups/restored.tmp
+  mkdir -m 0700 replaced
+  find . -maxdepth 1 -name "elections.json*" -exec mv {} replaced/ \;
+  mv backups/restored.tmp elections.json
+' sh "$copy" && python bot.py
+```
+
+The log shows `Logged in as` with the number of active polls. After a restore:
+
+- **Erase again what was erased since the copy.** Deleted polls and identities removed with `/privacy erase` are back. Delete those polls again, and ask the people concerned to run `/privacy erase` again: only they can. Polls past the `/settings retention` period are deleted again by themselves, but a period set since the copy must be set again.
+- **Polls that closed since the copy are open again.** Those past their closing time close at once and post their results again, without the lost votes.
+- **Delete the Discord messages of polls created since the copy.** Those polls no longer exist, and new polls get the same numbers: a button on an old message would then act on a new poll.
+- **Delete the `replaced` directory** once everything works, within 7 days: it contains ballots too, and nothing deletes it for you. With Docker, run `sudo rm -r /opt/appdata/dove/replaced`.
+
+#### Upgrade
+
+The [releases](https://github.com/b0gz1b/dove/releases) list what changed. Until 1.0, a new middle number (0.**2**.0) may need action from you, and a new last number (0.1.**1**) only brings fixes.
+
+With Docker, the [timer](#continuous-deployment) does all this by itself. Without it, change `DOVE_IMAGE` first if you set it, then run these commands. The copy is made before the new version opens the database:
+
+```bash
+docker compose pull &&
+  docker compose run --rm --no-deps dove python backup.py &&
+  docker compose up -d --wait
+```
+
+It fails if the bot doesn't get ready: `docker compose logs dove` shows why. Don't run the whole block again: each run makes a copy, and only the last 3 are kept. Once the problem is fixed, run only the last command.
+
+Version 0.1.1 has no `backup.py`. To move to it, make the copy with `DOVE_IMAGE=ghcr.io/b0gz1b/dove:latest docker compose run --rm --no-deps dove python backup.py`, then run the first and last commands.
+
+If `compose.yaml` changed in this repository, copy the change to `/opt/appdata/compose/` before these commands, even with the timer.
+
+From source, stop the bot with Ctrl+C, then:
+
+```bash
+git pull &&
+  python -m pip install -r requirements.txt &&
+  python backup.py &&
+  python bot.py
+```
+
+This follows `main`. The bot is ready when it shows `Logged in as`.
+
+#### Go back to an earlier version
+
+This is possible, but only to versions released after 0.1.0. If the new version damaged the data, don't make a new copy: [restore](#restore) the one made before the upgrade. Otherwise, back up first. The earlier version keeps the saved information it doesn't know, but ignores it: newer settings of a poll have no effect, `/privacy` doesn't cover them, and a poll that uses a newer voting method or newer counting rules may not work or may be counted differently. Version 0.1.0 may not start with a database used by a later version: restore a backup made before you left 0.1.0 instead.
+
+With Docker, set `DOVE_IMAGE` in `.env` to a release or to any build of `main`, for example `ghcr.io/b0gz1b/dove:sha-<full commit>`, then run `docker compose up -d --wait`. The timer keeps to this version until you remove the line. Builds of `main` up to 0.1.1 have no `sha-` tag.
+
+From source, stop the bot, then run `git checkout v0.1.1` (or a commit), `python -m pip install -r requirements.txt` and `python bot.py`. Run `git checkout main` before the next upgrade.
 
 ### Continuous deployment
 
@@ -151,7 +255,7 @@ Before each update, it copies the database to `/opt/appdata/dove/backups`. It ke
 
 After an update, it waits up to 2 minutes for the bot to connect to Discord. If the bot doesn't, `systemctl status dove-update` shows a failure, and nothing goes back by itself. `journalctl -u dove-update` shows what was done, including the commit of the version before and after.
 
-**To go back to an older version**, read [what to expect](#with-docker), then set `DOVE_IMAGE` in `.env` to a release or to any build of `main`, for example `ghcr.io/b0gz1b/dove:sha-<full commit>`. The timer keeps to it until you remove the line. Builds of `main` up to 0.1.1 have no `sha-` tag.
+To restore a copy or go back, see [Backing up, restoring and upgrading](#backing-up-restoring-and-upgrading).
 
 Changes to `compose.yaml` and to the files in `deploy/` must be copied to the host by hand. Don't register a self-hosted runner on this repository: it is public, so a pull request could run code on that machine.
 
@@ -162,8 +266,8 @@ The live tests need the `TEST_BOT_TOKEN` and `TEST_GUILD_ID` secrets, described 
 Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one SQLite database.
 
 - **Erased data:** what is deleted is overwritten in the file. If you ran an older version from source, stop the bot and run `sqlite3 elections.json VACUUM` once to clean up what was left before.
-- **Backups:** the database uses WAL mode. With Docker, run `docker compose exec dove python backup.py`, and from source `python backup.py`: they save a copy in `backups/`, next to the database, and delete the copies beyond the last 3 or older than 7 days. You can also stop the bot and copy the file together with its `-wal` and `-shm` files. Copies contain ballots and identities, including those erased since.
-- **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or restore a backup.
+- **Backups:** copies contain ballots and identities, including those erased since. See [how to make and restore them](#backing-up-restoring-and-upgrading).
+- **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or [restore a backup](#restore).
 - **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls are deleted after 30 days unless the bot is invited back.
 - **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.
 - **Anonymity:** publishing without names omits voter IDs, but choices may still be guessed from context. The operator can read the database.

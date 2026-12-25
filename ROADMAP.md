@@ -10,10 +10,6 @@ The issues come from an audit of `25a54af`, and the owner settled the order on 2
 
 Each numbered line is one pull request unless it says otherwise.
 
-### Safe deployments and data
-
-3. #177: describe how to restore the copies that `backup.py` makes (#163), and the way back.
-
 ### Tests that protect the later changes
 
 4. #178, #179 and #180: three pull requests. #179 comes before #172 and #181, and #180 before #190 and #201.
@@ -58,7 +54,7 @@ After 1.0: the other phases of #231, the web dashboard, in the order of the issu
 
 ### Version 1.0
 
-Release it when the high and medium bugs are fixed (#162 to #175), backup and restore are documented (#177), and #181 and #183 are done. Until then, release a 0.x version after each finished group. The next one must come before anything that adds an `Election` field, so that there is a version to go back to (#162).
+Release it when the high and medium bugs are fixed (#162 to #175), and #181 and #183 are done. Until then, release a 0.x version after each finished group. The next one must come before anything that adds an `Election` field, so that there is a version to go back to (#162).
 
 ## 2. Decisions already made
 
