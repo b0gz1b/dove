@@ -326,7 +326,7 @@ _RULE_LOCALIZATION = {
     "kapproval": ("Vote par k-approbation", "Chacune de vos k options préférées reçoit un point. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Approval_voting"),
     "positional": ("Décompte positionnel (barème personnalisé)", "Vous définissez les points de chaque rang, par exemple 5, 3, 1. Le total le plus élevé gagne.", "https://en.wikipedia.org/wiki/Positional_voting"),
     "bucklin_instant": ("Méthode de Bucklin (instantanée)", "On compare le score de Borda médian de chaque option ; en cas d'égalité, on compte les votants qui lui attribuent au moins ce score. Cette variante ne procède pas par tours successifs jusqu'à une majorité.", "https://en.wikipedia.org/wiki/Bucklin_voting"),
-    "bucklin_rounds": ("Méthode de Bucklin (par tours)", "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50 % ; les options sont ensuite classées selon leur soutien à ce tour." + NO_SUPPORT_NOTES[1], "https://en.wikipedia.org/wiki/Bucklin_voting"),
+    "bucklin_rounds": ("Méthode de Bucklin (par tours)", "On cumule le soutien rang par rang jusqu'à ce qu'au moins une option dépasse 50\u00a0% ; les options sont ensuite classées selon leur soutien à ce tour." + NO_SUPPORT_NOTES[1], "https://en.wikipedia.org/wiki/Bucklin_voting"),
     "irv": ("Vote alternatif (second tour instantané)", "On élimine à répétition l'option ayant le moins de premiers choix.", "https://en.wikipedia.org/wiki/Instant-runoff_voting"),
     "two_round": ("Scrutin à deux tours", "Seuls les premiers choix comptent au premier tour. Au second, chaque bulletin soutient celle des deux options en tête qu'il classe le mieux.", "https://en.wikipedia.org/wiki/Two-round_system"),
     "coombs": ("Méthode de Coombs", "On élimine à répétition l'option classée dernière par le plus grand nombre de votants, jusqu'à ce qu'une option ait la majorité des premiers choix.", "https://en.wikipedia.org/wiki/Coombs%27_method"),
@@ -779,6 +779,12 @@ def score_decimals(scores) -> int:
     return decimals_needed(_score_parts(exact)[0] for exact in scores)
 
 
+def is_singular(count, language: str) -> bool:
+    """Tell whether a text about this many things takes the singular."""
+    # French keeps it below two: "0 point", "1,5 point".
+    return count < 2 if language == "fr" else count == 1
+
+
 def score_message(unit: str, exact: str, language: str = "en", *,
                   decimals: int = 2) -> tuple[str, dict[str, str]]:
     """Return the English text to translate for a score of Outcome.scores, and its values."""
@@ -787,9 +793,7 @@ def score_message(unit: str, exact: str, language: str = "en", *,
     if voters:
         values["voters"] = format_number(voters)
     counted = Fraction(values.get("voters", values["n"]))
-    # French keeps the singular below two: "0 point", "1.5 point".
-    singular = counted < 2 if language == "fr" else counted == 1
-    return _SCORE_TEXTS[unit][0 if singular else 1], values
+    return _SCORE_TEXTS[unit][0 if is_singular(counted, language) else 1], values
 
 
 def _fmt_score(x) -> str:

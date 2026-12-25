@@ -49,7 +49,7 @@ FRENCH = {
     "plurality": ("2 voix", "1 voix", "0 voix"),
     "veto": ("1 voix contre", "2 voix contre", "0 voix contre"),
     "approval": ("2 approbations", "1 approbation", "0 approbation"),
-    "range": ("moyenne 5.67", "moyenne 1.00", "moyenne 0.00"),
+    "range": ("moyenne 5,67", "moyenne 1,00", "moyenne 0,00"),
     "majority_judgment": ("note médiane 6", "note médiane 1", "note médiane 0"),
     "borda": ("12 points", "9 points", "0 point"),
     "kapproval": ("7 points", "7 points", "0 point"),
@@ -175,7 +175,7 @@ def test_range_score_and_chart_agree(store):
 
 @pytest.mark.parametrize(
     "language, unit, one_and_a_half",
-    [("en", "0.5 votes", "1.5 votes"), ("fr", "0.5 voix", "1.5 voix")],
+    [("en", "0.5 votes", "1.5 votes"), ("fr", "0,5 voix", "1,5 voix")],
 )
 def test_two_round_shows_fractions_of_votes(store, language, unit, one_and_a_half):
     ballots = [[["A", "B"], ["C"]], [["A"], ["B"], ["C"]]]
@@ -283,8 +283,9 @@ def test_close_averages_get_the_decimals_that_tell_them_apart(store, language, u
     embed = _results(election)
 
     ranking, chart = [field.value for field in embed.fields][:2]
-    assert f"**A** — {unit} 3.505\n" in ranking and f"**B** — {unit} 3.495" in ranking
-    assert "3.505 / 10\n" in chart and "3.495 / 10" in chart
+    higher, lower = (("3.505", "3.495") if language == "en" else ("3,505", "3,495"))
+    assert f"**A** — {unit} {higher}\n" in ranking and f"**B** — {unit} {lower}" in ranking
+    assert f"{higher} / 10\n" in chart and f"{lower} / 10" in chart
 
 
 def test_close_round_scores_get_the_decimals_that_tell_them_apart():

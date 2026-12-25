@@ -138,12 +138,18 @@ _FR = {
     "above {n} option": "devant {n} option",
     "above {n} options": "devant {n} options",
     "Chart (continued)": "Graphique (suite)",
+    "Votes ({count} ballot)": "Votes ({count} bulletin)",
     "Votes ({count} ballots)": "Votes ({count} bulletins)",
+    "Approvals ({count} ballot)": "Approbations ({count} bulletin)",
     "Approvals ({count} ballots)": "Approbations ({count} bulletins)",
+    "Votes against ({count} ballot, fewer is better)": "Votes contre ({count} bulletin, moins il y en a, mieux c'est)",
     "Votes against ({count} ballots, fewer is better)": "Votes contre ({count} bulletins, moins il y en a, mieux c'est)",
     "Average grade (out of {max_grade})": "Note moyenne (sur {max_grade})",
+    "First choices ({count} ballot)": "Premiers choix ({count} bulletin)",
     "First choices ({count} ballots)": "Premiers choix ({count} bulletins)",
     "Ballots": "Bulletins",
+    "{count} ballot": "{count} bulletin",
+    "{count} ballots": "{count} bulletins",
     "Publishing ballots": "Publication des bulletins",
     "The count failed: {error}": "Le dépouillement a échoué : {error}",
     "error": "erreur",
@@ -312,14 +318,17 @@ _FR = {
     "Poll updated.": "Sondage modifié.",
     "Voting in **{title}** closes {time}.": "Le vote pour **{title}** se termine {time}.",
     "*erased*": "*effacé*",
+    "Polls are now deleted {days} day after they end.": "Les sondages sont maintenant supprimés {days} jour après leur fin.",
     "Polls are now deleted {days} days after they end.": "Les sondages sont maintenant supprimés {days} jours après leur fin.",
     "Finished polls are now kept.": "Les sondages terminés sont maintenant conservés.",
+    "Delete polls and their ballots {days} day after they end? Older polls are deleted right away: {count}. This can't be undone.": "Supprimer les sondages et leurs bulletins {days} jour après leur fin ? Les sondages plus anciens sont supprimés tout de suite : {count}. C'est irréversible.",
     "Delete polls and their ballots {days} days after they end? Older polls are deleted right away: {count}. This can't be undone.": "Supprimer les sondages et leurs bulletins {days} jours après leur fin ? Les sondages plus anciens sont supprimés tout de suite : {count}. C'est irréversible.",
     "This person can't see this poll.": "Cette personne ne peut pas voir ce sondage.",
     "This person's roles couldn't be checked. Please try again.": "Impossible de vérifier les rôles de cette personne. Veuillez réessayer.",
     "This person no longer has the role {role}, so you can't vote for them.": "Cette personne n'a plus le rôle {role} : vous ne pouvez pas voter pour elle.",
     "Delete old polls": "Supprimer les anciens sondages",
     "Erase my data": "Effacer mes données",
+    "Your data was erased from {count} finished poll.": "Vos données ont été effacées de {count} sondage terminé.",
     "Your data was erased from {count} finished polls.": "Vos données ont été effacées de {count} sondages terminés.",
     "Erase your identity from every finished poll, on all servers? Your ballots stay without your name, so results don't change, and you lose control of the polls you created. Polls that aren't finished and messages already posted are not affected. This can't be undone.": "Effacer votre identité de tous les sondages terminés, sur tous les serveurs ? Vos bulletins restent, sans votre nom, pour ne pas changer les résultats, et vous ne pourrez plus gérer les sondages que vous avez créés. Les sondages non terminés et les messages déjà publiés ne sont pas concernés. C'est irréversible.",
     "collecting options": "collecte des options",
@@ -340,6 +349,14 @@ def language_for(store, guild_id: int | None) -> str:
 def tr(store, guild_id: int | None, text: str, **values) -> str:
     translated = _FR.get(text, text) if language_for(store, guild_id) == "fr" else text
     return translated.format(**values) if values else translated
+
+
+def local_number(text: str, language: str) -> str:
+    """Write a number, or a percentage, as the language does. Every number shown with decimals
+    or a percent sign goes through here; exports keep them as machines read them."""
+    if language != "fr":
+        return text
+    return text.replace(".", ",").replace("%", "\u00a0%")
 
 
 def ballot_error(error: Exception, language: str) -> str:

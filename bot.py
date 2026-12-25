@@ -74,6 +74,17 @@ def _t(guild_id: int | None, text: str, **values) -> str:
     return i18n.tr(store, guild_id, text, **values)
 
 
+def _tn(guild_id: int | None, number: int, one: str, many: str, **values) -> str:
+    """Translate the singular or the plural text, depending on `number`."""
+    singular = v.is_singular(number, i18n.language_for(store, guild_id))
+    return _t(guild_id, one if singular else many, **values)
+
+
+def _num(guild_id: int | None, text: str) -> str:
+    """Write a number or a percentage in the server's language."""
+    return i18n.local_number(text, i18n.language_for(store, guild_id))
+
+
 def _md(text: str) -> str:
     """Show text as typed, without letting it format the message around it."""
     return discord.utils.escape_markdown(text)
@@ -274,7 +285,7 @@ def poll_embed(e: Election) -> discord.Embed:
 def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> str:
     language = i18n.language_for(store, guild_id)
     template, values = v.score_message(unit, score, language, decimals=decimals)
-    return _t(guild_id, template, **values)
+    return _t(guild_id, template, **{key: _num(guild_id, x) for key, x in values.items()})
 
 
 def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
@@ -363,37 +374,50 @@ def _result_chart(
     e: Election, outcome: v.Outcome, *, recompute: bool = False
 ) -> tuple[str, list[str]]:
     ballots = _flatten_ballots(e)
+
+    def number(value, **how) -> str:
+        return _num(e.guild_id, v.format_number(value, **how))
+
+    def of_ballots(count, **how) -> str:
+        share = _num(e.guild_id, f"{float(count / len(ballots)):.0%}")
+        return f"{number(count, **how)} / {len(ballots)} ({share})"
+
     counts = dict.fromkeys(e.candidates, 0.0)
     if e.ballot_kind == "single":
         for choice in ballots:
             counts[choice] += 1
-        label = _t(e.guild_id, "Votes ({count} ballots)", count=len(ballots))
+        label = _tn(
+            e.guild_id, len(ballots), "Votes ({count} ballot)", "Votes ({count} ballots)",
+            count=len(ballots),
+        )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: of_ballots(count)
             for candidate, count in counts.items()
         }
     elif e.ballot_kind == "approval":
         for choices in ballots:
             for choice in choices:
                 counts[choice] += 1
-        label = _t(
-            e.guild_id, "Approvals ({count} ballots)", count=len(ballots)
+        label = _tn(
+            e.guild_id, len(ballots), "Approvals ({count} ballot)", "Approvals ({count} ballots)",
+            count=len(ballots),
         )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: of_ballots(count)
             for candidate, count in counts.items()
         }
     elif e.ballot_kind == "veto":
         for choice in ballots:
             counts[choice] += 1
-        label = _t(
-            e.guild_id, "Votes against ({count} ballots, fewer is better)", count=len(ballots)
+        label = _tn(
+            e.guild_id, len(ballots), "Votes against ({count} ballot, fewer is better)",
+            "Votes against ({count} ballots, fewer is better)", count=len(ballots),
         )
         scale = max(counts.values(), default=0)
         values = {
-            candidate: f"{count:g} / {len(ballots)} ({count / len(ballots):.0%})"
+            candidate: of_ballots(count)
             for candidate, count in counts.items()
         }
     elif e.rule_key == "majority_judgment":  # the medians that the count used
@@ -402,7 +426,7 @@ def _result_chart(
         label = _t(e.guild_id, "Median grade (out of {max_grade})", max_grade=maximum)
         scale = maximum
         values = {
-            candidate: f"{v.format_number(median)} / {maximum}"
+            candidate: f"{number(median)} / {maximum}"
             for candidate, median in counts.items()
         }
     elif e.ballot_kind == "grades":
@@ -419,7 +443,7 @@ def _result_chart(
         scale = maximum
         decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{v.format_number(grade, decimals=decimals, trim=False)} / {maximum}"
+            candidate: f"{number(grade, decimals=decimals, trim=False)} / {maximum}"
             for candidate, grade in counts.items()
         }
     else:
@@ -433,16 +457,14 @@ def _result_chart(
                     first_choices = ballot[0]
                     for candidate in first_choices:
                         counts[candidate] += Fraction(1, len(first_choices))
-        label = _t(
-            e.guild_id,
-            "First choices ({count} ballots)",
-            count=len(ballots),
+        label = _tn(
+            e.guild_id, len(ballots), "First choices ({count} ballot)",
+            "First choices ({count} ballots)", count=len(ballots),
         )
         scale = max(counts.values(), default=0)
         decimals = v.decimals_needed(counts.values())
         values = {
-            candidate: f"{v.format_number(count, decimals=decimals)} / {len(ballots)} "
-            f"({float(count / len(ballots)):.0%})"
+            candidate: of_ballots(count, decimals=decimals)
             for candidate, count in counts.items()
         }
 
@@ -502,7 +524,7 @@ def _rules_note(e: Election, recompute: bool) -> str:
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
     if outcome.error:
         return discord.Embed(
-            title=f"{_md(e.title)}{_t(e.guild_id, ': no result')}",
+            title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
             description=_t(e.guild_id, "Nobody voted.")
             if outcome.error == v.NO_BALLOTS
@@ -532,7 +554,10 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             )
         )
     em = discord.Embed(
-        title=f"{_md(e.title)}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
+        title=_fit_title(
+            e.title,
+            lambda title: f"{title}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
+        ),
         description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
         color=GOLD,
     )
@@ -591,7 +616,10 @@ def _result_pages(embed: discord.Embed, guild_id: int | None) -> list[discord.Em
     def page(continued: bool = False) -> discord.Embed:
         title = (embed.title or "")[:256]
         if continued:
-            title = f"{title[:230]}{_t(guild_id, ' (continued)')}"
+            suffix = _t(guild_id, " (continued)")
+            if len(title) + len(suffix) > 256:
+                title = title[:255 - len(suffix)].rstrip("\\…") + "…"
+            title += suffix
         result = discord.Embed(
             title=title,
             description="" if continued else embed.description,
@@ -3606,9 +3634,13 @@ async def list_(interaction: discord.Interaction):
         "closed": "🔴",
         "cancelled": "⚫",
     }
+    def ballot_count(e: Election) -> str:
+        count = len(effective_ballots(e))
+        return _tn(e.guild_id, count, "{count} ballot", "{count} ballots", count=count)
+
     lines = [
         f"{icon[e.status]} **#{e.id}** {_md(e.title[:60])} · {_state_label(e)} · {_rule_label(v.RULES[e.rule_key], e.guild_id)} · "
-        f"{len(effective_ballots(e))} {_t(e.guild_id, 'Ballots').lower()}"
+        f"{ballot_count(e)}"
         for e in items
     ]
     await _send_lines(interaction, lines)
@@ -3982,7 +4014,10 @@ async def set_retention(
         if not click.permissions.manage_guild:
             return _t(guild_id, "Only someone with **Manage Server** can change this setting.")
         await services.set_retention(store, guild_id, days)
-        return _t(guild_id, "Polls are now deleted {days} days after they end.", days=days)
+        return _tn(
+            guild_id, days, "Polls are now deleted {days} day after they end.",
+            "Polls are now deleted {days} days after they end.", days=days,
+        )
 
     if not days:
         await services.set_retention(store, guild_id, 0)
@@ -3990,8 +4025,11 @@ async def set_retention(
             _t(guild_id, "Finished polls are now kept."), ephemeral=True
         )
     await interaction.response.send_message(
-        _t(
+        _tn(
             guild_id,
+            days,
+            "Delete polls and their ballots {days} day after they end? Older polls are deleted "
+            "right away: {count}. This can't be undone.",
             "Delete polls and their ballots {days} days after they end? Older polls are deleted "
             "right away: {count}. This can't be undone.",
             days=days,
@@ -4037,7 +4075,10 @@ async def privacy_erase(interaction: discord.Interaction):
             )
         if not changed:
             return _t(guild_id, "Finished polls no longer contain any of your data.")
-        return _t(guild_id, "Your data was erased from {count} finished polls.", count=len(changed))
+        return _tn(
+            guild_id, len(changed), "Your data was erased from {count} finished poll.",
+            "Your data was erased from {count} finished polls.", count=len(changed),
+        )
 
     await interaction.response.send_message(
         _t(
