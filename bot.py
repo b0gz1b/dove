@@ -3322,6 +3322,214 @@ async def _withdraw_suggestion(
     )
 
 
+async def _correct_option(interaction: discord.Interaction, election_id: int, change):
+    """Apply a correction of the options. Return whether it was made, and what to answer.
+
+    `change` receives the poll, and returns an undo function, the suggestions to update and
+    the answer.
+    """
+    e = store.get(election_id, interaction.guild_id)
+    if not e:
+        return False, _t(interaction.guild_id, "Poll not found.")
+    # The locks of opening, editing and approving: none may happen halfway through.
+    async with _close_locks.setdefault(e.id, asyncio.Lock()):
+        async with _option_approval_locks.setdefault(e.id, asyncio.Lock()):
+            if store.get(e.id) is not e:
+                return False, _t(e.guild_id, "Poll not found.")
+            if not can_manage(interaction, e):
+                return False, _not_manager_text(e)
+            try:
+                undo, submissions, answer = change(e)
+            except v.BallotError as err:
+                return False, _refusal_text(e.guild_id, err)
+            with _undoable_save():
+                try:
+                    await store.save(e)
+                except Exception:
+                    undo()
+                    log.exception("Couldn't save the corrected options of election %s", e.id)
+                    schedule_refresh(interaction.client, e)  # it may have been shown changed
+                    return False, _t(
+                        e.guild_id,
+                        "The change couldn't be saved, so nothing changed. Please try again.",
+                    )
+            await _refresh_poll_message(interaction.client, e)
+            for submission in submissions:
+                await _update_submission_message(interaction.client, e, submission)
+    return True, answer
+
+
+class RenameOptionForm(_Form):
+    def __init__(self, menu: "CorrectOptionsView", name: str):
+        super().__init__(title=_t(menu.guild_id, "Rename an option")[:45])
+        self.menu = menu
+        self.name = name
+        self.field = discord.ui.TextInput(
+            label=_t(menu.guild_id, "New name")[:45], default=name[:60], max_length=60
+        )
+        self.add_item(self.field)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        new = self.field.value
+
+        def change(e):
+            undo, submissions = services.rename_option(e, self.name, new)
+            answer = _t(
+                e.guild_id, "**{old}** renamed to **{new}**.", old=_md(self.name),
+                new=_md(v.parse_candidate_name(new)),
+            )
+            return undo, submissions, answer
+
+        made, text = await _correct_option(interaction, self.menu.election_id, change)
+        await interaction.followup.send(text, ephemeral=True)
+        if made:  # the menu shows the old names
+            self.menu.stop()
+            if self.menu.edit_message is not None:
+                try:
+                    await self.menu.edit_message(view=None)
+                except DISCORD_ERRORS as exc:
+                    log.info("Couldn't remove a menu of options: %s", exc)
+
+
+class CorrectOptionsView(_Menu):
+    """Choose an option, then what to correct."""
+
+    def __init__(self, e: Election):
+        super().__init__(e.guild_id)
+        self.election_id = e.id
+        self.names = list(e.candidates)
+        self.name = None
+        self.select = discord.ui.Select(
+            placeholder=_t(e.guild_id, "Choose an option"),
+            options=[
+                discord.SelectOption(label=name[:100], value=str(number))
+                for number, name in enumerate(self.names)
+            ],
+        )
+        self.select.callback = self.on_select
+        self.add_item(self.select)
+        self.buttons = []
+        for label, style, callback in (
+            ("Rename", discord.ButtonStyle.primary, self.on_rename),
+            ("Remove", discord.ButtonStyle.danger, self.on_remove),
+            ("Remove the description", discord.ButtonStyle.secondary, self.on_remove_description),
+        ):
+            button = discord.ui.Button(label=_t(e.guild_id, label), style=style, disabled=True)
+            button.callback = callback
+            self.add_item(button)
+            self.buttons.append(button)
+
+    async def on_select(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if not e:
+            return
+        self.name = self.names[int(self.select.values[0])]
+        for option in self.select.options:
+            option.default = option.value == self.select.values[0]
+        rename, remove, description = self.buttons
+        rename.disabled = remove.disabled = False
+        description.disabled = not e.option_descriptions.get(self.name)
+        await interaction.response.edit_message(view=self)
+
+    async def _refused(self, interaction: discord.Interaction, e: Election) -> bool:
+        """Refuse at once what `_correct_option` would refuse after the next step."""
+        if not can_manage(interaction, e):
+            refusal = _not_manager_text(e)
+        else:
+            try:
+                services.check_can_correct(e)
+                return False
+            except v.BallotError as err:
+                refusal = _refusal_text(e.guild_id, err)
+        await interaction.response.send_message(refusal, ephemeral=True)
+        return True
+
+    async def on_rename(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if not e or await self._refused(interaction, e):
+            return
+        await interaction.response.send_modal(RenameOptionForm(self, self.name))
+
+    async def on_remove(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if not e or await self._refused(interaction, e):
+            return
+        name = self.name
+
+        def change(e):
+            undo, submissions = services.remove_option(e, name, str(interaction.user.id))
+            answer = _t(e.guild_id, "**{option}** removed from the poll.", option=_md(name))
+            return undo, submissions, answer
+
+        async def action(click: discord.Interaction) -> str:
+            return (await _correct_option(click, self.election_id, change))[1]
+
+        self.stop()
+        confirm = ConfirmView(e.guild_id, _t(e.guild_id, "Remove the option"), action)
+        await interaction.response.edit_message(
+            content=_t(
+                e.guild_id,
+                "Remove **{option}** from the poll, with its description? This can't be undone.",
+                option=_md(name),
+            ),
+            view=confirm.sent_by(interaction),
+        )
+
+    async def on_remove_description(self, interaction: discord.Interaction):
+        name = self.name
+
+        def change(e):
+            undo, submissions = services.remove_description(e, name)
+            answer = _t(e.guild_id, "Description of **{option}** removed.", option=_md(name))
+            return undo, submissions, answer
+
+        self.stop()
+        await interaction.response.defer()
+        _, text = await _correct_option(interaction, self.election_id, change)
+        await interaction.edit_original_response(content=text, view=None)
+
+
+class CorrectButton(
+    discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:correct:(?P<id>[0-9]+)"
+):
+    def __init__(self, election_id: int):
+        e = store.get(election_id)
+        super().__init__(
+            discord.ui.Button(
+                label=_t(e.guild_id, "Correct options") if e else "Correct options",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"ballot:correct:{election_id}",
+            )
+        )
+        self.election_id = election_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    @_explain_failures
+    async def callback(self, interaction: discord.Interaction):
+        e = store.get(self.election_id, interaction.guild_id)
+        if not e:
+            refusal = _t(interaction.guild_id, "Poll not found.")
+        elif not can_manage(interaction, e):
+            refusal = _not_manager_text(e)
+        else:
+            try:
+                services.check_can_correct(e)
+                refusal = None if e.candidates else _t(e.guild_id, "No options yet.")
+            except v.BallotError as err:
+                refusal = _refusal_text(e.guild_id, err)
+        if refusal:
+            return await interaction.response.send_message(refusal, ephemeral=True)
+        await interaction.response.send_message(
+            _t(e.guild_id, "Choose the option to correct:"),
+            view=CorrectOptionsView(e).sent_by(interaction),
+            ephemeral=True,
+        )
+
+
 def poll_view(e: Election) -> discord.ui.View | None:
     if e.status == "cancelled":
         return None
@@ -3335,6 +3543,8 @@ def poll_view(e: Election) -> discord.ui.View | None:
     if e.status in ("submitting", "nominating"):
         view.add_item(SuggestButton(e.id))
     view.add_item(ProxyButton(e.id))
+    if services.is_not_started(e) and e.candidates:
+        view.add_item(CorrectButton(e.id))
     if e.is_open:
         view.add_item(CloseButton(e.id))
     return view
@@ -3703,6 +3913,7 @@ class BallotBot(commands.Bot):
             CountButton,
             WithdrawButton,
             WithdrawSuggestionButton,
+            CorrectButton,
         )
         dev_guild = os.environ.get("DEV_GUILD_ID")  # instant command sync while developing
         if dev_guild:
@@ -3895,11 +4106,19 @@ def _refusal_text(guild_id: int | None, error: v.BallotError) -> str:
     return i18n.ballot_error(error, i18n.language_for(store, guild_id))
 
 
-def _settings_refusal(interaction: discord.Interaction, poll: dict) -> str | None:
+def _settings_refusal(
+    interaction: discord.Interaction, poll: dict, *, copy: bool = False
+) -> str | None:
     """Explain what is wrong with the settings of a poll whose options aren't typed yet."""
     role_id = poll["eligible_role_id"]
     # The role can be deleted while the options are being typed.
     if role_id is not None and interaction.guild.get_role(role_id) is None:
+        if copy:
+            return _t(
+                interaction.guild_id,
+                "Only one role could vote in this poll, and it no longer exists. So that the new "
+                "poll isn't open to everyone, create it with `/election create`.",
+            )
         return _t(
             interaction.guild_id,
             "The role chosen for this poll no longer exists. Use `/election create` again.",
@@ -3916,32 +4135,50 @@ def _settings_refusal(interaction: discord.Interaction, poll: dict) -> str | Non
 
 
 class OptionsForm(_Form):
-    """Options typed one per line. `submit` receives the interaction and the text."""
+    """Options typed one per line. `submit` receives the interaction and the text.
 
-    def __init__(self, guild_id: int | None, submit, text: str = ""):
-        super().__init__(title=_t(guild_id, "New poll")[:45])
+    With a `title`, the form also asks for one, and `submit` receives it as `title`.
+    """
+
+    def __init__(
+        self, guild_id: int | None, submit, text: str = "", *, title: str | None = None,
+        required: bool = True,
+    ):
+        super().__init__(
+            title=_t(guild_id, "New poll" if title is None else "Copy this poll")[:45]
+        )
         self.submit = submit
+        self.title_field = None
+        if title is not None:
+            self.title_field = discord.ui.TextInput(
+                label=_t(guild_id, "Title")[:45], default=title[:150], max_length=150
+            )
+            self.add_item(self.title_field)
         self.field = discord.ui.TextInput(
             label=_t(guild_id, "Options, one per line")[:45],
             style=discord.TextStyle.paragraph,
-            default=text,
-            required=True,
+            default=text[:4000],
+            required=required,
             max_length=4000,
         )
         self.add_item(self.field)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await self.submit(interaction, self.field.value)
+        if self.title_field is None:
+            await self.submit(interaction, self.field.value)
+        else:
+            await self.submit(interaction, self.field.value, title=self.title_field.value)
 
 
 class RetryOptionsView(_Menu):
     """Reopen a refused form with what was typed."""
 
-    def __init__(self, guild_id: int | None, submit, text: str):
+    def __init__(self, guild_id: int | None, submit, text: str, **form):
         super().__init__(guild_id)
         self.submit = submit
         self.text = text
         self.submitted = False
+        self.form = form  # the other arguments of `OptionsForm`
         button = discord.ui.Button(
             label=_t(guild_id, "Edit the options"), style=discord.ButtonStyle.primary
         )
@@ -3950,20 +4187,21 @@ class RetryOptionsView(_Menu):
 
     async def on_edit(self, interaction: discord.Interaction):
         await interaction.response.send_modal(
-            OptionsForm(self.guild_id, self.on_resubmit, self.text)
+            OptionsForm(self.guild_id, self.on_resubmit, self.text, **self.form)
         )
 
-    async def on_resubmit(self, interaction: discord.Interaction, text: str):
+    async def on_resubmit(self, interaction: discord.Interaction, text: str, **values):
         if self.submitted:  # the form can be open twice, on a phone and a computer
             return await interaction.response.send_message(
                 _t(self.guild_id, "You already sent these options."), ephemeral=True
             )
         self.submitted = True
         try:
-            await self.submit(interaction, text)
+            await self.submit(interaction, text, **values)
         except Exception:
             self.submitted = False
             self.text = text
+            self.form = self.form | values
             raise
         # The answer has its own button if the options were refused again.
         self.stop()
@@ -3972,7 +4210,6 @@ class RetryOptionsView(_Menu):
                 await self.edit_message(view=None)
             except DISCORD_ERRORS as exc:
                 log.info("Couldn't remove the button of a refused form: %s", exc)
-
 
     def expire(self) -> dict:
         """Give back what was typed, as nothing else has it."""
@@ -3993,9 +4230,25 @@ def _with_options(message: str, options: str) -> dict:
     }
 
 
-async def _submit_options(interaction: discord.Interaction, text: str, *, poll: dict):
-    """Create the poll described by `poll` with the options typed in a form."""
-    refusal = _settings_refusal(interaction, poll)
+async def _submit_options(
+    interaction: discord.Interaction,
+    text: str,
+    *,
+    poll: dict,
+    title: str | None = None,
+    missing: list[str] | None = None,
+):
+    """Create the poll described by `poll` with the options typed in a form.
+
+    A copy of a poll has a `title` field, and `missing` lists what couldn't be copied.
+    """
+    copy = missing is not None
+    if title is not None:
+        poll = poll | {"title": title.strip() or poll["title"]}
+    # The person's permissions can have changed since the form was opened.
+    refusal = (copy and _create_refusal(interaction)) or _settings_refusal(
+        interaction, poll, copy=copy
+    )
     if refusal:
         # The command has to be used again: give back what was typed.
         return await interaction.response.send_message(
@@ -4003,12 +4256,55 @@ async def _submit_options(interaction: discord.Interaction, text: str, *, poll: 
         )
     refusal = await _create_poll(interaction, option_lines=text, **poll)
     if refusal:
+        form = {}
+        if copy:
+            form = {"title": poll["title"], "required": not poll["open_submissions"]}
         view = RetryOptionsView(
-            interaction.guild_id, functools.partial(_submit_options, poll=poll), text
+            interaction.guild_id,
+            functools.partial(_submit_options, poll=poll, missing=missing),
+            text,
+            **form,
         )
         await interaction.response.send_message(
             refusal, view=view.sent_by(interaction), ephemeral=True
         )
+    elif missing:
+        await interaction.followup.send(
+            "\n".join(_not_copied_text(interaction.guild_id, what) for what in missing),
+            ephemeral=True,
+        )
+
+
+def _not_copied_text(guild_id: int | None, what: str) -> str:
+    if what == "suggestions":
+        return _t(guild_id, "Not copied: the options that members suggested.")
+    if what == "duration":
+        return _t(
+            guild_id,
+            "Not copied: the duration, which the old poll didn't keep. Set it with "
+            "`/election edit` if needed.",
+        )
+    if what == "reminder":
+        return _t(guild_id, "Not copied: the reminder, which needs a longer duration.")
+    return _t(guild_id, "Not copied: the start time, so voting is already open.")
+
+
+def _create_refusal(interaction: discord.Interaction) -> str | None:
+    """Say why the person may not use `/election create` here, as far as the bot can know.
+
+    Discord doesn't tell bots which commands a server's Integrations settings let someone use.
+    """
+    permissions = interaction.permissions
+    channel = interaction.channel
+    if isinstance(channel, discord.Thread):
+        can_write = permissions.send_messages_in_threads and (
+            not channel.locked or permissions.manage_threads
+        )
+    else:
+        can_write = permissions.send_messages
+    if permissions.use_application_commands and can_write:
+        return None
+    return _t(interaction.guild_id, "You can't create polls in this channel.")
 
 
 async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
@@ -4069,6 +4365,32 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
         )
 
 
+@bot.tree.context_menu(name="Copy this poll")
+@app_commands.guild_only()
+async def copy_poll(interaction: discord.Interaction, message: discord.Message):
+    guild_id = interaction.guild_id
+    e = next((e for e in store.in_guild(guild_id) if e.message_id == message.id), None)
+    # The same answer for a poll the person can't see, so as not to reveal it.
+    if e is None or not await _can_see(interaction, e):
+        return await interaction.response.send_message(
+            _t(guild_id, "This isn't a poll. Use this on the message where DOVE posted a poll."),
+            ephemeral=True,
+        )
+    poll, names, missing = services.copy_poll(e)
+    refusal = _create_refusal(interaction) or _settings_refusal(interaction, poll, copy=True)
+    if refusal:
+        return await interaction.response.send_message(refusal, ephemeral=True)
+    await interaction.response.send_modal(
+        OptionsForm(
+            guild_id,
+            functools.partial(_submit_options, poll=poll, missing=missing),
+            "\n".join(names),
+            title=poll["title"],
+            required=not poll["open_submissions"],
+        )
+    )
+
+
 def _match_choices(choices: list[tuple[str, int]], current) -> list[app_commands.Choice[int]]:
     typed = str(current).lower()
     return [
@@ -4115,6 +4437,11 @@ async def _submission_numbers(interaction: discord.Interaction, current):
     return _match_choices([(f"#{item.id} {item.name}", item.id) for item in pending], current)
 
 
+def _submission_text(e: Election, proposal: OptionSubmission) -> str:
+    description = _md(proposal.description) or _t(e.guild_id, "*none*")
+    return f"**{_md(proposal.name)}**\n{_t(e.guild_id, 'Description:')} {description}"
+
+
 async def _suggest(interaction: discord.Interaction, e: Election, option: str, description: str):
     """Record a suggestion and post it in the poll's channel for approval."""
     # Saving and posting the suggestion can take more than Discord's 3 seconds.
@@ -4136,9 +4463,7 @@ async def _suggest(interaction: discord.Interaction, e: Election, option: str, d
     # Build the embed with anonymized submitter
     em = discord.Embed(
         title=_t(e.guild_id, "Suggestion #{id}", id=proposal.id),
-        description=f"**{_md(proposal.name)}**\n"
-        f"{_t(e.guild_id, 'Description:')} "
-        f"{_md(proposal.description) or _t(e.guild_id, '*none*')}",
+        description=_submission_text(e, proposal),
         color=0x23395B,
     )
     em.add_field(
@@ -4223,6 +4548,11 @@ async def _update_submission_message(bot: commands.Bot, e: Election, proposal: O
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
         message = await channel.fetch_message(proposal.message_id)
         embed = message.embeds[0].copy()
+        # The option can have been renamed, or removed after its approval.
+        embed.description = _submission_text(e, proposal)
+        for index, shown in reversed(list(enumerate(embed.fields))):
+            if shown.name in ("Decision", i18n._FR["Decision"]):
+                embed.remove_field(index)
         status = (
             _t(e.guild_id, "Approved")
             if proposal.review_status == "approved"

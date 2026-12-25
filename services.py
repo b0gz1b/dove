@@ -145,6 +145,7 @@ async def create_election(
     max_suggestions: int | None = None,
     eligible_role_id: int | None = None,
     reminder_minutes: int | None = None,
+    option_descriptions: dict[str, str] | None = None,
 ) -> Election:
     scheduled_start = check_settings(
         rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
@@ -157,7 +158,10 @@ async def create_election(
 
     if open_submissions:
         # Members add more options; `start_election` checks the final number.
-        names = v.parse_candidates(candidates, minimum=0) if candidates else []
+        if option_lines is not None:
+            names = v.parse_option_lines(option_lines, minimum=0)
+        else:
+            names = v.parse_candidates(candidates, minimum=0) if candidates else []
         build_rule_options(spec, 25, k, points, max_grade)
         options = {
             "pending_k": k,
@@ -178,6 +182,8 @@ async def create_election(
             options["duration_minutes"] = duration_minutes
 
     opens_now = not (open_submissions or manual_start or scheduled_start is not None)
+    descriptions = {v.name_key(name): text for name, text in (option_descriptions or {}).items()}
+
     return await election_store.create(
         tie_break_seed=_draw_seed() if opens_now else None,
         guild_id=guild_id,
@@ -188,6 +194,9 @@ async def create_election(
         ballot_kind=spec.ballot,
         candidates=names,
         options=options,
+        option_descriptions={
+            name: descriptions[v.name_key(name)] for name in names if v.name_key(name) in descriptions
+        },
         public_ballots=public_ballots,
         dummy=dummy,
         status=(
@@ -211,6 +220,84 @@ async def create_election(
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
     )
+
+
+def _planned_duration(election: Election) -> tuple[int | None, bool]:
+    """Return the minutes voting was set to last, and whether that is unknown."""
+    duration = election.options.get("duration_minutes") or election.options.get("planned_duration")
+    if duration or not election.closes_at:
+        return duration, False
+    # A poll that opened when it was created, and whose closing time hasn't been changed, shows
+    # it exactly. Others keep it when voting opens, except those opened by older versions.
+    minutes = (election.closes_at - election.created_at) / 60
+    if 1 <= round(minutes) <= 60 * 24 * 30 and abs(minutes - round(minutes)) * 60 < 0.01:
+        return round(minutes), False
+    return None, True
+
+
+def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
+    """Read what a new poll takes from this one.
+
+    Return the settings for `create_election`, the options to propose, and what can't be copied
+    among "duration", "reminder", "start_time" and "suggestions". Ballots, proxies, suggestions,
+    names and the start time are never copied, and the new poll uses the current rules.
+    """
+    spec = v.RULES[election.rule_key]
+    saved = election.options
+    approved = [s.name for s in election.option_submissions if s.review_status == "approved"]
+    suggested = set(map(v.name_key, (
+        *approved, *election.option_submitters, *election.candidate_users
+    )))
+    collecting = election.status in ("submitting", "nominating") or bool(
+        election.option_submissions or election.option_submitters or election.candidate_users
+    )
+    names = [name for name in election.candidates if v.name_key(name) not in suggested]
+    missing = ["suggestions"] if len(names) < len(election.candidates) else []
+
+    k = points = max_grade = None
+    if "k" in spec.needs:
+        k = saved.get("k") or saved.get("pending_k")
+    if "points" in spec.needs:
+        points = saved.get("pending_points")
+        if saved.get("points"):
+            scale = list(saved["points"])
+            while scale and not scale[-1]:  # zeros are added back to suit the number of options
+                scale.pop()
+            points = ",".join(map(str, scale))
+    if "max_grade" in spec.needs:
+        max_grade = saved.get("max_grade") or saved.get("pending_max_grade")
+
+    duration, unknown = _planned_duration(election)
+    if unknown:
+        missing.append("duration")
+    reminder = election.reminder_minutes
+    if reminder and (not duration or reminder >= duration):
+        reminder = None
+        missing.append("reminder")
+    if election.status == "scheduled":
+        missing.append("start_time")
+
+    settings = {
+        "title": election.title,
+        "rule_key": election.rule_key,
+        "open_submissions": collecting,
+        "k": k,
+        "points": points,
+        "max_grade": max_grade,
+        "duration_minutes": duration,
+        "public_ballots": election.public_ballots,
+        "dummy": election.dummy,
+        "start_at": None,
+        "manual_start": election.status == "draft" and not collecting,
+        "max_suggestions": election.max_suggestions,
+        "eligible_role_id": election.eligible_role_id,
+        "reminder_minutes": reminder,
+        "option_descriptions": {
+            name: text for name, text in election.option_descriptions.items()
+            if v.name_key(name) not in suggested
+        },
+    }
+    return settings, names, missing
 
 
 def is_not_started(election: Election) -> bool:
@@ -250,6 +337,8 @@ def start_election(election: Election, *, now: float | None = None):
         raise v.BallotError("This poll has already started or ended.")
 
     _check_enough_options(election)
+    if duration:
+        options["planned_duration"] = duration  # for copies of the poll
 
     before = {
         name: getattr(election, name)
@@ -268,6 +357,116 @@ def start_election(election: Election, *, now: float | None = None):
             setattr(election, name, value)
 
     return undo
+
+
+def check_can_correct(election: Election) -> None:
+    """Refuse to change options once voting has opened or a ballot exists."""
+    if election.status == "cancelled":
+        raise v.BallotError("This poll was cancelled.")
+    if not is_not_started(election):
+        raise v.BallotError("Options can only be corrected before voting opens.")
+    if election.ballots or any(election.proxy_ballots.values()):
+        raise v.BallotError("Options can't be corrected once someone has voted.")
+
+
+def _check_still_there(election: Election, name: str) -> None:
+    check_can_correct(election)
+    if name not in election.candidates:
+        raise v.BallotError("That option changed in the meantime. Open the menu again.")
+
+
+# What a correction can change. Each is replaced, never changed in place, so that it can be undone.
+_NAMED = ("candidates", "option_descriptions", "option_submitters", "candidate_users", "options")
+
+
+def _correction_undo(election: Election, submissions: list[OptionSubmission]):
+    before = {name: getattr(election, name) for name in _NAMED}
+    records = [(s, s.name, s.review_status, s.reviewed_by) for s in submissions]
+
+    def undo():
+        for name, value in before.items():
+            setattr(election, name, value)
+        for submission, *values in records:
+            submission.name, submission.review_status, submission.reviewed_by = values
+
+    return undo
+
+
+def _approved_suggestions(election: Election, name: str) -> list[OptionSubmission]:
+    key = v.name_key(name)
+    return [
+        s for s in election.option_submissions
+        if s.review_status == "approved" and v.name_key(s.name) == key
+    ]
+
+
+def rename_option(election: Election, name: str, new: str):
+    """Rename an option before voting opens. Everything kept under its name follows.
+
+    Return a function that undoes it, and the suggestions whose message must be updated.
+    """
+    _check_still_there(election, name)
+    new = v.parse_candidate_name(new)
+    key = v.name_key(new)
+    others = [option for option in election.candidates if option != name]
+    if key in map(v.name_key, [*others, *(s.name for s in election.pending_options)]):
+        raise v.BallotError("That option is already in the poll or waiting for approval.")
+    submissions = _approved_suggestions(election, name)
+    undo = _correction_undo(election, submissions)
+    election.candidates = [new if option == name else option for option in election.candidates]
+    for field in ("option_descriptions", "option_submitters", "candidate_users"):
+        setattr(election, field, {
+            new if option == name else option: value
+            for option, value in getattr(election, field).items()
+        })
+    for submission in submissions:
+        submission.name = new
+    return undo, submissions
+
+
+def remove_option(election: Election, name: str, manager_id: str):
+    """Remove an option before voting opens. A suggestion it came from stays, as rejected.
+
+    Return a function that undoes it, and the suggestions whose message must be updated.
+    """
+    _check_still_there(election, name)
+    remaining = [option for option in election.candidates if option != name]
+    options = election.options
+    # A poll that collects options is checked when voting opens: more can still be added.
+    if election.status in ("draft", "scheduled"):
+        if len(remaining) < 2:
+            raise v.BallotError("The poll needs at least two options before voting can open.")
+        spec = v.RULES[election.rule_key]
+        if {"k", "points"} & set(spec.needs):
+            scale = list(options.get("points", ()))
+            while scale and not scale[-1]:  # zeros are added back to suit the number of options
+                scale.pop()
+            options = options | build_rule_options(
+                spec, len(remaining), options.get("k"), ",".join(map(str, scale)),
+                options.get("max_grade", 10),
+            )
+    submissions = _approved_suggestions(election, name)
+    undo = _correction_undo(election, submissions)
+    election.candidates = remaining
+    election.options = options
+    for field in ("option_descriptions", "option_submitters", "candidate_users"):
+        setattr(election, field, {
+            option: value for option, value in getattr(election, field).items() if option != name
+        })
+    for submission in submissions:
+        submission.review_status = "rejected"
+        submission.reviewed_by = manager_id
+    return undo, submissions
+
+
+def remove_description(election: Election, name: str):
+    """Remove an option's description before voting opens. A suggestion keeps its own record."""
+    _check_still_there(election, name)
+    undo = _correction_undo(election, [])
+    election.option_descriptions = {
+        option: text for option, text in election.option_descriptions.items() if option != name
+    }
+    return undo, []
 
 
 # Tells these seeds from those that older versions draw at closing. It is part of the seed.
@@ -355,6 +554,11 @@ def edit_election(
     election.reminder_minutes = reminder
     if duration_minutes is not None:
         if election.is_open:
+            planned = _planned_duration(election)[0]  # read before the closing time changes
+            if not duration:
+                election.options.pop("planned_duration", None)
+            elif planned:
+                election.options["planned_duration"] = planned
             election.closes_at = now + duration * 60 if duration else None
         else:
             election.options["duration_minutes"] = duration

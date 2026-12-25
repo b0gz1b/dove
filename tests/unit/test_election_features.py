@@ -1169,6 +1169,7 @@ def test_setup_hook_registers_option_review_dynamic_items(monkeypatch):
         bot.CountButton,
         bot.WithdrawButton,
         bot.WithdrawSuggestionButton,
+        bot.CorrectButton,
     )
 
 
@@ -1330,10 +1331,10 @@ def test_poll_footer_keeps_only_what_voters_need(
 @pytest.mark.parametrize(
     ("status", "buttons"),
     [
-        ("submitting", ["Suggest an option", "Give my proxy"]),
-        ("nominating", ["Suggest an option", "Give my proxy"]),
-        ("draft", ["Give my proxy"]),
-        ("scheduled", ["Give my proxy"]),
+        ("submitting", ["Suggest an option", "Give my proxy", "Correct options"]),
+        ("nominating", ["Suggest an option", "Give my proxy", "Correct options"]),
+        ("draft", ["Give my proxy", "Correct options"]),
+        ("scheduled", ["Give my proxy", "Correct options"]),
         ("open", ["Vote", "My ballot", "Give my proxy", "Close and count"]),
         ("closed", ["My ballot"]),
         ("cancelled", None),

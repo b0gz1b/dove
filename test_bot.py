@@ -366,7 +366,7 @@ async def main():
     proposal_message_ids_before_success = options_election.proposal_message_ids.copy()
     await B.start.callback(i, options_election.id)
     assert options_election.status == "open"
-    assert options_election.options == {"k": 2}
+    assert options_election.options == {"k": 2, "planned_duration": 10}
     assert options_election.closes_at > time.time()
     assert order[0] == "defer"
     # The poll message gets its Vote button before the suggestion messages go.
@@ -658,6 +658,7 @@ async def main():
     await form.on_submit(submitted)
     sent = submitted.response.send_message.call_args.kwargs
     assert sent["ephemeral"] and "Copeland" in sent["embed"].fields[0].name
+    assert B.bot.tree.get_command("Copy this poll", type=B.discord.AppCommandType.message)
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]
     assert "élimine" in learn_embed.description
