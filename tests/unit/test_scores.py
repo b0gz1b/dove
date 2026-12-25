@@ -1,11 +1,13 @@
 """Scores are shown as readable numbers with a unit (issue #167)."""
 
 import asyncio
+import random
 import re
 
 import pytest
 
 import bot
+import i18n
 import voting
 from store import Store
 
@@ -27,6 +29,7 @@ ENGLISH = {
     "veto": ("1 vote against", "2 votes against", "0 votes against"),
     "approval": ("2 approvals", "1 approval", "0 approvals"),  # the empty ballot counts
     "range": ("average 5.67", "average 1.00", "average 0.00"),
+    "majority_judgment": ("median grade 6", "median grade 1", "median grade 0"),
     "borda": ("12 points", "9 points", "0 points"),  # 5×2 + 2×1, 5×1 + 2×2
     "kapproval": ("7 points", "7 points", "0 points"),
     "positional": ("31 points", "25 points", "7 points"),  # 5×5 + 2×3, 5×3 + 2×5, 7×1
@@ -47,6 +50,7 @@ FRENCH = {
     "veto": ("1 voix contre", "2 voix contre", "0 voix contre"),
     "approval": ("2 approbations", "1 approbation", "0 approbation"),
     "range": ("moyenne 5.67", "moyenne 1.00", "moyenne 0.00"),
+    "majority_judgment": ("note médiane 6", "note médiane 1", "note médiane 0"),
     "borda": ("12 points", "9 points", "0 point"),
     "kapproval": ("7 points", "7 points", "0 point"),
     "positional": ("31 points", "25 points", "7 points"),
@@ -101,6 +105,8 @@ def _scores(embed, name="Full ranking"):
     scores = {}
     for line in _field(embed, name).splitlines():
         match = LINE.fullmatch(line)
+        if not match:  # the sentence under a ranking
+            continue
         for option in re.findall(r"\*\*(.+?)\*\*", match["names"]):
             scores[option] = match["score"]
     return scores
@@ -292,3 +298,119 @@ def test_close_round_scores_get_the_decimals_that_tell_them_apart():
 
 def test_equal_scores_keep_two_decimals():
     assert voting.decimals_needed(["17/3", "17/3", "1"]) == 2
+
+
+# Issue #168: B wins with a median of 5, although A has the better average (5.80 against 4.00).
+MEDIANS = [{"A": a, "B": b} for a, b in zip([10, 10, 3, 3, 3], [5, 5, 5, 5, 0])]
+VERSIONS = [0, voting.CURRENT_RULES]
+REMOVAL = "Options with the same median grade are ordered by removing median grades one at a time."
+SHARES = (
+    "Options with the same median grade are ordered by their shares of grades above and below it."
+)
+
+
+def _majority_judgment(store, ballots, **settings):
+    return _election(store, "majority_judgment", ballots, options=sorted(ballots[0]), **settings)
+
+
+def _chart(embed, name="Median grade (out of 10)"):
+    """Read [(option, grade shown)] from the chart of grades, in order."""
+    lines = _field(embed, name).splitlines()
+    return [(line.split()[0], line.split(" / ")[0].split()[-1]) for line in lines]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(
+    "language, ranking, label, median",
+    [
+        ("en", "Full ranking", "Median grade (out of 10)", "median grade"),
+        ("fr", "Classement complet", "Note médiane (sur 10)", "note médiane"),
+    ],
+)
+def test_majority_judgment_shows_medians_and_no_average(
+    store, version, language, ranking, label, median
+):
+    embed = _results(_majority_judgment(store, MEDIANS, language=language, version=version))
+
+    assert _field(embed, ranking) == f"`1.` **B** — {median} 5\n`2.` **A** — {median} 3"
+    assert _chart(embed, label) == [("B", "5"), ("A", "3")]
+    text = str(embed.to_dict()).lower()
+    assert not any(word in text for word in ("average", "moyenne", "5.80", "4.00"))
+
+
+# Both have a median of 5, and B is ahead. Alphabetical order would put A first.
+EQUAL_MEDIANS = [{"A": 5, "B": 5}, {"A": 5, "B": 5}, {"A": 2, "B": 8}]
+
+
+@pytest.mark.parametrize("version, sentence", list(zip(VERSIONS, [SHARES, REMOVAL])))
+@pytest.mark.parametrize("language, ranking", [("en", "Full ranking"), ("fr", "Classement complet")])
+def test_equal_medians_say_how_they_were_told_apart(store, version, sentence, language, ranking):
+    election = _majority_judgment(store, EQUAL_MEDIANS, language=language, version=version)
+
+    embed = _results(election)
+
+    shown = i18n.tr(store, 1, sentence)
+    assert (shown == sentence) == (language == "en")
+    assert _field(embed, ranking).startswith("`1.` **B**")
+    assert _field(embed, ranking).endswith("\n" + shown)
+    label = "Median grade (out of 10)" if language == "en" else "Note médiane (sur 10)"
+    assert _chart(embed, label) == [("B", "5"), ("A", "5")]
+
+
+def test_a_recount_describes_the_current_rules(store):
+    election = _majority_judgment(store, EQUAL_MEDIANS, version=0)
+
+    embed = bot.results_embed(election, bot.tally(election, recompute=True), recompute=True)
+
+    assert _field(embed, "Full ranking").endswith(REMOVAL)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_options_that_stay_tied_are_not_said_to_be_told_apart(store, version):
+    embed = _results(_majority_judgment(store, [{"A": 5, "B": 5}], version=version))
+
+    assert _field(embed, "Full ranking") == "`1.` **A**, **B** *(tied)* — median grade 5"
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_an_even_number_of_ballots_shows_the_lower_median(store, version):
+    embed = _results(_majority_judgment(store, [{"A": 2}, {"A": 8}], version=version))
+
+    assert _scores(embed) == {"A": "median grade 2"}
+    assert _chart(embed) == [("A", "2")]
+
+
+def test_an_ungraded_option_shows_the_median_that_was_counted(store):
+    # Only rules version 0 counts such a ballot: it takes the median of the grades given.
+    ballots = [{"A": 3, "B": 4}, {"A": 3, "B": 8}, {"A": 3}]
+
+    embed = _results(_majority_judgment(store, ballots, version=0))
+
+    assert _chart(embed) == [("B", "4"), ("A", "3")]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_medians_never_contradict_the_ranking(version):
+    draw = random.Random(168)
+    for _ in range(200):
+        ballots = [{c: draw.randint(0, 4) for c in OPTIONS} for _ in range(draw.randint(1, 8))]
+
+        outcome = voting.evaluate(
+            "majority_judgment", "grades", ballots, OPTIONS, {"max_grade": 4},
+            rules_version=version,
+        )
+
+        medians = [int(outcome.scores[c]) for level in outcome.order for c in level]
+        assert medians == sorted(medians, reverse=True)
+        assert medians == sorted(
+            (sorted(b[c] for b in ballots)[(len(ballots) - 1) // 2] for c in OPTIONS), reverse=True
+        )
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_export_holds_the_median(store, version):
+    election = _majority_judgment(store, MEDIANS, version=version)
+
+    data = bot.export_data(election, bot.tally(election), identified=False)
+
+    assert data["results"]["scores"] == {"A": "3", "B": "5"}

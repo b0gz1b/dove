@@ -524,6 +524,7 @@ class Outcome:
     # True if settling the ties inside the method in another order would change the winners.
     tie_break_decided: bool = False
     score_unit: str = ""  # what `scores` counts, a key of _SCORE_TEXTS
+    ranking_note: str = ""  # sentence to translate and show under the ranking
 
 
 # ----------------------------------------------------------------------------
@@ -551,6 +552,12 @@ def _negated_times_ballots(rule) -> dict:
     return {c: -x for c, x in _times_ballots(rule).items()}
 
 
+def _medians(rule) -> dict:
+    # Majority Judgment: the count compares these (the lower median of an even number of grades)
+    # before anything else, in every version of the rules.
+    return {c: score[0] for c, score in rule.scores_.items()}
+
+
 # How each method's score is shown: (unit, how to read it from the whalrus rule).
 # Methods left out have no score to show. two_round only has scores in its rounds.
 _RULE_SCORES: dict[str, tuple[str, Callable[[Any], dict]]] = {
@@ -558,6 +565,7 @@ _RULE_SCORES: dict[str, tuple[str, Callable[[Any], dict]]] = {
     "veto": ("votes_against", _negated_totals),
     "approval": ("approvals", _totals),
     "range": ("average", _scores),
+    "majority_judgment": ("median_grade", _medians),
     "borda": ("points", _totals),
     "kapproval": ("points", _totals),
     "positional": ("points", _totals),
@@ -576,11 +584,27 @@ _SCORE_TEXTS = {
     "approvals": ("{n} approval", "{n} approvals"),
     "points": ("{n} point", "{n} points"),
     "average": ("average {n}", "average {n}"),
+    "median_grade": ("median grade {n}", "median grade {n}"),
     "median": ("median {n}, {voters} voter", "median {n}, {voters} voters"),
     "worst_duel": ("worst duel: {n} vote", "worst duel: {n} votes"),
     "duel_deficit": ("{n} vote behind in lost duels", "{n} votes behind in lost duels"),
     "options_below": ("above {n} option", "above {n} options"),
 }
+
+
+# How Majority Judgment orders options that have the same median grade
+_MEDIAN_REMOVAL_NOTE = ("Options with the same median grade are ordered by removing median "
+                        "grades one at a time.")
+_MEDIAN_SHARES_NOTE = ("Options with the same median grade are ordered by their shares of grades "
+                       "above and below it.")
+
+
+def _median_note(rule, order: list[list[str]], scores: dict[str, str]) -> str:
+    """Say how equal medians were told apart, if any were: options that stay tied don't count."""
+    medians = [scores[level[0]] for level in order]
+    if len(medians) == len(set(medians)):
+        return ""
+    return _MEDIAN_REMOVAL_NOTE if isinstance(rule, _RuleMedianRemoval) else _MEDIAN_SHARES_NOTE
 
 
 def format_number(value, *, decimals: int = 2, trim: bool = True) -> str:
@@ -700,7 +724,10 @@ def _run(rule_key: str, builder, wballots: list, names: dict[str, str]) -> Outco
                         {names[c]: _fmt_score(score) for c, score in round_scores.items()},
                     )
                 )
-        return Outcome(rule_key, winners, order, scores, tie_to, rounds=rounds, score_unit=unit)
+        note = (_median_note(rule, order, scores)
+                if rule_key == "majority_judgment" and scores else "")
+        return Outcome(rule_key, winners, order, scores, tie_to, rounds=rounds, score_unit=unit,
+                       ranking_note=note)
     except Exception as e:  # whalrus can raise on exotic cases; never crash the bot
         return Outcome(rule_key, [], [], None, error=f"{type(e).__name__}: {e}")
 

@@ -532,6 +532,7 @@ async def main():
             if "ballots)" in field.name
             or "better)" in field.name
             or "Average grade" in field.name
+            or "Median grade" in field.name
         ]
         assert len(chart_fields) == 1, [field.name for field in result_embed.fields]
         assert all(candidate in chart_fields[0].value for candidate in x.candidates)
