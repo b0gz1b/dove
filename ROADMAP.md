@@ -22,10 +22,8 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### What voters and readers see
 
-10. #167 with #196, then #168: the same results code.
 11. #169 with #206.
 13. #172 with #197, then #173.
-15. #194, before #183: both change how names are read.
 16. #195.
 17. #175, then #176, so that the policy describes the final behaviour, including the backups of #163.
 18. Small ones, in any order: #193, #199 (after #167), #204.
