@@ -474,6 +474,24 @@ def has_unclear_numbers(candidates: list[str]) -> bool:
 # ----------------------------------------------------------------------------
 # Ballot parsing
 # ----------------------------------------------------------------------------
+def _quote(text: str) -> str:
+    """Repeat typed text or a name in a BallotError: short, and without formatting the message."""
+    if len(text) > 60:  # an option's name always fits
+        text = text[:50] + "…"
+    return re.sub(r"([\\*_~`|\[])", r"\\\1", text)
+
+
+def _quote_all(names: list[str]) -> str:
+    """List names in a BallotError, leaving out the last ones if a message can't hold them."""
+    shown, length = [], 0
+    for name in map(_quote, names):
+        length += len(name) + 2
+        if length > 1000:
+            return ", ".join(shown) + ", …"
+        shown.append(name)
+    return ", ".join(shown)
+
+
 def _resolve(token: str, candidates: list[str]) -> str:
     """Turn '2', 'bob', 'Bob' into a candidate name."""
     token = token.strip()
@@ -485,11 +503,11 @@ def _resolve(token: str, candidates: list[str]) -> str:
     if number.isdecimal():  # unlike isdigit(), refuses "²", which int() can't read
         i = int(number)
         if not 1 <= i <= len(candidates):
-            raise BallotError(f"There is no option **{i}** (choose from 1 to {len(candidates)}).")
+            raise BallotError(f"There is no option **{_quote(number)}** (choose from 1 to {len(candidates)}).")
         unclear = _numbered_names(i, candidates)
         if unclear:
-            raise BallotError(f"“{number}” could be an option number or the start of a name. "
-                              f"Write the full name: {', '.join(unclear)}.")
+            raise BallotError(f"“{_quote(number)}” could be an option number or the start of a name. "
+                              f"Write the full name: {_quote_all(unclear)}.")
         return candidates[i - 1]
     key, lowered = name_key(token), token.lower()
     if not key:
@@ -501,8 +519,8 @@ def _resolve(token: str, candidates: list[str]) -> str:
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        raise BallotError(f"“{token}” is ambiguous: {', '.join(matches)}.")
-    raise BallotError(f"There is no option “{token}”.")
+        raise BallotError(f"“{_quote(token)}” is ambiguous: {_quote_all(matches)}.")
+    raise BallotError(f"There is no option “{_quote(token)}”.")
 
 
 def in_poll_order(kind: str, ballot, candidates: list[str]):
@@ -539,7 +557,7 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
         for tok in re.split(r"\s*[=~]\s*", chunk):
             c = _resolve(tok, candidates)
             if c in seen:
-                raise BallotError(f"**{c}** appears twice in your ranking.")
+                raise BallotError(f"**{_quote(c)}** appears twice in your ranking.")
             seen.add(c)
             group.append(c)
         if strict_only and len(group) > 1:
@@ -549,7 +567,7 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
     rest = [c for c in candidates if c not in seen]
     if rest:
         if strict_only:
-            raise BallotError("This method needs every option ranked. Missing: " + ", ".join(rest))
+            raise BallotError("This method needs every option ranked. Missing: " + _quote_all(rest))
         if not listed_only:
             levels.append(rest)
     return in_poll_order("ranking", levels, candidates)
@@ -564,17 +582,17 @@ def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, 
             continue
         m = re.match(r"^(.*?)\s*[:=]\s*(-?\d+)\s*$", part)
         if not m:
-            raise BallotError(f"Couldn't read “{part}”. Use `name: grade`.")
+            raise BallotError(f"Couldn't read “{_quote(part)}”. Use `name: grade`.")
         c = _resolve(m.group(1), candidates)
         g = int(m.group(2))
         if not 0 <= g <= max_grade:
-            raise BallotError(f"Grade for **{c}** must be between 0 and {max_grade}.")
+            raise BallotError(f"Grade for **{_quote(c)}** must be between 0 and {max_grade}.")
         if c in grades:
-            raise BallotError(f"**{c}** is graded twice.")
+            raise BallotError(f"**{_quote(c)}** is graded twice.")
         grades[c] = g
     missing = [c for c in candidates if c not in grades]
     if missing:
-        raise BallotError("Grade every option. Missing: " + ", ".join(missing))
+        raise BallotError("Grade every option. Missing: " + _quote_all(missing))
     return in_poll_order("grades", grades, candidates)
 
 
@@ -989,7 +1007,7 @@ def parse_candidates(text: str, minimum: int = 2) -> list[str]:
     for raw in names:
         name = parse_candidate_name(raw)
         if name_key(name) in seen:
-            raise BallotError(f"**{name}** is listed twice.")
+            raise BallotError(f"**{_quote(name)}** is listed twice.")
         seen.add(name_key(name))
         result.append(name)
     return result
@@ -1001,12 +1019,12 @@ def parse_candidate_name(name: str) -> str:
     if not n:
         raise BallotError("An option has no name.")
     if len(n) > 60:
-        raise BallotError(f"“{n[:20]}…” is too long (max 60 characters).")
+        raise BallotError(f"“{_quote(n[:20])}…” is too long (max 60 characters).")
     if n.isdecimal():
-        raise BallotError(f"“{n}”: option names can't be purely numeric "
+        raise BallotError(f"“{_quote(n)}”: option names can't be purely numeric "
                           "(numbers are used as shortcuts when voting).")
     bad = FORBIDDEN_CHARS & set(n)
     if bad:
-        raise BallotError(f"“{n}” contains a character used for ranking ({' '.join(sorted(bad))}). "
+        raise BallotError(f"“{_quote(n)}” contains a character used for ranking ({' '.join(sorted(bad))}). "
                           "Options can't contain `> = ~ : ; ,`.")
     return n

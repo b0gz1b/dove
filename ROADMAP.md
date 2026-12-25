@@ -16,9 +16,8 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### What voters and readers see
 
-13. #172 with #197, then #173.
 16. #195.
-18. Small ones, in any order: #193, #199 (after #167).
+18. #199 (after #167).
 
 ### Features
 

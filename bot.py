@@ -974,28 +974,38 @@ async def _store_ballot(
     return True
 
 
-def describe_ballot(e: Election, data) -> str:
+def describe_ballot(e: Election, data, name=_md) -> str:
     k = e.ballot_kind
     data = v.in_poll_order(k, data, e.candidates)  # older ballots kept the order as typed
     if k in ("single", "veto"):
         return _t(
-            e.guild_id, "Vote against: **{choice}**" if k == "veto" else "Vote: **{choice}**", choice=_md(data)
+            e.guild_id, "Vote against: **{choice}**" if k == "veto" else "Vote: **{choice}**", choice=name(data)
         )
     if k == "approval":
-        approved = ", ".join(f"**{_md(c)}**" for c in data) if data else _t(e.guild_id, "*none*")
+        approved = ", ".join(f"**{name(c)}**" for c in data) if data else _t(e.guild_id, "*none*")
         return _t(e.guild_id, "Approved: {choices}", choices=approved)
     if k == "grades":
         colon = _t(e.guild_id, ": ")
-        return "\n".join(f"• {_md(c)}{colon}**{g}**" for c, g in data.items())
-    ranking = " > ".join(" = ".join(f"**{_md(c)}**" for c in level) for level in data)
+        return "\n".join(f"• {name(c)}{colon}**{g}**" for c, g in data.items())
+    ranking = " > ".join(" = ".join(f"**{name(c)}**" for c in level) for level in data)
     missing = v.left_out(data, e.candidates)
     if missing:
         ranking += _t(
             e.guild_id,
             " (left out: {options})",
-            options=", ".join(f"**{_md(c)}**" for c in missing),
+            options=", ".join(f"**{name(c)}**" for c in missing),
         )
     return ranking
+
+
+def _own_ballot(e: Election, data) -> str:
+    """Describe a ballot in a private message, by option numbers if the names don't fit."""
+    text = describe_ballot(e, data)
+    if len(text) <= 1500:  # the messages around it stay below 2,000
+        return text
+    numbers = {c: str(i) for i, c in enumerate(e.candidates, 1)}
+    by_number = describe_ballot(e, data, name=lambda c: numbers.get(c, "?"))
+    return _t(e.guild_id, "By option number: {ballot}", ballot="\n" + by_number)
 
 
 async def _report_failure(interaction: discord.Interaction, error: Exception, where: str):
@@ -1134,7 +1144,7 @@ class PickOneView(_Menu):
         choice = e.candidates[int(self.select.values[0])]
         if await _save_ballot(interaction, e, choice, self.ballot_owner):
             name = _represented(self.ballot_owner, self.menu)
-            ballot = describe_ballot(e, choice)
+            ballot = _own_ballot(e, choice)
             await interaction.response.edit_message(
                 content=_t(
                     e.guild_id,
@@ -1188,7 +1198,7 @@ class ApprovalView(_Menu):
         data = [e.candidates[int(i)] for i in sorted(self.select.values, key=int)]
         if await _save_ballot(interaction, e, data, self.ballot_owner):
             name = _represented(self.ballot_owner, self.menu)
-            ballot = describe_ballot(e, data)
+            ballot = _own_ballot(e, data)
             await interaction.response.edit_message(
                 content=_t(
                     e.guild_id,
@@ -1218,7 +1228,7 @@ async def _update_proxy_menu(ballot_owner: str | None, menu: "ProxyBallotView | 
 
 def _form_saved_text(e: Election, ballot, name: str | None) -> str:
     """Confirm a ballot typed in a form, naming the voter if it was cast by proxy."""
-    ballot = describe_ballot(e, ballot)
+    ballot = _own_ballot(e, ballot)
     if name is None:
         return _t(e.guild_id, "Ballot saved.\n{ballot}", ballot=ballot)
     return _t(e.guild_id, "Ballot for {name} saved.\n{ballot}", name=_md(name), ballot=ballot)
@@ -1912,7 +1922,8 @@ class ProxyBallotView(_Menu):
             if ballot_owner is None
             else e.proxy_ballots.get(str(interaction.user.id), {}).get(ballot_owner)
         )
-        if e.dummy and isinstance(current, list):
+        # In dummy mode, only one's own ballots are a list of ballots
+        if e.dummy and ballot_owner is None and isinstance(current, list):
             current = current[-1] if current else None
 
         k = e.ballot_kind
@@ -2068,14 +2079,14 @@ class MyBallotButton(
         if data is None:
             text = _t(e.guild_id, "You haven't voted yet.")
         elif user_id not in e.procurations:
-            text = describe_ballot(e, data)
+            text = _own_ballot(e, data)
         elif services.proxy_ballot_is_cast(e, user_id):
-            text = _t(e.guild_id, "Your proxy's ballot: {ballot}", ballot=describe_ballot(e, data))
+            text = _t(e.guild_id, "Your proxy's ballot: {ballot}", ballot=_own_ballot(e, data))
         else:
             text = (
                 _t(e.guild_id, "Your own ballot. It counts until your proxy votes for you.")
                 + "\n"
-                + describe_ballot(e, data)
+                + _own_ballot(e, data)
             )
         await interaction.response.send_message(text, ephemeral=True)
 

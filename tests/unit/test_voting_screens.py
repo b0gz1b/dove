@@ -307,7 +307,7 @@ def test_overlong_grade_error_still_offers_to_correct(tmp_path, monkeypatch):
 
     call = asyncio.run(run()).response.send_message.await_args
 
-    assert len(call.args[0]) == 2000 and call.kwargs["view"].text == "a" * 3000
+    assert len(call.args[0]) < 2000 and call.kwargs["view"].text == "a" * 3000
 
 
 def test_voting_screen_messages_are_translated():
