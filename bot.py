@@ -875,7 +875,7 @@ class RankingModal(discord.ui.Modal):
             else _t(e.guild_id, "e.g.  2 > 1 = 3 > 4"),
             default=default,
             required=True,
-            max_length=2000,  # 25 full names of 60 characters need 1572
+            max_length=4000,  # for full names; Discord may count UTF-16 units
         )
         self.add_item(self.field)
 

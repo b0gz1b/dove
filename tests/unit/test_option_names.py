@@ -261,12 +261,62 @@ def test_saved_polls_accept_ballots_for_every_option():
 
 
 def test_saved_look_alikes_are_refused_rather_than_guessed():
-    # An exact match wins, whatever its case.
-    assert v.parse_ranking("tea", OLD)[0] == ["Tea"]
-    assert v.parse_ranking("strasse", OLD)[0] == ["STRASSE"]
-    assert v.parse_ranking("milk", OLD)[0] == ["\u202eMilk"]
-    for typed in ("T\u200cea", "Stra\u200bße", "caf"):
+    for name in ("Tea", "STRASSE", "Straße"):  # only an exact match wins
+        assert v.parse_ranking(f" {name} ", OLD)[0] == [name]
+    for typed in ("tea", "TEA", "T\u200cea", "strasse", "Stra\u200bße", "caf"):
         with pytest.raises(v.BallotError, match="ambiguous"):
             v.parse_ranking(typed, OLD)
+    with pytest.raises(v.BallotError, match="ambiguous"):
+        v.parse_ranking("Tea", ["\u200bTea", "tea", "Milk"])
     with pytest.raises(v.BallotError, match="no name"):
         v.parse_ranking("\u2060", OLD)
+    assert v.parse_ranking("milk", OLD)[0] == ["\u202eMilk"]
+
+
+def test_a_saved_poll_without_look_alikes_accepts_any_case():
+    assert v.parse_ranking("GREEN TEA > milk", ["Green Tea", "Milk"]) == [["Green Tea"], ["Milk"]]
+
+
+@pytest.mark.parametrize(
+    "names", ["Green tea,Green\u00a0tea", "12 €,12\u00a0€", "Green tea,Green  tea", "a b,a\u2800b"]
+)
+def test_all_kinds_of_space_are_equal(names):
+    with pytest.raises(v.BallotError, match="listed twice"):
+        v.parse_candidates(names)
+
+
+def test_typed_spaces_find_saved_names_and_forms_still_work():
+    names = ["12\u202f€", "10\u00a0€", "Green tea", "Green\u00a0tea"]
+    assert v.parse_ranking("12 €", names)[0] == ["12\u202f€"]
+    ranking = [[name] for name in names]
+    assert v.parse_ranking(bot.describe_plain_ranking(ranking, names), names) == ranking
+    grades = {name: i for i, name in enumerate(names)}
+    form = "\n".join(f"{name}: {grade}" for name, grade in grades.items())
+    assert v.parse_grades(form, names, 10) == grades
+
+
+@pytest.mark.parametrize(
+    "name", ["\u2800\ufe0f", "\u2800\u00a0\u2800", "\u2800 \u200b\u2800", "\u00a0\u2800\ufe0f "]
+)
+def test_blanks_and_selectors_alone_are_no_name(name):
+    with pytest.raises(v.BallotError, match="no name"):
+        v.parse_candidate_name(name)
+
+
+def test_blank_braille_cells_are_trimmed_but_kept_inside():
+    assert v.parse_candidate_name("\u2800 \u2800\ufe0fTea\u2800") == "Tea"
+    assert v.parse_candidate_name("⠞\u2800⠁") == "⠞\u2800⠁"
+
+
+def test_a_leading_blank_does_not_hide_a_number():
+    names = ["12 €", "10 €", "\u28002 €"]
+    with pytest.raises(v.BallotError, match="full name"):
+        v.parse_ranking("2", names)
+    assert v.parse_ranking("2 €", names)[0] == ["\u28002 €"]
+
+
+def test_the_ranking_form_takes_names_counted_in_utf16():
+    names = [f"{i} " + "\U0001f375" * 57 for i in range(25, 0, -1)]
+    modal = bot.RankingModal(_poll(names), [[name] for name in names])
+
+    assert len(modal.field.default.encode("utf-16-le")) // 2 <= modal.field.max_length

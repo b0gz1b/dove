@@ -367,6 +367,8 @@ _SELECTOR = re.compile(f"[{_SELECTORS}]")
 # Tag characters only show after a black flag, to make the flag of a region
 _TAGS = re.compile("(\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f)|[\U000e0000-\U000e007f]")
 _PICTOGRAPH = re.compile("[\u2194\u2195\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]")
+# Spaces and blank Braille cells, which show nothing at either end of a name
+_OUTER_BLANKS = re.compile("^[\\s\u2800]+|[\\s\u2800]+$")
 # Scripts in which a joiner changes how letters are drawn: Arabic, Syriac, N'Ko, Indic,
 # Myanmar, Khmer and Mongolian
 _JOINING = re.compile("[\u0600-\u08ff\u0900-\u0dff\u1000-\u109f\u1780-\u18af"
@@ -412,15 +414,16 @@ def clean_name(text: str) -> str:
                 _joins_letters(after) or unicodedata.combining(before) == 9)
         elif _SELECTOR.fullmatch(char):
             # Not on plain text, except in keycaps such as 1️⃣
-            keep = bool(before.strip()) and before not in (_ZWNJ, _ZWJ) and not (
+            keep = bool(_OUTER_BLANKS.sub("", before)) and before not in (_ZWNJ, _ZWJ) and not (
                 _SELECTOR.fullmatch(before)) and (
                 not before.isascii() or (before in "0123456789#*" and after == "\u20e3"))
         else:
             keep = True
         if keep:
             kept += char
-    kept = unicodedata.normalize("NFC", kept).strip()
-    return kept if kept.strip("\u2800 ") else ""  # a blank Braille cell shows nothing
+    kept = _OUTER_BLANKS.sub("", unicodedata.normalize("NFC", kept))
+    # Selectors and blanks alone show nothing.
+    return kept if _OUTER_BLANKS.sub("", _SELECTOR.sub("", kept)) else ""
 
 
 def name_key(text: str) -> str:
@@ -430,7 +433,8 @@ def name_key(text: str) -> str:
         char for i, char in enumerate(text)
         if char != _ZWJ or _joins_pictographs(text[:i], text[i + 1:])
     )
-    return unicodedata.normalize("NFC", text.casefold()).strip()
+    # All spaces are equal, however many, and so is a blank Braille cell.
+    return " ".join(unicodedata.normalize("NFC", text.casefold()).replace("\u2800", " ").split())
 
 
 # The number a name starts with: "2 €" and "2nd" start with 2, "20 km" and "2.5 km" don't
@@ -469,7 +473,7 @@ def _resolve(token: str, candidates: list[str]) -> str:
     token = token.strip()
     if not token:
         raise BallotError("An option has no name.")
-    if token in candidates:  # wins over look-alikes, which older polls can hold
+    if token in candidates:  # only an exact match wins over look-alikes in older polls
         return token
     number = clean_name(token)
     if number.isdecimal():  # unlike isdigit(), refuses "²", which int() can't read
@@ -485,9 +489,6 @@ def _resolve(token: str, candidates: list[str]) -> str:
     if not key:
         raise BallotError("An option has no name.")
     matches = [c for c in candidates if name_key(c) == key]
-    if len(matches) > 1:
-        same_case = [c for c in matches if c.lower() == lowered]
-        matches = same_case if len(same_case) == 1 else matches
     if not matches:  # unique prefix match, also as typed for names saved without normalisation
         matches = [c for c in candidates
                    if name_key(c).startswith(key) or c.lower().startswith(lowered)]
