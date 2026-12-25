@@ -950,10 +950,12 @@ def test_concurrent_suggestions_keep_their_own_ids_and_review_actions(tmp_path, 
         assert [button.custom_id for button in first_view.children] == [
             f"option:accept:{election.id}:{proposals['First proposal'].id}",
             f"option:reject:{election.id}:{proposals['First proposal'].id}",
+            f"option:withdraw:{election.id}:{proposals['First proposal'].id}",
         ]
         assert [button.custom_id for button in second_view.children] == [
             f"option:accept:{election.id}:{proposals['Second proposal'].id}",
             f"option:reject:{election.id}:{proposals['Second proposal'].id}",
+            f"option:withdraw:{election.id}:{proposals['Second proposal'].id}",
         ]
 
         stale = _interaction(99, channel, manage_guild=True)
@@ -1166,6 +1168,7 @@ def test_setup_hook_registers_option_review_dynamic_items(monkeypatch):
         bot.RejectOptionButton,
         bot.CountButton,
         bot.WithdrawButton,
+        bot.WithdrawSuggestionButton,
     )
 
 
@@ -1332,7 +1335,7 @@ def test_poll_footer_keeps_only_what_voters_need(
         ("draft", ["Give my proxy"]),
         ("scheduled", ["Give my proxy"]),
         ("open", ["Vote", "My ballot", "Give my proxy", "Close and count"]),
-        ("closed", None),
+        ("closed", ["My ballot"]),
         ("cancelled", None),
     ],
 )

@@ -75,6 +75,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 | Manage your data | `/privacy export`, `erase` |
 
 - **Editing:** once voting is open, only the closing time and the reminder can change.
+- **Finding your ballot:** a closed poll keeps the **My ballot** button, which privately gives the number of your ballot in the published list and in the export. It lets you spot a mistake, but doesn't prove that the bot is honest.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
 - **Rounds:** for Instant-Runoff, Coombs, Baldwin, Nanson and Kim-Roush, the **Show the count** button under the results shows each round privately: what was counted, who was eliminated, and whether the tie-break was needed. Anyone who can see the poll can use it, however few ballots it has.
 - **Withdrawn options:** if an option is no longer possible after the vote, the poll creator and people with **Manage Server** can use the **An option is no longer possible** button under the results. They choose one or more options, preview privately the count without them (same ballots, method, rules and tie-break draw), then can publish it in the poll's channel. The official result doesn't change. Not available for Plurality, Veto, k-Approval or custom points.
@@ -273,7 +274,8 @@ Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one
 - **Backups:** copies contain ballots and identities, including those erased since. See [how to make and restore them](#backing-up-restoring-and-upgrading).
 - **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or [restore a backup](#restore).
 - **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls and settings are deleted after 30 days unless the bot is invited back.
-- **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.
+- **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results. It can also, as a separate choice, withdraw your ballots, proxies and waiting suggestions from polls that are taking votes or haven't started, which changes them.
+- **Withdrawing:** while a poll is open, **My ballot** offers **Withdraw my ballot** for the ballot you cast yourself (a proxy's ballot goes when you take back your proxy). The author of a suggestion waiting for approval can withdraw it with the button on its message.
 - **Anonymity:** publishing without names omits voter IDs, but choices may still be guessed from context. The operator can read the database.
 
 [PRIVACY.md](PRIVACY.md) and [TERMS.md](TERMS.md) are templates: complete them before offering the bot to others.

@@ -8,6 +8,8 @@ import io
 import json
 import secrets
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 
 import voting as v
@@ -395,6 +397,48 @@ def put_ballot(election: Election, user_id: str, ballot, ballot_owner: str | Non
     return undo
 
 
+def _order_voter(key: str) -> str:
+    """Return whose ballot an entry of `ballot_order` is."""
+    # A list: one of several ballots of the same person.
+    return json.loads(key)[1] if key.startswith("[") else key
+
+
+def withdraw_ballot(election: Election, user_id: str):
+    """Remove the ballots someone cast themselves. Return a function that puts them back if this
+    can't be saved, or None if there is none.
+
+    A ballot cast by their proxy holder stays: taking back the proxy removes it.
+    """
+    if user_id not in election.ballots:
+        return None
+    ballot, order = election.ballots.pop(user_id), election.ballot_order
+    # With a proxy ballot, their place in the order is that of the proxy ballot.
+    if order is not None and not proxy_ballot_is_cast(election, user_id):
+        election.ballot_order = [key for key in order if _order_voter(key) != user_id]
+
+    def undo():
+        if user_id not in election.ballots:
+            election.ballots[user_id] = ballot
+            election.ballot_order = order
+
+    return undo
+
+
+def published_ballots_of(
+    order: list[str], keys: list[str], ballots: list[tuple[str, object]], user_id: str
+) -> list[tuple[int, object]]:
+    """Return someone's counted ballots with their numbers in the published list.
+
+    `keys` names each of `ballots`, the counted ballots with their voters, as `order` does.
+    """
+    by_key = dict(zip(keys, ballots))
+    return [
+        (number, by_key[key][1])
+        for number, key in enumerate(order, 1)
+        if by_key[key][0] == user_id
+    ]
+
+
 def cancel_election(election: Election):
     """Abandon a poll that isn't closed. Its ballots are kept until it is deleted.
 
@@ -457,6 +501,34 @@ def suggest_option(
     election.pending_options.append(submission)
     election.option_submissions.append(submission)
     return submission
+
+
+def withdraw_suggestion(election: Election, user_id: str, submission_id: int):
+    """Remove someone's own suggestion that is waiting for approval.
+
+    Return it, and a function that puts it back if this can't be saved.
+    """
+    proposal = next((item for item in election.pending_options if item.id == submission_id), None)
+    if election.status not in ("submitting", "nominating") or proposal is None:
+        raise v.BallotError("This suggestion is no longer waiting for approval.")
+    if proposal.user_id != user_id:
+        raise v.BallotError("Only the person who made this suggestion can withdraw it.")
+    return proposal, _remove_suggestion(election, proposal)
+
+
+def _remove_suggestion(election: Election, proposal: OptionSubmission):
+    election.pending_options.remove(proposal)
+    election.option_submissions.remove(proposal)
+    status = proposal.review_status
+    proposal.review_status = "withdrawn"
+
+    def undo():
+        proposal.review_status = status
+        for items in (election.pending_options, election.option_submissions):
+            items.append(proposal)
+            items.sort(key=lambda item: item.id)
+
+    return undo
 
 
 def approved_name(election: Election, proposal: OptionSubmission) -> str:
@@ -763,7 +835,7 @@ def member_data(election_store: Store, user_id: str) -> dict:
             "published_ballot_numbers": [
                 number
                 for number, key in enumerate(election.ballot_order or [], 1)
-                if user_id == (json.loads(key)[1] if key.startswith("[") else key)
+                if user_id == _order_voter(key)
             ]
             or None,
             "proxy_revocations": election.proxy_revocations.get(user_id),
@@ -806,6 +878,76 @@ def member_data(election_store: Store, user_id: str) -> dict:
                 }
             )
     return {"user_id": user_id, "polls": polls}
+
+
+def unfinished_polls_of(election_store: Store, user_id: str) -> list[Election]:
+    """Return the polls someone can still be withdrawn from: those taking votes or not started,
+    where they have a ballot, a proxy given or received, or a waiting suggestion.
+    """
+    return [
+        e
+        for e in election_store.elections.values()
+        if (accepts_votes(e) or is_not_started(e))
+        and (
+            user_id in e.ballots
+            or user_id in e.procurations
+            or user_id in e.procurations.values()
+            or any(item.user_id == user_id for item in e.pending_options)
+        )
+    ]
+
+
+@dataclass
+class Withdrawal:
+    """What `withdraw_member` removed from a poll, and how to put it back."""
+
+    election: Election
+    holder: str | None  # who held their proxy
+    givers: list[str]  # who had given them their proxy
+    suggestions: list[OptionSubmission]
+    undo: Callable[[], None]
+
+
+def withdraw_member(election: Election, user_id: str) -> Withdrawal:
+    """Take someone out of a poll that isn't finished.
+
+    Their ballots, their proxy, those they hold and their waiting suggestions are removed. The
+    proxy they gave counts as revoked, and their revocations and refusals of proxies are kept:
+    otherwise withdrawing would get around the limits.
+    """
+    holder = election.procurations.get(user_id)
+    givers = [giver for giver, other in election.procurations.items() if other == user_id]
+    suggestions = [item for item in election.pending_options if item.user_id == user_id]
+    revocations = election.proxy_revocations.get(user_id)
+    proxies = []  # (giver, holder, ballot cast, its value)
+    for giver, other in [(user_id, holder)] * (holder is not None) + [(g, user_id) for g in givers]:
+        cast = election.proxy_ballots.get(other, {})
+        proxies.append((giver, other, giver in cast, cast.get(giver)))
+
+    # Before the proxy goes, so that the ballot order keeps matching the ballots.
+    undo_ballot = withdraw_ballot(election, user_id)
+    for giver, *_ in proxies:
+        _drop_proxy(election, giver, by_giver=giver == user_id)
+    undo_suggestions = [_remove_suggestion(election, item) for item in suggestions]
+
+    def undo():
+        for undo_suggestion in undo_suggestions:
+            undo_suggestion()
+        for giver, other, cast, ballot in proxies:
+            if giver in election.procurations:  # changed in the meantime
+                continue
+            election.procurations[giver] = other
+            if cast:
+                election.proxy_ballots.setdefault(other, {})[giver] = ballot
+            if giver == user_id:
+                if revocations is None:
+                    election.proxy_revocations.pop(user_id, None)
+                else:
+                    election.proxy_revocations[user_id] = revocations
+        if undo_ballot:
+            undo_ballot()
+
+    return Withdrawal(election, holder, givers, suggestions, undo)
 
 
 def erase_member(election_store: Store, user_id: str) -> list[Election]:
