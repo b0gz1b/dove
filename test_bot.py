@@ -85,7 +85,7 @@ async def main():
 
     # ---------- create a prepared election and start it later
     draft_creator = fake_interaction(99)
-    draft_creator.original_response = AsyncMock(return_value=SimpleNamespace(id=502))
+    draft_creator.response.send_message.return_value = SimpleNamespace(message_id=502)
     await B.create.callback(
         draft_creator,
         title="Manual start",
@@ -162,7 +162,7 @@ async def main():
 
     # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
-    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=501))
+    creator.response.send_message.return_value = SimpleNamespace(message_id=501)
     submission_election_id = B.store.next_id
     await B.create.callback(
         creator,
@@ -576,7 +576,7 @@ async def main():
     ]
     assert "publiés sans les noms" in french_long_embed.footer.text
     french_poll = B.poll_embed(e)
-    assert "Classez les options de la meilleure à la moins bonne" in french_poll.description
+    assert french_poll.description == "Ce sondage est clôturé."
     assert "Wikipédia" in french_poll.fields[1].value
     french_results = B.results_embed(e, B.tally(e))
     assert any("Premiers choix" in field.name for field in french_results.fields)
@@ -736,7 +736,7 @@ async def main():
 
     # ---------- prefilled options and open submissions work together
     creator = fake_interaction(99)
-    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=777))
+    creator.response.send_message.return_value = SimpleNamespace(message_id=777)
     combined_id = B.store.next_id
     await B.create.callback(
         creator, "Prefilled alternatives",

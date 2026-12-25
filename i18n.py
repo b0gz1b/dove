@@ -185,6 +185,11 @@ _FR = {
     "any number of approvals": "approbations sans limite de nombre",
     "grades": "notes",
     "Something went wrong. Please try again.": "Un problème est survenu. Veuillez réessayer.",
+    "The ballot couldn't be saved, so nothing changed. Please try again.": "Le bulletin n'a pas pu être enregistré, donc rien n'a changé. Veuillez réessayer.",
+    "Voting couldn't be opened, so nothing changed. Please try again.": "Le vote n'a pas pu être ouvert, donc rien n'a changé. Veuillez réessayer.",
+    "The poll couldn't be cancelled, so nothing changed. Please try again.": "Le sondage n'a pas pu être annulé, donc rien n'a changé. Veuillez réessayer.",
+    "Finished polls no longer contain any of your data.": "Les sondages terminés ne contiennent plus aucune de vos données.",
+    "Your data was erased, but this isn't saved yet. DOVE will keep trying. Use `/privacy erase` again in a few minutes to check.": "Vos données ont été effacées, mais ce n'est pas encore enregistré. DOVE va réessayer. Utilisez de nouveau `/privacy erase` dans quelques minutes pour vérifier.",
     "DOVE now speaks **{language}** on this server.": "DOVE parle maintenant **{language}** sur ce serveur.",
     "English": "anglais",
     "French": "français",
@@ -231,6 +236,8 @@ _FR = {
     "Ties": "Égalités",
     "Ties during the count are settled by a random draw made when the poll closes.": "Les égalités pendant le dépouillement sont départagées par un tirage au sort effectué à la clôture.",
     "A ballot with several options tied first splits its vote equally between them.": "Un bulletin plaçant plusieurs options ex æquo en tête répartit sa voix à parts égales entre elles.",
+    " Use `=` for ties. Options you leave out get no support from you.": " Utilisez `=` pour les ex æquo. Les options que vous omettez ne reçoivent aucun soutien de votre part.",
+    "Options you leave out get no support from you.": "Les options que vous omettez ne reçoivent aucun soutien de votre part.",
     "An option left out of a ballot gets no support from it, in any round.": "Une option omise d'un bulletin n'en reçoit aucun soutien, à aucun tour.",
     "The two versions of Bucklin can give different winners when ballots contain ties or leave options out.": "Les deux versions de Bucklin peuvent donner des gagnants différents quand des bulletins contiennent des ex æquo ou omettent des options.",
     "Earlier rules": "Règles antérieures",
@@ -290,6 +297,12 @@ _FR = {
     "Erase my data": "Effacer mes données",
     "Your data was erased from {count} finished polls.": "Vos données ont été effacées de {count} sondages terminés.",
     "Erase your identity from every finished poll, on all servers? Your ballots stay without your name, so results don't change, and you lose control of the polls you created. Polls that aren't finished and messages already posted are not affected. This can't be undone.": "Effacer votre identité de tous les sondages terminés, sur tous les serveurs ? Vos bulletins restent, sans votre nom, pour ne pas changer les résultats, et vous ne pourrez plus gérer les sondages que vous avez créés. Les sondages non terminés et les messages déjà publiés ne sont pas concernés. C'est irréversible.",
+    "collecting options": "collecte des options",
+    "draft": "brouillon",
+    "scheduled": "programmé",
+    "open": "ouvert",
+    "closed": "clôturé",
+    "cancelled": "annulé",
 }
 
 

@@ -12,12 +12,10 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Tests that protect the later changes
 
-4. #178, #179 and #180: three pull requests. #179 comes before #172 and #181, and #180 before #190 and #201.
 5. #205, before #169 and #188.
 
 ### Reliability
 
-6. #166, then #165 with #189: they share the undo and retry logic.
 7. #164, then #190: both change how a poll closes.
 8. #192, before #173 and #181, which add screens.
 9. #201.
@@ -28,7 +26,6 @@ Each numbered line is one pull request unless it says otherwise.
 11. #169 with #206.
 12. #170 with #171: both change `_instructions`.
 13. #172 with #197, then #173.
-14. #174.
 15. #194, before #183: both change how names are read.
 16. #195.
 17. #175, then #176, so that the policy describes the final behaviour, including the backups of #163.

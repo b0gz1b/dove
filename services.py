@@ -144,7 +144,8 @@ def is_not_started(election: Election) -> bool:
     return election.status in ("submitting", "nominating", "draft", "scheduled")
 
 
-def start_election(election: Election, *, now: float | None = None) -> None:
+def start_election(election: Election, *, now: float | None = None):
+    """Open the vote. Return a function that undoes it if it can't be saved."""
     if election.status in ("submitting", "nominating"):
         if election.pending_options:
             raise v.BallotError("Approve or reject every suggestion before opening the vote.")
@@ -167,12 +168,21 @@ def start_election(election: Election, *, now: float | None = None) -> None:
     if len(election.candidates) < 2:
         raise v.BallotError("The poll needs at least two options before voting can open.")
 
+    before = {
+        name: getattr(election, name) for name in ("options", "closes_at", "starts_at", "status")
+    }
     election.options = options
     election.closes_at = (
         (time.time() if now is None else now) + duration * 60 if duration else None
     )
     election.starts_at = None
     election.status = "open"
+
+    def undo():
+        for name, value in before.items():
+            setattr(election, name, value)
+
+    return undo
 
 
 def close_election(election: Election) -> None:
@@ -256,17 +266,57 @@ def reminder_is_due(election: Election, now: float) -> bool:
     )
 
 
-def cancel_election(election: Election) -> None:
-    """Abandon a poll that isn't closed. Its ballots are kept until it is deleted."""
+def put_ballot(election: Election, user_id: str, ballot, ballot_owner: str | None = None):
+    """Store a ballot. Return a function that takes it back if it can't be saved.
+
+    That function does nothing if the ballot was removed or replaced in the meantime.
+    """
+    if ballot_owner is not None:
+        ballots, key = election.proxy_ballots.setdefault(user_id, {}), ballot_owner
+    else:
+        ballots, key = election.ballots, user_id
+    existed, previous = key in ballots, ballots.get(key)
+    # In a test poll, each vote adds a ballot instead of replacing the last one.
+    stored = [*(previous or []), ballot] if election.dummy and ballot_owner is None else ballot
+    ballots[key] = stored
+
+    def undo():
+        if ballots.get(key) is not stored:
+            return
+        if existed:
+            ballots[key] = previous
+        else:
+            del ballots[key]
+            if ballot_owner is not None and not ballots:
+                election.proxy_ballots.pop(user_id, None)
+
+    return undo
+
+
+def cancel_election(election: Election):
+    """Abandon a poll that isn't closed. Its ballots are kept until it is deleted.
+
+    Return a function that puts the poll back if this can't be saved.
+    """
     if election.status == "cancelled":
         raise v.BallotError("This poll was cancelled.")
     if not election.is_open and not is_not_started(election):
         raise v.BallotError("This poll is closed.")
+    status, pending = election.status, election.pending_options
     election.status = "cancelled"
     election.closed_at = time.time()
-    for submission in election.pending_options:
+    for submission in pending:
         submission.review_status = "cancelled"
     election.pending_options = []
+
+    def undo():
+        election.status = status
+        election.closed_at = None
+        for submission in pending:
+            submission.review_status = None
+        election.pending_options = pending
+
+    return undo
 
 
 def suggest_option(

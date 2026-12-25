@@ -34,6 +34,7 @@ class _SmokeResponse:
             message = await self._send_to_channel(content, kwargs)
             if kwargs.get("embed") is not None or kwargs.get("embeds"):
                 self.original_message = message
+            return SimpleNamespace(message_id=message.id)
 
     async def defer(self, **kwargs):
         self.deferred = kwargs

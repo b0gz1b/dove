@@ -18,6 +18,7 @@ import secrets
 import signal
 import sys
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -86,14 +87,46 @@ def _rule_label(spec: v.RuleSpec, guild_id: int | None) -> str:
     return spec.label_fr if i18n.language_for(store, guild_id) == "fr" else spec.label
 
 
-def _rule_blurb(spec: v.RuleSpec, guild_id: int | None) -> str:
-    return spec.blurb_fr if i18n.language_for(store, guild_id) == "fr" else spec.blurb
+def _rule_blurb(spec: v.RuleSpec, guild_id: int | None,
+                rules_version: int = v.CURRENT_RULES) -> str:
+    french = i18n.language_for(store, guild_id) == "fr"
+    blurb = spec.blurb_fr if french else spec.blurb
+    # Before version 1, options left out were simply tied for last.
+    return blurb if rules_version >= 1 else blurb.removesuffix(v.NO_SUPPORT_NOTES[french])
+
+
+def _state_label(e: Election) -> str:
+    """Name a poll's state in words, in the server's language."""
+    collecting = _t(e.guild_id, "collecting options")
+    return {
+        "submitting": collecting,
+        "nominating": collecting,
+        "draft": _t(e.guild_id, "draft"),
+        "scheduled": _t(e.guild_id, "scheduled"),
+        "open": _t(e.guild_id, "open"),
+        "closed": _t(e.guild_id, "closed"),
+        "cancelled": _t(e.guild_id, "cancelled"),
+    }[e.status]
 
 
 # ============================================================================
 # Embeds
 # ============================================================================
+def _rule_line(e: Election) -> str:
+    """Name the poll's method, with the settings needed to check its count."""
+    line = _rule_label(v.RULES[e.rule_key], e.guild_id)
+    if e.rule_key == "kapproval":
+        line += f" (k = {e.options.get('k', 1)})"
+    if e.rule_key == "positional":
+        line += _t(
+            e.guild_id, " (points: {points})", points=", ".join(map(str, e.options["points"]))
+        )
+    return line
+
+
 def _instructions(e: Election) -> str:
+    if e.status == "closed":
+        return _t(e.guild_id, "This poll is closed.")
     if e.status in ("submitting", "nominating"):
         return _t(
             e.guild_id,
@@ -130,6 +163,8 @@ def _instructions(e: Election) -> str:
         extra = _t(
             e.guild_id, " Rank every option, without ties."
         )
+    elif e.rule_key == "bucklin_rounds" and e.rules_version >= 1:
+        extra = _t(e.guild_id, " Use `=` for ties. Options you leave out get no support from you.")
     else:
         extra = _t(e.guild_id, " Use `=` for ties. Options you leave out come last.")
     return (
@@ -178,16 +213,9 @@ def poll_embed(e: Election) -> discord.Embed:
         em.description += "\n\n" + _t(
             e.guild_id, "Some options have a description: `/election option_info`."
         )
-    rule_line = _rule_label(spec, e.guild_id)
-    if e.status in ("open", "draft", "scheduled") and e.rule_key == "kapproval":
-        rule_line += f" (k = {e.options['k']})"
-    if e.status in ("open", "draft", "scheduled") and e.rule_key == "positional":
-        rule_line += _t(
-            e.guild_id, " (points: {points})", points=", ".join(map(str, e.options["points"]))
-        )
     em.add_field(
         name=_t(e.guild_id, "Voting method"),
-        value=f"**{rule_line}**\n{_rule_blurb(spec, e.guild_id)}\n"
+        value=f"**{_rule_line(e)}**\n{_rule_blurb(spec, e.guild_id, e.rules_version)}\n"
         f"[{_t(e.guild_id, 'Wikipedia')}]({spec.wikipedia_url})",
         inline=False,
     )
@@ -418,7 +446,6 @@ def _rules_note(e: Election, recompute: bool) -> str:
 
 
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
-    spec = v.RULES[e.rule_key]
     if outcome.error:
         return discord.Embed(
             title=f"{_md(e.title)}{_t(e.guild_id, ': no result')}",
@@ -476,7 +503,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     _add_chunked_lines(
         em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
     )
-    em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_label(spec, e.guild_id), inline=True)
+    em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_line(e), inline=True)
     em.add_field(name=_t(e.guild_id, "Ballots"), value=str(len(effective_ballots(e))), inline=True)
     em.add_field(
         name=_t(e.guild_id, "Publishing ballots"),
@@ -620,16 +647,59 @@ async def _cancel_refresh(e: Election):
         await asyncio.gather(task, return_exceptions=True)
 
 
+# Polls whose message is out of date: how many updates failed, and when to try again.
+_outdated_messages: dict[int, tuple[int, float]] = {}
+# One update at a time for each poll, so that an older one can't land last.
+_message_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
 async def _refresh_poll_message(bot: commands.Bot, e: Election):
+    """Update a poll's message. If this fails, `auto_close` tries again."""
     if not e.message_id:
         return
     await _cancel_refresh(e)
+    lock = _message_locks.setdefault(e.id, asyncio.Lock())
+    async with lock:
+        await _update_poll_message(bot, e)
+
+
+async def _update_poll_message(bot: commands.Bot, e: Election):
     try:
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
         msg = await channel.fetch_message(e.message_id)
         await msg.edit(embed=poll_embed(e), view=poll_view(e))
+    except discord.NotFound as exc:
+        _outdated_messages.pop(e.id, None)
+        log.warning("The poll message of election %s no longer exists: %s", e.id, exc)
     except DISCORD_ERRORS as exc:
+        failures, retry_at = _outdated_messages.get(e.id, (0, 0))
+        now = time.time()
+        if now >= retry_at:  # votes also update the message: they must not lengthen the wait
+            delay = min(3600, 20 * 2 ** min(failures, 10))
+            _outdated_messages[e.id] = (failures + 1, now + delay)
         log.warning("Couldn't update poll message for election %s: %s", e.id, exc)
+    else:
+        _outdated_messages.pop(e.id, None)
+
+
+def _mark_messages_outdated():
+    """Update polls once at startup: the bot may have stopped between a change and its message."""
+    yesterday = time.time() - 86400
+    for e in store.elections.values():
+        active = e.is_open or services.is_not_started(e)
+        if e.message_id and (active or (e.closed_at or 0) > yesterday):
+            _outdated_messages[e.id] = (0, 0)
+
+
+def _refresh_outdated_messages(bot: commands.Bot, limit: int = 20):
+    now = time.time()
+    due = [number for number, (_, retry_at) in _outdated_messages.items() if retry_at <= now]
+    for election_id in due[:limit]:
+        e = store.get(election_id)
+        if e is None:
+            _outdated_messages.pop(election_id)
+        elif not _is_refreshing(e):
+            _start_refresh(bot, e)
 
 
 async def _publish_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
@@ -655,19 +725,35 @@ async def _publish_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
 
 
 _refresh_tasks: dict[int, asyncio.Task] = {}
+# Polls that changed while their refresh was already running.
+_refresh_again: set[int] = set()
+
+
+def _is_refreshing(e: Election) -> bool:
+    return e.id in _refresh_tasks and not _refresh_tasks[e.id].done()
 
 
 def schedule_refresh(bot: commands.Bot, e: Election):
     """Debounced: at most one message edit every few seconds per election."""
     if not e.is_open and not services.is_not_started(e):
         return
-    if e.id in _refresh_tasks and not _refresh_tasks[e.id].done():
+    if _is_refreshing(e):
+        _refresh_again.add(e.id)
         return
+    _start_refresh(bot, e)
 
+
+def _start_refresh(bot: commands.Bot, e: Election):
     async def later():
         try:
-            await asyncio.sleep(4)
-            await _refresh_poll_message(bot, store.get(e.id))
+            again = True
+            while again:
+                await asyncio.sleep(4)
+                _refresh_again.discard(e.id)
+                if store.get(e.id) is None:
+                    return
+                await _refresh_poll_message(bot, e)
+                again = e.id in _refresh_again
         finally:
             if _refresh_tasks.get(e.id) is task:
                 _refresh_tasks.pop(e.id, None)
@@ -710,11 +796,26 @@ async def _refuse_over_limit(
     return True
 
 
+# One ballot at a time for each voter, so that undoing one can't undo another.
+_ballot_locks: weakref.WeakValueDictionary[tuple[int, int], asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
+
+
 async def _save_ballot(
     interaction: discord.Interaction,
     e: Election,
     data,
     ballot_owner: str | None = None,
+) -> bool:
+    """Check and save a ballot. If this returns False, the voter has been told why."""
+    lock = _ballot_locks.setdefault((e.id, interaction.user.id), asyncio.Lock())
+    async with lock:
+        return await _check_and_save_ballot(interaction, e, data, ballot_owner)
+
+
+async def _check_and_save_ballot(
+    interaction: discord.Interaction, e: Election, data, ballot_owner: str | None
 ) -> bool:
     if not e.is_open:
         await interaction.response.send_message(_not_open_text(e), ephemeral=True)
@@ -739,10 +840,7 @@ async def _save_ballot(
             return False
         if await _refuse_over_limit(interaction, e, ballot_owner):
             return False
-        e.proxy_ballots.setdefault(user_id, {})[ballot_owner] = data
-        await store.save(e)
-        schedule_refresh(interaction.client, e)
-        return True
+        return await _store_ballot(interaction, e, data, ballot_owner)
     # The voter may have given their proxy after opening this menu.
     if user_id in e.procurations:
         await interaction.response.send_message(
@@ -756,12 +854,51 @@ async def _save_ballot(
         return False
     if await _refuse_over_limit(interaction, e):
         return False
-    # In dummy mode, accumulate multiple ballots per user; otherwise overwrite
-    if e.dummy:
-        e.ballots[user_id] = [*e.ballots.get(user_id, []), data]
-    else:
-        e.ballots[user_id] = data
-    await store.save(e)
+    return await _store_ballot(interaction, e, data)
+
+
+_undoable_saves = 0
+
+
+@contextlib.contextmanager
+def _undoable_save():
+    """Mark a save whose change is undone if it fails, for `_saves_settled`."""
+    global _undoable_saves
+    _undoable_saves += 1
+    try:
+        yield
+    finally:
+        _undoable_saves -= 1
+
+
+async def _saves_settled():
+    """Wait until no change can be undone.
+
+    Erasing someone from a poll that then reopens would let them vote twice.
+    """
+    while _undoable_saves:
+        await asyncio.sleep(0.05)
+
+
+async def _store_ballot(
+    interaction: discord.Interaction, e: Election, data, ballot_owner: str | None = None
+) -> bool:
+    try:
+        with _undoable_save():
+            undo = services.put_ballot(e, str(interaction.user.id), data, ballot_owner)
+            try:
+                await store.save(e)
+            except Exception:
+                undo()
+                raise
+    except Exception:
+        log.exception("Couldn't save a ballot of election %s", e.id)
+        schedule_refresh(interaction.client, e)  # the poll may show this ballot in its count
+        await interaction.response.send_message(
+            _t(e.guild_id, "The ballot couldn't be saved, so nothing changed. Please try again."),
+            ephemeral=True,
+        )
+        return False
     schedule_refresh(interaction.client, e)
     return True
 
@@ -2048,16 +2185,17 @@ async def close_election(bot: commands.Bot, e: Election):
         if not e.is_open:
             return
         previous_order = e.ballot_order
-        services.close_election(e)
-        await _cancel_refresh(e)
-        _ensure_ballot_order(e)
-        try:
-            await store.save(e)
-        except Exception:
-            services.undo_close(e)
-            e.ballot_order = previous_order
-            schedule_refresh(bot, e)
-            raise
+        with _undoable_save():
+            services.close_election(e)
+            await _cancel_refresh(e)
+            _ensure_ballot_order(e)
+            try:
+                await store.save(e)
+            except Exception:
+                services.undo_close(e)
+                e.ballot_order = previous_order
+                schedule_refresh(bot, e)
+                raise
         await _announce_results(bot, e)
 
 
@@ -2175,6 +2313,7 @@ class BallotBot(commands.Bot):
                 "Synced %d global slash-command groups; Discord may take time to propagate them.",
                 len(synced),
             )
+        _mark_messages_outdated()
         self.auto_close.start()
 
     async def on_ready(self):
@@ -2202,8 +2341,13 @@ class BallotBot(commands.Bot):
                 try:
                     # Locked so that shutdown waits for it, like a closure.
                     async with _close_locks.setdefault(e.id, asyncio.Lock()):
-                        services.start_election(e, now=now)
-                        await store.save(e)
+                        undo = services.start_election(e, now=now)
+                        try:
+                            await store.save(e)
+                        except Exception:
+                            undo()  # the next pass opens it
+                            schedule_refresh(self, e)  # it may have been shown as open
+                            raise
                         _schedule_proxy_notices(self, e)
                         await _refresh_poll_message(self, e)
                 except Exception:
@@ -2215,10 +2359,15 @@ class BallotBot(commands.Bot):
                     await _send_reminder(self, e)
                 except Exception:
                     log.exception("reminder failed for %s", e.id)
+        _refresh_outdated_messages(self)
         for e in store.unpublished_elections():
             _close_in_background(
                 _retry_results(self, e), "publishing results failed for %s", e.id
             )
+        try:
+            await store.save_unsaved()
+        except Exception:
+            log.exception("Couldn't save the polls whose last save failed")
         try:
             expired = services.expired_elections(store, now)
             if expired:
@@ -2318,10 +2467,21 @@ async def create(
             ephemeral=True,
         )
 
-    await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))
-    msg = await interaction.original_response()
-    e.message_id = msg.id
-    await store.save(e)
+    try:
+        response = await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))
+        e.message_id = response.message_id
+    except Exception as exc:
+        # Discord may have posted the poll all the same, and people may already vote in it.
+        try:
+            e.message_id = (await interaction.original_response()).id
+        except discord.NotFound:
+            await _delete_elections(e)  # without a message, nobody could vote in it
+            raise exc from None
+    try:
+        await store.save(e)
+    except Exception:
+        # The poll works. `auto_close` saves its message number later.
+        log.exception("Couldn't save the message number of election %s", e.id)
     # Creating a poll answers a command, which needs no permission. Updating it does.
     needed = {
         "view_channel": "View Channel",
@@ -2364,7 +2524,8 @@ def _polls(*statuses: str, managed: bool = False):
     async def autocomplete(interaction: discord.Interaction, current):
         return _match_choices(
             [
-                (f"#{e.id} {e.title}", e.id)
+                # The state comes first: long names are cut at the end.
+                (f"#{e.id} · {_state_label(e)} · {e.title}", e.id)
                 for e in store.in_guild(interaction.guild_id)
                 if (not statuses or e.status in statuses)
                 and (not managed or can_manage(interaction, e))
@@ -2816,12 +2977,21 @@ async def start(interaction: discord.Interaction, election_id: int):
     await interaction.response.defer(ephemeral=True)
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
         try:
-            services.start_election(e)
+            undo = services.start_election(e)
         except v.BallotError as err:
             return await interaction.followup.send(
                 i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
             )
-        await store.save(e)
+        try:
+            await store.save(e)
+        except Exception:
+            undo()
+            log.exception("Couldn't save that election %s opened", e.id)
+            schedule_refresh(interaction.client, e)  # it may have been shown as open
+            return await interaction.followup.send(
+                _t(e.guild_id, "Voting couldn't be opened, so nothing changed. Please try again."),
+                ephemeral=True,
+            )
         _schedule_proxy_notices(interaction.client, e)
         await _refresh_poll_message(interaction.client, e)
         if e.proposal_message_ids:
@@ -2959,19 +3129,20 @@ async def edit(
             ephemeral=True,
         )
     await interaction.response.defer(ephemeral=True)
-    try:
-        services.edit_election(
-            e,
-            title=title,
-            duration_minutes=duration_minutes,
-            start_at=start_at,
-            reminder_minutes=reminder_minutes,
-        )
-    except v.BallotError as err:
-        return await interaction.followup.send(
-            i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
-        )
-    await store.save(e)
+    async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
+        try:
+            services.edit_election(
+                e,
+                title=title,
+                duration_minutes=duration_minutes,
+                start_at=start_at,
+                reminder_minutes=reminder_minutes,
+            )
+        except v.BallotError as err:
+            return await interaction.followup.send(
+                i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
+            )
+        await store.save(e)
     await _refresh_poll_message(interaction.client, e)
     await interaction.followup.send(_t(e.guild_id, "Poll updated."), ephemeral=True)
 
@@ -3027,13 +3198,33 @@ async def _delete_proposal_messages(bot: commands.Bot, e: Election):
     e.proposal_message_ids = []
 
 
-async def cancel_election(bot: commands.Bot, e: Election):
+async def cancel_election(bot: commands.Bot, e: Election) -> bool:
+    """Cancel a poll. Return False if this couldn't be saved: the poll then goes on."""
     async with _close_locks.setdefault(e.id, asyncio.Lock()):
-        services.cancel_election(e)
-        await store.save(e)
+        try:
+            with _undoable_save():
+                undo = services.cancel_election(e)
+                try:
+                    await store.save(e)
+                except Exception:
+                    undo()
+                    raise
+        except v.BallotError:
+            raise
+        except Exception:
+            log.exception("Couldn't save that election %s was cancelled", e.id)
+            # A refresh in the meantime may have shown it as cancelled.
+            await _cancel_refresh(e)
+            schedule_refresh(bot, e)
+            return False
         await _refresh_poll_message(bot, e)
         await _delete_proposal_messages(bot, e)
-        await store.save(e)
+        try:
+            await store.save(e)
+        except Exception:
+            # `auto_close` tries again.
+            log.exception("Couldn't save the deleted messages of election %s", e.id)
+        return True
 
 
 @election.command(name="cancel", description="Cancel a poll for good / Annuler un sondage")
@@ -3056,7 +3247,10 @@ async def cancel(interaction: discord.Interaction, election_id: int):
     async def action(click: discord.Interaction) -> str:
         if not can_manage(click, e):
             return _not_manager_text(e)
-        await cancel_election(click.client, e)
+        if not await cancel_election(click.client, e):
+            return _t(
+                e.guild_id, "The poll couldn't be cancelled, so nothing changed. Please try again."
+            )
         return _t(e.guild_id, "Poll cancelled.")
 
     await interaction.response.send_message(
@@ -3113,6 +3307,7 @@ async def _delete_elections(*elections: Election):
         _close_locks.pop(e.id, None)
         _option_approval_locks.pop(e.id, None)
         _publish_retry_at.pop(e.id, None)
+        _outdated_messages.pop(e.id, None)
 
 
 @election.command(
@@ -3273,6 +3468,7 @@ async def decline_proxy(
     name="proxies",
     description="List a poll's proxies / Lister les procurations d'un sondage",
 )
+@app_commands.describe(election_id="The poll number / Numéro du sondage")
 @app_commands.autocomplete(election_id=_polls(managed=True))
 async def proxies(interaction: discord.Interaction, election_id: int):
     e = await _get(interaction, election_id)
@@ -3320,7 +3516,7 @@ async def list_(interaction: discord.Interaction):
         "cancelled": "⚫",
     }
     lines = [
-        f"{icon[e.status]} **#{e.id}** {_md(e.title[:60])} · {_rule_label(v.RULES[e.rule_key], e.guild_id)} · "
+        f"{icon[e.status]} **#{e.id}** {_md(e.title[:60])} · {_state_label(e)} · {_rule_label(v.RULES[e.rule_key], e.guild_id)} · "
         f"{len(effective_ballots(e))} {_t(e.guild_id, 'Ballots').lower()}"
         for e in items
     ]
@@ -3384,6 +3580,8 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
         example = _t(guild_id, "Grade every option, from 0 to the poll's maximum.")
     else:
         example = _t(guild_id, "Rank the options from best to worst with `>`. Use `=` for ties.")
+        if spec.key == "bucklin_rounds":
+            example += " " + _t(guild_id, "Options you leave out get no support from you.")
 
     em = discord.Embed(
         title=_rule_label(spec, guild_id),
@@ -3732,9 +3930,22 @@ async def privacy_erase(interaction: discord.Interaction):
     guild_id = interaction.guild_id
 
     async def action(click: discord.Interaction) -> str:
+        await _saves_settled()
         changed = services.erase_member(store, str(click.user.id))
-        if changed:
-            await store.save(*changed)
+        try:
+            if changed:
+                await store.save(*changed)
+            else:
+                await store.save_unsaved()  # maybe an earlier erasure
+        except Exception:
+            log.exception("Couldn't save an erasure")
+            return _t(
+                guild_id,
+                "Your data was erased, but this isn't saved yet. DOVE will keep trying. Use "
+                "`/privacy erase` again in a few minutes to check.",
+            )
+        if not changed:
+            return _t(guild_id, "Finished polls no longer contain any of your data.")
         return _t(guild_id, "Your data was erased from {count} finished polls.", count=len(changed))
 
     await interaction.response.send_message(
