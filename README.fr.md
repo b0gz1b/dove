@@ -37,7 +37,7 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 
 **Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à la clôture et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas, et elle est publiée avec les bulletins, donc chacun peut vérifier le départage. Les résultats signalent lorsqu'un tel départage a décidé du gagnant. Avec la méthode de Tideman, ce sont les duels qu'il faut ordonner : les duels de même force sont pris dans l'ordre de leur vainqueur, l'option favorisée par le départage en premier. Les duels qui ont le même vainqueur sont pris dans l'ordre inverse de leur perdant. Un duel à égalité parfaite est compté aussi, une fois dans chaque sens.
 
-**Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
+**Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Un bulletin qui place à égalité toutes les options encore en lice ne compte pas dans ce tour. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
 
 ## Utilisation
 
@@ -268,7 +268,7 @@ Les sondages, identifiants des votants, bulletins, propositions et procurations 
 - **Données effacées :** ce qui est supprimé est écrasé dans le fichier. Si vous utilisiez une version plus ancienne depuis les sources, arrêtez le bot et lancez une fois `sqlite3 elections.json VACUUM` pour nettoyer ce qui restait.
 - **Sauvegardes :** les copies contiennent des bulletins et des identités, y compris ceux effacés depuis. Voir [comment les faire et les restaurer](#sauvegarder-restaurer-et-mettre-à-jour).
 - **Sondages endommagés :** un sondage illisible au démarrage du bot est ignoré, et son numéro est inscrit dans le journal. Ses données restent dans le fichier, hors de portée des commandes et de la suppression automatique : `/privacy` et `/settings retention` ne les prennent pas en compte. Réparez-le ou [restaurez une sauvegarde](#restaurer).
-- **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
+- **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages et ses réglages sont supprimés après 30 jours, sauf si le bot y est réinvité.
 - **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.
 - **Anonymat :** la publication sans les noms omet les identifiants des votants, mais le contexte peut permettre de deviner les choix. L'exploitant peut lire la base.
 

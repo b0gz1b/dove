@@ -14,19 +14,12 @@ Each numbered line is one pull request unless it says otherwise.
 
 5. #205.
 
-### Reliability
-
-7. #164, then #190: both change how a poll closes.
-8. #192, before #173 and #181, which add screens.
-9. #201.
-
 ### What voters and readers see
 
 11. #169 with #206.
 13. #172 with #197, then #173.
 16. #195.
-17. #175, then #176, so that the policy describes the final behaviour, including the backups of #163.
-18. Small ones, in any order: #193, #199 (after #167), #204.
+18. Small ones, in any order: #193, #199 (after #167).
 
 ### Features
 

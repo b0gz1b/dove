@@ -37,7 +37,7 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 
 **Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when the poll closes and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable, and it is published with the ballots, so anyone can check the tie-break. The results say when such a tie-break decided the winner. In Ranked Pairs, it is duels that are put in order: equally strong duels are taken in the order of their winner, the option favoured by the tie-break first. Duels with the same winner are taken in the reverse order of their loser. An exactly tied duel is included too, once in each direction.
 
-**Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
+**Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. A ballot that ties every remaining option doesn't count in that round. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
 
 ## Usage
 
@@ -268,7 +268,7 @@ Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one
 - **Erased data:** what is deleted is overwritten in the file. If you ran an older version from source, stop the bot and run `sqlite3 elections.json VACUUM` once to clean up what was left before.
 - **Backups:** copies contain ballots and identities, including those erased since. See [how to make and restore them](#backing-up-restoring-and-upgrading).
 - **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or [restore a backup](#restore).
-- **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls are deleted after 30 days unless the bot is invited back.
+- **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls and settings are deleted after 30 days unless the bot is invited back.
 - **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.
 - **Anonymity:** publishing without names omits voter IDs, but choices may still be guessed from context. The operator can read the database.
 
