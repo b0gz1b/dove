@@ -648,6 +648,16 @@ async def main():
         )
     )
     assert B.bot.tree.get_command("settings").get_command("language") is not None
+    assert [c.name for c in B.bot.tree.get_command("method").commands] == ["choose"]
+    opened = fake_interaction(1)
+    await B.choose_method.callback(opened)
+    form = opened.response.send_modal.call_args.args[0]
+    for group, answer in zip(form.answers.values(), ("rank", "duels", "yes")):
+        group._value = answer
+    submitted = fake_interaction(1)
+    await form.on_submit(submitted)
+    sent = submitted.response.send_message.call_args.kwargs
+    assert sent["ephemeral"] and "Copeland" in sent["embed"].fields[0].name
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]
     assert "élimine" in learn_embed.description

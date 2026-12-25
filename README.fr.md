@@ -31,7 +31,7 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 | Noter chaque option | Vote par notes, jugement majoritaire |
 | Classer les options | **Positionnelles :** Borda, k-approbation, barème personnalisé, Bucklin (instantanée), Bucklin (par tours)<br>**Élimination :** vote alternatif, deux tours, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet :** Condorcet, Copeland, Maximin, Schulze, Tideman (paires classées), Black, Dodgson simplifiée |
 
-`/election learn` explique chaque méthode dans Discord.
+`/method choose` pose trois questions et propose, à vous seul, une méthode et une autre possibilité, chacune avec un inconvénient et une commande à copier. `/election learn` explique chaque méthode dans Discord.
 
 **Classer.** **Voter** ouvre un menu privé dans lequel vous choisissez les options une par une, de la meilleure à la moins bonne. **Ex æquo avec la précédente** place votre dernier choix à égalité avec celui d'avant, **Annuler** et **Recommencer** reviennent sur vos choix, et rien n'est enregistré tant que vous n'avez pas cliqué sur **Enregistrer**. Les options non classées comptent comme expliqué ci-dessous. Vous pouvez aussi cliquer sur **Saisir au clavier** et écrire le classement.
 
@@ -40,6 +40,8 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 **Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à l'ouverture du vote et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas. Le sondage affiche son SHA-256 dès le début et la graine elle-même après la clôture : chacun peut vérifier le départage, et que la graine n'a pas été tirée de nouveau après les votes (`printf %s GRAINE | sha256sum`). La personne qui héberge le bot peut lire la graine pendant le vote. Les sondages ouverts par une version plus ancienne tirent la leur à la clôture. Les résultats signalent lorsqu'un tel départage a décidé du gagnant. Avec la méthode de Tideman, ce sont les duels qu'il faut ordonner : les duels de même force sont pris dans l'ordre de leur vainqueur, l'option favorisée par le départage en premier. Les duels qui ont le même vainqueur sont pris dans l'ordre inverse de leur perdant. Un duel à égalité parfaite est compté aussi, une fois dans chaque sens.
 
 **Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Un bulletin qui place à égalité toutes les options encore en lice ne compte pas dans ce tour. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
+
+Une page web dans [`site/`](site/) pose les mêmes trois questions et écrit pour vous la commande `/election create`, avec seulement les réglages utiles à la méthode. Elle existe en français et en anglais, et rien de ce que vous y écrivez ne quitte votre navigateur. Pour l'utiliser depuis une copie de ce dépôt, lancez `python3 -m http.server -b 127.0.0.1 -d site` puis ouvrez <http://127.0.0.1:8000>.
 
 ## Utilisation
 
@@ -71,6 +73,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 | Déléguer son vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
 | Lire les résultats | `/election results`, `ballots`\*, `export`\* |
 | Parcourir | `/election list`, `rules`, `learn` |
+| Choisir une méthode | `/method choose` |
 | Configurer le serveur | `/settings language`, `proxies`, `retention` |
 | Gérer ses données | `/privacy export`, `erase` |
 
@@ -298,6 +301,7 @@ make build   # construit l'image dove:local
 | `store.py` | Modèle de données et persistance SQLite |
 | `bot.py` | Commandes, vues et embeds Discord |
 | `i18n.py` | Messages en anglais et en français |
+| `site/` | Guide statique et générateur de commande. `site/data.js` est généré : lancez `python3 scripts/site_data.py` après avoir changé les méthodes, les suggestions ou leurs messages |
 
 Les dépendances sont figées avec leurs empreintes. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock`, qui nécessite [uv](https://docs.astral.sh/uv/). Voir [README_TESTING.md](README_TESTING.md) pour les tests sur Discord et [ROADMAP.md](ROADMAP.md) pour la suite prévue (tous deux en anglais).
 

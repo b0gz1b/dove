@@ -2290,7 +2290,7 @@ def test_commands_fit_discord_limits():
             + sum(size(child) for key in ("options", "choices") for child in node.get(key) or [])
         )
 
-    for group in (bot.election, bot.settings, bot.privacy):
+    for group in (bot.election, bot.settings, bot.privacy, bot.method):
         payload = group.to_dict(bot.bot.tree)
         assert len(payload["options"]) <= 25
         assert size(payload) <= 8000

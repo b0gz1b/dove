@@ -31,7 +31,7 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 | Grade every option | Range voting, Majority Judgment |
 | Rank the options | **Positional:** Borda, k-Approval, custom points, Bucklin (instant), Bucklin (by rounds)<br>**Elimination:** Instant-Runoff, Two-round, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet:** Condorcet, Copeland, Maximin, Schulze, Ranked Pairs, Black, Simplified Dodgson |
 
-`/election learn` explains each method in Discord.
+`/method choose` asks three questions and privately suggests a method and an alternative, each with a drawback and a command to copy. `/election learn` explains each method in Discord.
 
 **Ranking.** **Vote** opens a private menu where you pick the options one at a time, best first. **Tie with the previous one** ties your last choice with the one before, **Undo** and **Start over** take choices back, and nothing is saved until you press **Save**. Options you don't rank count as explained below. You can also press **Type it instead** and write the ranking.
 
@@ -40,6 +40,8 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 **Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when voting opens and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable. The poll shows its SHA-256 from the start and the seed itself once closed, so anyone can check the tie-break, and that the seed wasn't drawn again after the votes (`printf %s SEED | sha256sum`). Whoever runs the bot can read the seed during the vote. Polls opened by older versions draw theirs at closing. The results say when such a tie-break decided the winner. In Ranked Pairs, it is duels that are put in order: equally strong duels are taken in the order of their winner, the option favoured by the tie-break first. Duels with the same winner are taken in the reverse order of their loser. An exactly tied duel is included too, once in each direction.
 
 **Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. A ballot that ties every remaining option doesn't count in that round. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
+
+A web page in [`site/`](site/) asks the same three questions and writes the `/election create` command for you, with only the settings that apply to the method. It is in English and French, and nothing typed in it leaves your browser. To use it from a copy of this repository, run `python3 -m http.server -b 127.0.0.1 -d site` and open <http://127.0.0.1:8000>.
 
 ## Usage
 
@@ -71,6 +73,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 | Delegate a vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
 | Read results | `/election results`, `ballots`\*, `export`\* |
 | Browse | `/election list`, `rules`, `learn` |
+| Choose a method | `/method choose` |
 | Configure the server | `/settings language`, `proxies`, `retention` |
 | Manage your data | `/privacy export`, `erase` |
 
@@ -298,6 +301,7 @@ make build   # build the container image as dove:local
 | `store.py` | Data model and SQLite persistence |
 | `bot.py` | Discord commands, views and embeds |
 | `i18n.py` | English and French messages |
+| `site/` | Static guide and command builder. `site/data.js` is generated: run `python3 scripts/site_data.py` after changing methods, suggestions or their messages |
 
 Dependencies are pinned with hashes. To change one, edit the matching `.in` file and run `make lock`, which requires [uv](https://docs.astral.sh/uv/). See [README_TESTING.md](README_TESTING.md) for the live Discord tests and [ROADMAP.md](ROADMAP.md) for planned work.
 
