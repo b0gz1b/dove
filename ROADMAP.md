@@ -44,7 +44,7 @@ Each numbered line is one pull request unless it says otherwise.
 20. #182, after #167. Then #187, which uses the same kind of button under the results.
 21. #209, with the new behaviour of `/privacy erase`. Then #216, which also changes **My ballot**.
 22. #208, #211 and #213, after #183: they reuse its form.
-23. #186 and #184, independent of the rest.
+23. #186 and #184, independent of the rest. Then the first phase of #231, a static guide that uses the table of #184.
 24. #185 in two pull requests, blank ballots first. Then #218, which goes with the quorum.
 25. #210, after #168.
 26. #207, #214 and #217, independent of each other.
@@ -53,6 +53,8 @@ Each numbered line is one pull request unless it says otherwise.
 ### Later, without a date
 
 #215, #219 and #220 (after #183).
+
+After 1.0: the other phases of #231, the web dashboard, in the order of the issue. Its groundwork comes after #164 and #166, and creating polls from the web after #165 and #189.
 
 ### Version 1.0
 
@@ -73,6 +75,11 @@ The owner chose these on 24 December 2026. Follow them instead of the "For the o
 - **Tie-break seed (#217):** draw it when voting opens and show its SHA-256 on the poll. No outside source of randomness.
 - **#106:** turnout has its own issue (#218). A minimum time on the server is not planned.
 
+Chosen on 25 December 2026:
+
+- **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
+- **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
+
 Defaults suggested by the audit, which the owner has not reviewed one by one:
 
 - **#164:** a poll counts as closed as soon as its closing time passes, for ballots, proxies and edits.
@@ -83,7 +90,7 @@ Defaults suggested by the audit, which the owner has not reviewed one by one:
 
 ## 3. Decisions only the owner can make
 
-- **#184:** which method to suggest for each set of answers. Propose a table in the pull request.
+- **#184:** which method to suggest for each set of answers. Propose a table in the pull request. The web guide (#231) uses the same one.
 - **#219:** which method to start with.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 
