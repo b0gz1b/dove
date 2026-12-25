@@ -69,6 +69,55 @@ def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None
         raise v.BallotError("The reminder must come after voting opens and before it closes.")
 
 
+def check_settings(
+    *,
+    rule_key: str,
+    open_submissions: bool = False,
+    k: int | None = None,
+    points: str | None = None,
+    max_grade: int | None = None,
+    duration_minutes: int | None = None,
+    start_at: str | None = None,
+    manual_start: bool = False,
+    reminder_minutes: int | None = None,
+) -> float | None:
+    """Refuse settings that don't fit together. Return the time at which voting is to open."""
+    _check_reminder(reminder_minutes, duration_minutes)
+    scheduled_start = _parse_start_at(start_at)
+    if open_submissions and (scheduled_start is not None or manual_start):
+        raise v.BallotError("A poll that collects options can't have a start time or a manual "
+                            "start. Start it with `/election start`.")
+    if manual_start and scheduled_start is not None:
+        raise v.BallotError("Choose a start time or a manual start, not both.")
+    _check_settings_are_used(
+        v.RULES[rule_key], {"k": k, "points": points, "max_grade": max_grade}
+    )
+    return scheduled_start
+
+
+def check_settings_before_options(
+    *,
+    rule_key: str,
+    k: int | None = None,
+    points: str | None = None,
+    max_grade: int | None = None,
+    duration_minutes: int | None = None,
+    start_at: str | None = None,
+    manual_start: bool = False,
+    reminder_minutes: int | None = None,
+) -> None:
+    """Refuse what can be refused before the options are typed.
+
+    `create_election` checks everything again, with the number of options.
+    """
+    check_settings(
+        rule_key=rule_key, k=k, points=points, max_grade=max_grade,
+        duration_minutes=duration_minutes, start_at=start_at, manual_start=manual_start,
+        reminder_minutes=reminder_minutes,
+    )
+    build_rule_options(v.RULES[rule_key], 25, k, points, max_grade or 10)
+
+
 async def create_election(
     election_store: Store,
     *,
@@ -77,7 +126,8 @@ async def create_election(
     creator_id: int,
     title: str,
     rule_key: str,
-    candidates: str | None,
+    candidates: str | None = None,
+    option_lines: str | None = None,
     open_submissions: bool = False,
     k: int | None = None,
     points: str | None = None,
@@ -91,15 +141,12 @@ async def create_election(
     eligible_role_id: int | None = None,
     reminder_minutes: int | None = None,
 ) -> Election:
-    _check_reminder(reminder_minutes, duration_minutes)
+    scheduled_start = check_settings(
+        rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
+        max_grade=max_grade, duration_minutes=duration_minutes, start_at=start_at,
+        manual_start=manual_start, reminder_minutes=reminder_minutes,
+    )
     spec = v.RULES[rule_key]
-    scheduled_start = _parse_start_at(start_at)
-    if open_submissions and (scheduled_start is not None or manual_start):
-        raise v.BallotError("A poll that collects options can't have a start time or a manual "
-                            "start. Start it with `/election start`.")
-    if manual_start and scheduled_start is not None:
-        raise v.BallotError("Choose a start time or a manual start, not both.")
-    _check_settings_are_used(spec, {"k": k, "points": points, "max_grade": max_grade})
     if max_grade is None:
         max_grade = 10
 
@@ -114,10 +161,13 @@ async def create_election(
             "duration_minutes": duration_minutes,
         }
     else:
-        if not candidates:
+        if option_lines is not None:
+            names = v.parse_option_lines(option_lines)
+        elif candidates:
+            names = v.parse_candidates(candidates)
+        else:
             raise v.BallotError("List the options, or turn on `open_submissions` to let "
                                 "members suggest them.")
-        names = v.parse_candidates(candidates)
         options = build_rule_options(spec, len(names), k, points, max_grade)
         if manual_start or scheduled_start is not None:
             options["duration_minutes"] = duration_minutes
