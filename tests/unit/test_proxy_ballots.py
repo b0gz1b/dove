@@ -112,7 +112,8 @@ def _assert_saved(interaction, form):
         reply = interaction.response.send_message.await_args.args[0]
     else:
         reply = interaction.response.edit_message.await_args.kwargs["content"]
-    assert reply.startswith("Ballot saved.")
+    name = f"Ballot for User {VOTER} saved." if form.ballot_owner else "Ballot saved."
+    assert reply.startswith(name)
 
 
 @pytest.mark.parametrize("already_cast", [False, True])

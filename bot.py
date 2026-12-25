@@ -1074,11 +1074,27 @@ class _Form(discord.ui.Modal):
         await _report_failure(interaction, error, type(self).__name__)
 
 
+def _represented(ballot_owner: str | None, menu: "ProxyBallotView | None") -> str | None:
+    """Return the name of the voter a proxy ballot is for, or None for one's own ballot."""
+    if ballot_owner is None:
+        return None
+    return menu.giver_labels.get(ballot_owner, ballot_owner) if menu else ballot_owner
+
+
+def _form_title(e: Election, own_title: str, name: str | None) -> str:
+    """Name a ballot form in 45 characters, cutting the poll's title before the voter's name."""
+    if name is None:
+        return own_title[:45]
+    title = _t(e.guild_id, "For {name}: {title}", name=name, title=e.title)
+    return title if len(title) <= 45 else title[:44] + "…"
+
+
 class PickOneView(_Menu):
-    def __init__(self, e: Election, ballot_owner: str | None = None):
+    def __init__(self, e: Election, ballot_owner: str | None = None, menu=None):
         super().__init__(e.guild_id)
         self.election_id = e.id
         self.ballot_owner = ballot_owner
+        self.menu = menu
         placeholder = _t(
             e.guild_id,
             "Vote against an option…"
@@ -1101,22 +1117,39 @@ class PickOneView(_Menu):
             return
         choice = e.candidates[int(self.select.values[0])]
         if await _save_ballot(interaction, e, choice, self.ballot_owner):
+            name = _represented(self.ballot_owner, self.menu)
+            ballot = describe_ballot(e, choice)
             await interaction.response.edit_message(
                 content=_t(
                     e.guild_id,
                     "Ballot saved. {ballot}\nPress **Vote** again to change it.",
-                    ballot=describe_ballot(e, choice),
+                    ballot=ballot,
+                )
+                if name is None
+                else _t(
+                    e.guild_id,
+                    "Ballot for {name} saved. {ballot}\nPress **Vote** again to change it.",
+                    name=_md(name),
+                    ballot=ballot,
                 ),
                 view=None,
             )
             self.stop()
+            await _update_proxy_menu(self.ballot_owner, self.menu)
 
 
 class ApprovalView(_Menu):
-    def __init__(self, e: Election, current: list[str] | None, ballot_owner: str | None = None):
+    def __init__(
+        self,
+        e: Election,
+        current: list[str] | None,
+        ballot_owner: str | None = None,
+        menu=None,
+    ):
         super().__init__(e.guild_id)
         self.election_id = e.id
         self.ballot_owner = ballot_owner
+        self.menu = menu
         current = current or []
         self.select = discord.ui.Select(
             placeholder=_t(e.guild_id, "Pick every option you approve of…"),
@@ -1136,22 +1169,50 @@ class ApprovalView(_Menu):
             return
         data = [e.candidates[int(i)] for i in sorted(self.select.values, key=int)]
         if await _save_ballot(interaction, e, data, self.ballot_owner):
+            name = _represented(self.ballot_owner, self.menu)
+            ballot = describe_ballot(e, data)
             await interaction.response.edit_message(
                 content=_t(
                     e.guild_id,
                     "Ballot saved. {ballot}\nUse the menu again to change it.",
-                    ballot=describe_ballot(e, data),
+                    ballot=ballot,
+                )
+                if name is None
+                else _t(
+                    e.guild_id,
+                    "Ballot for {name} saved. {ballot}\nUse the menu again to change it.",
+                    name=_md(name),
+                    ballot=ballot,
                 ),
-                view=ApprovalView(e, data, self.ballot_owner).sent_by(interaction),
+                view=ApprovalView(e, data, self.ballot_owner, self.menu).sent_by(interaction),
             )
             self.stop()
+            await _update_proxy_menu(self.ballot_owner, self.menu)
+
+
+async def _update_proxy_menu(ballot_owner: str | None, menu: "ProxyBallotView | None"):
+    """After a proxy ballot is saved, update the menu it was chosen from."""
+    if ballot_owner is not None and menu is not None:
+        await menu.update()
+
+
+def _form_saved_text(e: Election, ballot, name: str | None) -> str:
+    """Confirm a ballot typed in a form, naming the voter if it was cast by proxy."""
+    ballot = describe_ballot(e, ballot)
+    if name is None:
+        return _t(e.guild_id, "Ballot saved.\n{ballot}", ballot=ballot)
+    return _t(e.guild_id, "Ballot for {name} saved.\n{ballot}", name=_md(name), ballot=ballot)
 
 
 class RankingModal(_Form):
-    def __init__(self, e: Election, current, ballot_owner: str | None = None):
-        super().__init__(title=_t(e.guild_id, "Rank: {title}", title=e.title)[:45])
+    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+        name = _represented(ballot_owner, menu)
+        super().__init__(
+            title=_form_title(e, _t(e.guild_id, "Rank: {title}", title=e.title), name)
+        )
         self.election_id = e.id
         self.ballot_owner = ballot_owner
+        self.menu = menu
         default = describe_plain_ranking(current, e.candidates) if current else ""
         self.field = discord.ui.TextInput(
             label=_t(e.guild_id, "Best to worst, = for ties")[:45],
@@ -1187,10 +1248,11 @@ class RankingModal(_Form):
                 text if len(text) <= 2000 else error[:2000], ephemeral=True
             )
         if await _save_ballot(interaction, e, ranking, self.ballot_owner):
+            name = _represented(self.ballot_owner, self.menu)
             await interaction.response.send_message(
-                _t(e.guild_id, "Ballot saved.\n{ballot}", ballot=describe_ballot(e, ranking)),
-                ephemeral=True,
+                _form_saved_text(e, ranking, name), ephemeral=True
             )
+            await _update_proxy_menu(self.ballot_owner, self.menu)
 
 
 def _example_ranking(e: Election) -> str:
@@ -1198,11 +1260,15 @@ def _example_ranking(e: Election) -> str:
 
 
 class GradesModal(_Form):
-    def __init__(self, e: Election, current, ballot_owner: str | None = None):
+    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
         mg = e.options.get("max_grade", 10)
-        super().__init__(title=_t(e.guild_id, "Grade: {title}", title=e.title)[:45])
+        name = _represented(ballot_owner, menu)
+        super().__init__(
+            title=_form_title(e, _t(e.guild_id, "Grade: {title}", title=e.title), name)
+        )
         self.election_id = e.id
         self.ballot_owner = ballot_owner
+        self.menu = menu
         colon = _t(e.guild_id, ": ")
         lines = [f"{c}{colon}{current[c] if current and c in current else ''}" for c in e.candidates]
         self.field = discord.ui.TextInput(
@@ -1225,10 +1291,11 @@ class GradesModal(_Form):
                 i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
             )
         if await _save_ballot(interaction, e, grades, self.ballot_owner):
+            name = _represented(self.ballot_owner, self.menu)
             await interaction.response.send_message(
-                _t(e.guild_id, "Ballot saved.\n{ballot}", ballot=describe_ballot(e, grades)),
-                ephemeral=True,
+                _form_saved_text(e, grades, name), ephemeral=True
             )
+            await _update_proxy_menu(self.ballot_owner, self.menu)
 
 
 def describe_plain_ranking(ranking, candidates) -> str:
@@ -1466,6 +1533,10 @@ async def _change_proxy(
                 target=f"<@{holder.id}>",
             )
         ]
+        if giver_id in e.ballots:
+            lines.append(
+                _t(e.guild_id, "Your own ballot. It counts until your proxy votes for you.")
+            )
     for user_id, text in messages.items():
         extra = {}
         if holder is not None and user_id == str(holder.id):
@@ -1607,6 +1678,7 @@ class ProxyBallotView(_Menu):
         self.include_own = include_own
         self.giver_labels: dict[str, str] = {}
         self.page = 0
+        self.first_edit = None  # edits the message as first sent, however it was used since
         self.select = discord.ui.Select(placeholder=_t(e.guild_id, "Choose which ballot to cast"))
         self.select.callback = self.on_select
         self.add_item(self.select)
@@ -1627,6 +1699,35 @@ class ProxyBallotView(_Menu):
         self.next_button.callback = self.next_page
         self.add_item(self.next_button)
         self._set_page_options()
+
+    def content(self, e: Election) -> str:
+        return (
+            _t(e.guild_id, "Choose a ballot to cast")
+            + "\n"
+            + _t(
+                e.guild_id,
+                "Proxy ballots you have not cast yet: {count}",
+                count=sum(not services.proxy_ballot_is_cast(e, giver) for giver in self.givers),
+            )
+        )
+
+    async def update(self):
+        """Show in the menu's message that a ballot has been cast."""
+        e = store.get(self.election_id)
+        if e is None:
+            return
+        changes = {"content": self.content(e)}
+        if not self.is_finished():  # an expired menu stays disabled
+            self._set_page_options()
+            changes["view"] = self
+        for edit in (self.first_edit, self.edit_message):
+            if edit is None:
+                continue
+            try:
+                await edit(**changes)
+                return
+            except DISCORD_ERRORS as exc:
+                log.info("Couldn't update a menu of proxy ballots: %s", exc)
 
     @property
     def _last_page(self) -> int:
@@ -1684,22 +1785,31 @@ class ProxyBallotView(_Menu):
             current = current[-1] if current else None
 
         k = e.ballot_kind
+        name = _represented(ballot_owner, self)
         if k in ("single", "veto"):
             await interaction.response.send_message(
-                _t(e.guild_id, "Pick one:"),
-                view=PickOneView(e, ballot_owner).sent_by(interaction),
+                _t(e.guild_id, "Pick one:")
+                if name is None
+                else _t(e.guild_id, "Ballot for {name}. Pick one:", name=_md(name)),
+                view=PickOneView(e, ballot_owner, self).sent_by(interaction),
                 ephemeral=True,
             )
         elif k == "approval":
             await interaction.response.send_message(
-                _t(e.guild_id, "Pick every option you approve of:"),
-                view=ApprovalView(e, current, ballot_owner).sent_by(interaction),
+                _t(e.guild_id, "Pick every option you approve of:")
+                if name is None
+                else _t(
+                    e.guild_id,
+                    "Ballot for {name}. Pick every option you approve of:",
+                    name=_md(name),
+                ),
+                view=ApprovalView(e, current, ballot_owner, self).sent_by(interaction),
                 ephemeral=True,
             )
         elif k == "grades":
-            await interaction.response.send_modal(GradesModal(e, current, ballot_owner))
+            await interaction.response.send_modal(GradesModal(e, current, ballot_owner, self))
         else:
-            await interaction.response.send_modal(RankingModal(e, current, ballot_owner))
+            await interaction.response.send_modal(RankingModal(e, current, ballot_owner, self))
 
     async def previous_page(self, interaction: discord.Interaction):
         await self._show_page(interaction, self.page - 1)
@@ -1758,17 +1868,9 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
             view = ProxyBallotView(e, givers, include_own=include_own)
             await view.load_names(interaction.guild)
             message = await interaction.followup.send(
-                _t(e.guild_id, "Choose a ballot to cast")
-                + "\n"
-                + _t(
-                    e.guild_id,
-                    "Proxy ballots you have not cast yet: {count}",
-                    count=sum(not services.proxy_ballot_is_cast(e, giver) for giver in givers),
-                ),
-                view=view,
-                ephemeral=True,
+                view.content(e), view=view, ephemeral=True
             )
-            view.edit_message = message.edit
+            view.edit_message = view.first_edit = message.edit
             return
         if not _is_eligible(interaction, e):
             return await interaction.response.send_message(
@@ -1832,15 +1934,18 @@ class MyBallotButton(
             )
         user_id = str(interaction.user.id)
         data = effective_ballot_for(e, user_id)
-        text = (
-            (
-                _t(e.guild_id, "Your proxy's ballot: {ballot}", ballot=describe_ballot(e, data))
-                if user_id in e.procurations
-                else describe_ballot(e, data)
+        if data is None:
+            text = _t(e.guild_id, "You haven't voted yet.")
+        elif user_id not in e.procurations:
+            text = describe_ballot(e, data)
+        elif services.proxy_ballot_is_cast(e, user_id):
+            text = _t(e.guild_id, "Your proxy's ballot: {ballot}", ballot=describe_ballot(e, data))
+        else:
+            text = (
+                _t(e.guild_id, "Your own ballot. It counts until your proxy votes for you.")
+                + "\n"
+                + describe_ballot(e, data)
             )
-            if data is not None
-            else _t(e.guild_id, "You haven't voted yet.")
-        )
         await interaction.response.send_message(text, ephemeral=True)
 
 
