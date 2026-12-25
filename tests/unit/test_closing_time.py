@@ -106,6 +106,29 @@ def test_poll_cannot_be_extended_after_the_closing_time(store):
     assert _reply(interaction) == "This poll is closed." and election.closes_at == closes_at
 
 
+def test_description_cannot_change_after_the_closing_time(store):
+    election, interaction = _overdue(store), _interaction(99)
+    asyncio.run(bot.describe_option.callback(interaction, election.id, 1, "Details"))
+    assert "once the poll is closed" in _reply(interaction) and not election.option_descriptions
+
+
+def test_scheduled_poll_gets_its_whole_duration_when_the_loop_is_late(store, monkeypatch):
+    first = _poll(store, status="scheduled", closes_at=None, starts_at=time.time() - 1)
+    second = _poll(store, status="scheduled", closes_at=None, starts_at=time.time() - 1)
+    for election in (first, second):
+        election.options["duration_minutes"] = 1
+    clock = SimpleNamespace(now=time.time())
+    monkeypatch.setattr(bot, "time", SimpleNamespace(time=lambda: clock.now))
+    monkeypatch.setattr(services.time, "time", lambda: clock.now)
+
+    async def slow_refresh(*_):
+        clock.now += 90  # Discord is slow
+
+    monkeypatch.setattr(bot, "_refresh_poll_message", slow_refresh)
+    asyncio.run(bot.BallotBot.auto_close.coro(MagicMock()))
+    assert second.is_open and second.closes_at == first.closes_at + 90
+
+
 def test_voting_goes_on_before_the_closing_time_or_without_one(store):
     for closes_at in (None, time.time() + 60):
         election = _poll(store, closes_at=closes_at)
@@ -117,12 +140,13 @@ def test_voting_goes_on_before_the_closing_time_or_without_one(store):
 
 class Channel:
     def __init__(self, on_send=None):
-        self.sent, self.on_send = [], on_send
+        self.sent, self.nonces, self.on_send = [], [], on_send
         self.client = MagicMock()
         self.client.get_channel.return_value = self
         self.fetch_message = AsyncMock(return_value=MagicMock(edit=AsyncMock()))
 
-    async def send(self, *, embed):
+    async def send(self, *, embed, nonce):
+        self.nonces.append(nonce)
         if self.on_send:
             await self.on_send()
         self.sent.append(embed.title)
@@ -155,6 +179,9 @@ def test_pages_already_posted_are_not_posted_again_after_a_kill(store, monkeypat
     restarted = Channel()
     asyncio.run(bot.BallotBot.auto_close.coro(restarted.client))
     assert restarted.sent == ["2"]
+    # Discord drops the page if the first attempt had arrived after all.
+    assert len(set(channel.nonces)) == 3 and restarted.nonces == channel.nonces[-1:]
+    assert all(len(nonce) <= 25 for nonce in channel.nonces)
     assert Store(store.path).unpublished_elections() == []
 
 

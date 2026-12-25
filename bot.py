@@ -769,7 +769,8 @@ async def _post_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
         for number, embed in enumerate(pages[first:], first + 1):
             if store.get(e.id) is None:  # deleted during the count
                 return
-            await channel.send(embed=embed)
+            # With the same nonce, Discord ignores a page sent again after a lost answer.
+            await channel.send(embed=embed, nonce=f"results-{e.id}-{number}")
             e.pending_results_page = number if number < len(pages) else None
             await _save_published(e)  # a page must not be posted again after a restart
         e.pending_results_page = None
@@ -2507,7 +2508,7 @@ class BallotBot(commands.Bot):
                 try:
                     # Locked so that shutdown waits for it, like a closure.
                     async with _close_locks.setdefault(e.id, asyncio.Lock()):
-                        undo = services.start_election(e, now=now)
+                        undo = services.start_election(e)  # `now` may be long past
                         try:
                             await store.save(e)
                         except Exception:
@@ -3068,7 +3069,7 @@ async def describe_option(
                            "that."),
             ephemeral=True,
         )
-    if e.status not in ("open", "submitting", "nominating", "draft", "scheduled"):
+    if not services.accepts_votes(e) and not services.is_not_started(e):
         return await interaction.response.send_message(
             _t(
                 e.guild_id,
