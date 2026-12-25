@@ -224,6 +224,7 @@ _FR = {
     "Your ranking is empty.": "Votre classement est vide.",
     "Points must be whole numbers, like `5,3,1`.": "Les points doivent être des nombres entiers, par exemple `5,3,1`.",
     "Give at least one number, like `5,3,1`.": "Indiquez au moins un nombre, par exemple `5,3,1`.",
+    "Points can't be more than 1000.": "Les points ne peuvent pas dépasser 1000.",
     "Points can't be negative or go up from one rank to the next. Example: `5,3,1`.": "Les points ne peuvent pas être négatifs ni augmenter d'un rang au suivant. Exemple : `5,3,1`.",
     "This method needs `points`, like `5,3,1`.": "Cette méthode a besoin de `points`, par exemple `5,3,1`.",
     "This method doesn't allow ties: separate the options with `>` only.": "Cette méthode n'accepte pas les ex æquo : séparez les options uniquement avec `>`.",
@@ -325,6 +326,7 @@ def ballot_error(error: Exception, language: str) -> str:
             methods = methods.replace(spec.label, spec.label_fr)
         return f"`{unused[1]}` ne s'applique qu'à ces méthodes : {methods}. Retirez ce paramètre ou choisissez l'une d'elles."
     patterns = (
+        (r"^With (\d+) options, the points `(.+?)` give every option the same score, whatever people vote\. Use points that differ, such as `5,3,1`\.$", r"Avec \1 options, les points `\2` donnent le même score à toutes les options, quels que soient les votes. Utilisez des points différents, par exemple `5,3,1`."),
         (r"^There is no option \*\*(.+?)\*\* \(choose from 1 to (.+?)\)\.$", r"Il n'y a pas d'option **\1** (choisissez de 1 à \2)."),
         (r"^“(.+?)” is ambiguous: (.+?)\.$", r"« \1 » est ambiguë : \2."),
         (r"^There is no option “(.+?)”\.$", r"Il n'y a pas d'option « \1 »."),

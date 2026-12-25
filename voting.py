@@ -447,6 +447,10 @@ def parse_grades(text: str, candidates: list[str], max_grade: int) -> dict[str, 
 
 
 def parse_points(text: str, n_candidates: int) -> list[int]:
+    """Read a scale of points, and complete it with zeros to the number of options.
+
+    Only for new scales: polls saved with a scale that this refuses must still count.
+    """
     try:
         pts = [int(x) for x in re.split(r"[\s,;]+", text.strip()) if x]
     except ValueError:
@@ -458,7 +462,15 @@ def parse_points(text: str, n_candidates: int) -> list[int]:
     if any(p < 0 for p in pts) or pts != sorted(pts, reverse=True):
         raise BallotError("Points can't be negative or go up from one rank to the next. "
                           "Example: `5,3,1`.")
-    return pts
+    if pts[0] > 1000:  # hundreds of digits don't fit in the poll's message
+        raise BallotError("Points can't be more than 1000.")
+    scale = pts + [0] * (n_candidates - len(pts))
+    if len(set(scale)) == 1:
+        given = ",".join(map(str, pts))
+        raise BallotError(f"With {n_candidates} options, the points `{given}` give every option "
+                          "the same score, whatever people vote. Use points that differ, such as "
+                          "`5,3,1`.")
+    return scale
 
 
 # ----------------------------------------------------------------------------

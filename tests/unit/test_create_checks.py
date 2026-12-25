@@ -7,6 +7,7 @@ import pytest
 from test_election_features import _election, _interaction
 
 import bot
+import i18n
 import services
 import voting
 from store import Store
@@ -153,3 +154,85 @@ def test_a_collecting_poll_saved_with_an_unused_setting_still_starts(store):
     services.start_election(election)
 
     assert election.options == {}
+
+
+def _same_score(count, points):
+    return {
+        "en": f"With {count} options, the points `{points}` give every option the same score, "
+              "whatever people vote. Use points that differ, such as `5,3,1`.",
+        "fr": f"Avec {count} options, les points `{points}` donnent le même score à toutes les "
+              "options, quels que soient les votes. Utilisez des points différents, par exemple "
+              "`5,3,1`.",
+    }
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("points", ["1001,1", "1" + "0" * 1100])
+def test_points_above_1000_are_refused(store, language, points):
+    message = {
+        "en": "Points can't be more than 1000.",
+        "fr": "Les points ne peuvent pas dépasser 1000.",
+    }[language]
+
+    assert _refusal(store, language, rule_key="positional", points=points) == message
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("points", ["5,5", "0", "0,0"])
+def test_points_that_cannot_rank_anything_are_refused(store, language, points):
+    reply = _refusal(store, language, rule_key="positional", points=points)
+
+    assert reply == _same_score(2, points)[language]
+
+
+@pytest.mark.parametrize(
+    ("points", "scale"),
+    [("1000", [1000, 0, 0]), ("5,5", [5, 5, 0]), ("3,2,1", [3, 2, 1]), ("1,0", [1, 0, 0])],
+)
+def test_points_are_completed_with_zeros(store, points, scale):
+    election = _create(
+        store, rule_key="positional", candidates="Tea, Coffee, Water", points=points
+    )
+
+    assert election.options == {"points": scale}
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_points_are_checked_again_with_the_final_number_of_options(store, language):
+    election = _create(
+        store, rule_key="positional", candidates=None, points="5,5", open_submissions=True
+    )
+    assert election.options["pending_points"] == "5,5"
+    election.candidates.extend(["Tea", "Coffee"])
+
+    with pytest.raises(voting.BallotError) as refusal:
+        services.start_election(election)
+
+    assert i18n.ballot_error(refusal.value, language) == _same_score(2, "5,5")[language]
+    assert election.status == "submitting"
+    election.candidates.append("Water")
+    services.start_election(election)
+    assert election.options == {"points": [5, 5, 0]}
+
+
+@pytest.mark.parametrize("points", [[5, 5], [0], [10**1100, 0], [3]])
+def test_polls_saved_with_points_now_refused_still_load_and_count(tmp_path, points):
+    path = str(tmp_path / "elections.db")
+    election = _election(
+        Store(path),
+        rule_key="positional",
+        ballot_kind="ranking",
+        options={"points": points},
+        status="draft",
+    )
+    election = Store(path).get(election.id)
+
+    services.start_election(election)
+    election.ballots = {"1": [["Alpha"], ["Beta"]]}
+    services.close_election(election)
+    outcome = bot.tally(election)
+
+    assert election.options == {"points": points}
+    assert outcome.error is None
+    ranked_apart = len(set(points + [0] * (2 - len(points)))) > 1
+    assert (outcome.winners == ["Alpha"]) is ranked_apart
