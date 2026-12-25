@@ -30,6 +30,8 @@ Lorsqu'une procuration est donnée ou révoquée, et à l'ouverture du vote, DOV
 
 Tant qu'un sondage accepte des votes, le bouton **Retirer mon bulletin**, sous la réponse de « Mon bulletin », supprime le bulletin que vous avez déposé vous-même ; celui qu'un mandataire a déposé pour vous se retire en reprenant votre procuration. Tant qu'une proposition attend sa validation, son auteur peut la retirer avec le bouton de son message : elle est supprimée de la base, et le message, qui reste dans Discord, indique qu'elle a été retirée sans nommer son auteur.
 
+Une fois le sondage clos, le bouton « Mon bulletin » reste sous son message : il montre en privé à chaque votant son bulletin et le numéro de celui-ci dans la liste publiée, et jamais celui d'une autre personne. Après `/privacy erase`, DOVE ne sait plus quel bulletin était le vôtre. Pour les sondages clos par une ancienne version sans ordre de publication enregistré, cet ordre est tiré et enregistré à la première demande.
+
 ### Finalités et base juridique
 
 Les données servent à créer les sondages, enregistrer, remplacer et retirer les bulletins avant clôture, empêcher les doublons, calculer et afficher les résultats, répondre aux demandes « Mon bulletin », appliquer les réglages du serveur et assurer la sécurité et le fonctionnement du bot.
@@ -93,6 +95,8 @@ The poll creator and members with **Manage Server** can see who gave a proxy to 
 When a proxy is given or revoked, and when voting opens, DOVE sends the holder a Discord direct message with the voter's display name, the poll title, and a link to the poll. If the holder cannot be told when voting opens, the voter receives a direct message with the holder's display name, the poll title, and a link to the poll. When a holder declines a proxy, the voter receives a direct message with the holder's display name, the poll title, and a link to the poll. DOVE does not send these messages to someone who cannot see the poll, or if this could not be checked. These messages never contain ballots and remain in Discord; DOVE does not keep a copy.
 
 While a poll accepts votes, the **Withdraw my ballot** button under the answer to “My ballot” deletes the ballot you cast yourself; a ballot your proxy holder cast for you is removed by taking back your proxy. While a suggestion is waiting for approval, the person who made it can withdraw it with the button on its message: it is deleted from the database, and the message, which stays in Discord, says it was withdrawn without naming them.
+
+Once a poll is closed, the “My ballot” button stays under its message: it privately shows each voter their ballot and its number in the published list, never anyone else's. After `/privacy erase`, DOVE no longer knows which ballot was yours. For polls closed by an older version without a saved publication order, that order is drawn and saved on the first request.
 
 ### Purposes and legal basis
 

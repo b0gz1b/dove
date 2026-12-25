@@ -348,6 +348,21 @@ def withdraw_ballot(election: Election, user_id: str):
     return undo
 
 
+def published_ballots_of(
+    order: list[str], keys: list[str], ballots: list[tuple[str, object]], user_id: str
+) -> list[tuple[int, object]]:
+    """Return someone's counted ballots with their numbers in the published list.
+
+    `keys` names each of `ballots`, the counted ballots with their voters, as `order` does.
+    """
+    by_key = dict(zip(keys, ballots))
+    return [
+        (number, by_key[key][1])
+        for number, key in enumerate(order, 1)
+        if by_key[key][0] == user_id
+    ]
+
+
 def cancel_election(election: Election):
     """Abandon a poll that isn't closed. Its ballots are kept until it is deleted.
 

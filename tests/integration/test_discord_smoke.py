@@ -334,7 +334,9 @@ async def _run_smoke(token, guild_id, database_path):
         assert close_interaction.followup_messages[-1][1]["ephemeral"] is True
         final_message = await channel.fetch_message(poll_message.id)
         assert len(final_message.embeds) == 1
-        assert not final_message.components
+        assert [b.custom_id for row in final_message.components for b in row.children] == [
+            f"ballot:mine:{election_id}"
+        ]
         assert Store(database_path).get(election_id, guild_id).ballots == election.ballots
 
         compared = _SmokeInteraction(client, channel, guild_id, 50003)
@@ -414,7 +416,9 @@ async def _run_smoke(token, guild_id, database_path):
             assert mode_election.status == "closed"
             mode_final = await channel.fetch_message(mode_poll.id)
             assert len(mode_final.embeds) == 1
-            assert mode_final.components == []
+            assert [b.custom_id for row in mode_final.components for b in row.children] == [
+                f"ballot:mine:{mode_election_id}"
+            ]
             result_messages = [
                 message
                 async for message in channel.history(limit=100)

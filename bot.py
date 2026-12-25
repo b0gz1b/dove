@@ -1968,6 +1968,83 @@ class ProxyBallotView(_Menu):
         await interaction.edit_original_response(view=self)
 
 
+async def _send_ballot_numbers(
+    interaction: discord.Interaction, e: Election, user_id: str
+) -> bool:
+    """Tell a voter which ballots of a closed poll's published list are theirs.
+
+    Return False, without answering, if the poll turns out not to be closed.
+    """
+    order = _ensure_ballot_order(e)
+    ballots = effective_ballots(e)
+    try:
+        # Older polls draw the order now: a number must not be given before it is kept.
+        await store.save(e)
+    except Exception:
+        log.exception("Couldn't save the ballot order of election %s", e.id)
+        await interaction.response.send_message(
+            _t(
+                e.guild_id,
+                "Your ballot's number couldn't be saved, so it can't be given yet. Please try "
+                "again.",
+            ),
+            ephemeral=True,
+        )
+        return True
+    if e.status != "closed":  # the closure couldn't be saved
+        return False
+    found = services.published_ballots_of(
+        order, _effective_ballot_order_keys(ballots), ballots, user_id
+    )
+    if not found:
+        await interaction.response.send_message(
+            _t(
+                e.guild_id,
+                "No ballot in this poll is recorded as yours. Either none was cast, or you erased "
+                "your data with `/privacy erase`, after which DOVE no longer knows which ballot "
+                "was yours.",
+            ),
+            ephemeral=True,
+        )
+        return True
+    by_proxy = user_id in e.procurations and services.proxy_ballot_is_cast(e, user_id)
+    if len(found) == 1:
+        ((number, data),) = found
+        lines = [
+            _t(
+                e.guild_id,
+                "Cast by your proxy: number {number} in the published list: {ballot}"
+                if by_proxy
+                else "Your ballot is number {number} in the published list: {ballot}",
+                number=number,
+                ballot=_own_ballot(e, data),
+            )
+        ]
+    else:  # a test poll
+        colon = _t(e.guild_id, ": ")
+        lines = [
+            _t(
+                e.guild_id,
+                "Your ballots are numbers {numbers} in the published list:",
+                numbers=", ".join(str(number) for number, _ in found),
+            )
+        ]
+        lines += [
+            f"**{_t(e.guild_id, 'Ballot {number}', number=number)}**{colon}{_own_ballot(e, data)}"
+            for number, data in found
+        ]
+    lines.append(
+        _t(
+            e.guild_id,
+            "-# The poll creator or an admin publishes the list with `/election ballots`. If they "
+            "haven't yet, these numbers are the ones it will have. This lets you spot a mistake "
+            "in your ballot, but doesn't prove that the bot is honest.",
+        )
+    )
+    await _send_lines(interaction, lines)
+    return True
+
+
 class WithdrawView(_Menu):
     """Under **My ballot**, a button to remove the ballot one cast."""
 
@@ -2151,6 +2228,8 @@ class MyBallotButton(
                 _t(interaction.guild_id, "Poll not found."), ephemeral=True
             )
         user_id = str(interaction.user.id)
+        if e.status == "closed" and await _send_ballot_numbers(interaction, e, user_id):
+            return
         data = effective_ballot_for(e, user_id)
         if data is None:
             text = _t(e.guild_id, "You haven't voted yet.")
@@ -2482,9 +2561,12 @@ async def _withdraw_suggestion(
 
 
 def poll_view(e: Election) -> discord.ui.View | None:
-    if not e.is_open and not services.is_not_started(e):
+    if e.status == "cancelled":
         return None
     view = discord.ui.View(timeout=None)
+    if e.status == "closed":  # voters can still find their ballot in the published list
+        view.add_item(MyBallotButton(e.id))
+        return view
     if e.is_open:
         view.add_item(VoteButton(e.id))
         view.add_item(MyBallotButton(e.id))

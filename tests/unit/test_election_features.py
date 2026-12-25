@@ -1333,7 +1333,7 @@ def test_poll_footer_keeps_only_what_voters_need(
         ("draft", ["Give my proxy"]),
         ("scheduled", ["Give my proxy"]),
         ("open", ["Vote", "My ballot", "Give my proxy", "Close and count"]),
-        ("closed", None),
+        ("closed", ["My ballot"]),
         ("cancelled", None),
     ],
 )
