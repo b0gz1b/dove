@@ -31,6 +31,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+import dates
 import i18n
 import services
 import voting as v
@@ -169,6 +170,8 @@ def _instructions(e: Election) -> str:
     if k == "veto":
         return _t(e.guild_id, "Vote against one option.")
     if k == "approval":
+        if e.date_options:
+            return _t(e.guild_id, "Pick every date that suits you.")
         return _t(e.guild_id, "Pick every option you approve of.")
     if k == "grades":
         return _t(
@@ -201,6 +204,12 @@ def _test_poll_notice(e: Election) -> str:
     return _t(e.guild_id, "**Test poll:** one person can vote several times.") + "\n\n"
 
 
+def _option_text(e: Election, name: str) -> str:
+    """Show an option. A date is also shown in each reader's own time."""
+    timestamp = dates.time_of(e.date_options, name)
+    return _md(name) if timestamp is None else f"{_md(name)} · <t:{timestamp}:F>"
+
+
 def poll_embed(e: Election) -> discord.Embed:
     spec = v.RULES[e.rule_key]
     color = (
@@ -216,7 +225,7 @@ def poll_embed(e: Election) -> discord.Embed:
     candidate_fields: list[list[str]] = []
     current_field: list[str] = []
     for i, candidate in enumerate(e.candidates, 1):
-        line = f"`{i}.` {_md(candidate)}"
+        line = f"`{i}.` {_option_text(e, candidate)}"
         if current_field and sum(map(len, current_field)) + len(current_field) + len(line) > 1024:
             candidate_fields.append(current_field)
             current_field = []
@@ -303,11 +312,11 @@ def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> s
     return _t(guild_id, template, **{key: _num(guild_id, x) for key, x in values.items()})
 
 
-def _rank_lines(outcome: v.Outcome, guild_id: int | None) -> str:
+def _rank_lines(outcome: v.Outcome, guild_id: int | None, shown=_md) -> str:
     lines, pos = [], 1
     decimals = v.score_decimals((outcome.scores or {}).values())
     for level in outcome.order:
-        names = ", ".join(f"**{_md(c)}**" for c in level)
+        names = ", ".join(f"**{shown(c)}**" for c in level)
         score = ""
         if outcome.scores:
             vals = {outcome.scores.get(c) for c in level}
@@ -554,12 +563,14 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             else _t(e.guild_id, "The count failed: {error}", error=outcome.error),
         )
     if len(outcome.winners) == 1:
-        head = _t(e.guild_id, "Result: **{winner}**", winner=_md(outcome.winners[0]))
+        head = _t(
+            e.guild_id, "Result: **{winner}**", winner=_option_text(e, outcome.winners[0])
+        )
     else:
         head = _t(
             e.guild_id,
             "Tie between {winners}.",
-            winners=", ".join(f"**{_md(w)}**" for w in outcome.winners),
+            winners=", ".join(f"**{_option_text(e, w)}**" for w in outcome.winners),
         )
     if outcome.tie_break_decided:
         head += "\n" + (
@@ -585,7 +596,8 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
         color=GOLD,
     )
-    ranking = _rank_lines(outcome, e.guild_id).splitlines()
+    shown = functools.partial(_option_text, e)
+    ranking = _rank_lines(outcome, e.guild_id, shown).splitlines()
     if outcome.ranking_note:
         ranking.append(_t(e.guild_id, outcome.ranking_note))
     _add_chunked_lines(
@@ -3377,10 +3389,13 @@ class RenameOptionForm(_Form):
         new = self.field.value
 
         def change(e):
-            undo, submissions = services.rename_option(e, self.name, new)
+            position = e.candidates.index(self.name) if self.name in e.candidates else 0
+            undo, submissions = services.rename_option(
+                e, self.name, new, i18n.language_for(store, e.guild_id)
+            )
             answer = _t(
                 e.guild_id, "**{old}** renamed to **{new}**.", old=_md(self.name),
-                new=_md(v.parse_candidate_name(new)),
+                new=_md(e.candidates[position]),
             )
             return undo, submissions, answer
 
@@ -4056,6 +4071,7 @@ RULE_CHOICES = _localized_rule_choices()
     eligible_role="Only members with this role can vote / Seuls les membres ayant ce rôle votent",
     reminder_minutes="Post a reminder this long before voting closes / Rappel, en minutes avant la clôture",
     manual_start="Open voting later with /election start / Ouvrir le vote plus tard avec /election start",
+    time_zone="For dates, e.g. Europe/Paris / Pour des dates",
 )
 @app_commands.choices(rule=RULE_CHOICES)
 async def create(
@@ -4075,6 +4091,7 @@ async def create(
     max_suggestions: app_commands.Range[int, 1, 100] = 5,
     eligible_role: discord.Role | None = None,
     reminder_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
+    time_zone: app_commands.Range[str, 1, 50] | None = None,
 ):
     poll = {
         "title": title,
@@ -4091,6 +4108,7 @@ async def create(
         "max_suggestions": max_suggestions,
         "eligible_role_id": eligible_role.id if eligible_role else None,
         "reminder_minutes": reminder_minutes,
+        "time_zone": time_zone,
     }
     if candidates or open_submissions:
         refusal = await _create_poll(interaction, candidates=candidates, **poll)
@@ -4099,10 +4117,23 @@ async def create(
         refusal = _settings_refusal(interaction, poll)
         if not refusal:
             return await interaction.response.send_modal(
-                OptionsForm(interaction.guild_id, functools.partial(_submit_options, poll=poll))
+                OptionsForm(
+                    interaction.guild_id, functools.partial(_submit_options, poll=poll),
+                    dates=time_zone is not None,
+                )
             )
     if refusal:
         await interaction.response.send_message(refusal, ephemeral=True)
+
+
+@create.autocomplete("time_zone")
+async def _time_zones(interaction: discord.Interaction, current: str):
+    typed = current.casefold().replace(" ", "_")
+    return [
+        app_commands.Choice(name=name, value=name)
+        for key, name in dates.zones().items()
+        if typed in key
+    ][:25]
 
 
 def _refusal_text(guild_id: int | None, error: v.BallotError) -> str:
@@ -4131,7 +4162,7 @@ def _settings_refusal(
             name: poll[name]
             for name in ("rule_key", "k", "points", "max_grade", "duration_minutes", "start_at",
                          "manual_start", "reminder_minutes")
-        })
+        }, time_zone=poll.get("time_zone"))
     except v.BallotError as err:
         return _refusal_text(interaction.guild_id, err)
     return None
@@ -4145,7 +4176,7 @@ class OptionsForm(_Form):
 
     def __init__(
         self, guild_id: int | None, submit, text: str = "", *, title: str | None = None,
-        required: bool = True,
+        required: bool = True, dates: bool = False,
     ):
         super().__init__(
             title=_t(guild_id, "New poll" if title is None else "Copy this poll")[:45]
@@ -4158,7 +4189,8 @@ class OptionsForm(_Form):
             )
             self.add_item(self.title_field)
         self.field = discord.ui.TextInput(
-            label=_t(guild_id, "Options, one per line")[:45],
+            label=_t(guild_id, "Dates, one per line" if dates else "Options, one per line")[:45],
+            placeholder="2027-01-09 20:00" if dates else None,
             style=discord.TextStyle.paragraph,
             default=text[:4000],
             required=required,
@@ -4259,9 +4291,9 @@ async def _submit_options(
         )
     refusal = await _create_poll(interaction, option_lines=text, **poll)
     if refusal:
-        form = {}
+        form = {"dates": poll.get("time_zone") is not None}
         if copy:
-            form = {"title": poll["title"], "required": not poll["open_submissions"]}
+            form |= {"title": poll["title"], "required": not poll["open_submissions"]}
         view = RetryOptionsView(
             interaction.guild_id,
             functools.partial(_submit_options, poll=poll, missing=missing),
@@ -4390,6 +4422,7 @@ async def copy_poll(interaction: discord.Interaction, message: discord.Message):
             "\n".join(names),
             title=poll["title"],
             required=not poll["open_submissions"],
+            dates=poll["time_zone"] is not None,
         )
     )
 

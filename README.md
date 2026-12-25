@@ -64,6 +64,7 @@ Optional settings of `/election create`:
 | `eligible_role` | Only members with this role can vote or give a proxy. A proxy holder doesn't need the role to vote for someone who has it. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
 | `public_ballots` | Allows ballots to be published with names |
 | `dummy` | Test poll: one person can cast several ballots, up to 100 including those cast by proxy |
+| `time_zone` | Makes a poll about dates, with Approval voting: type one date and time per line, such as `2027-01-09 20:00`, `9 January 2027 8pm` or `samedi 9 janvier 2027 à 20h`, in the time zone given, such as `Europe/Paris`. Each option is named after its written date and time zone, and the poll and its results also show it in each reader's own time. Dates in the past and hours that clocks skip or repeat are refused |
 
 ### Commands
 

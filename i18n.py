@@ -288,6 +288,12 @@ _FR = {
     "Give between 2 and 25 options, separated by commas.": "Indiquez de 2 à 25 options, séparées par des virgules.",
     "Give between 2 and 25 options, one per line.": "Indiquez de 2 à 25 options, une par ligne.",
     "New poll": "Nouveau sondage",
+    "Dates, one per line": "Dates, une par ligne",
+    "Pick every date that suits you.": "Choisissez toutes les dates qui vous conviennent.",
+    "Unknown time zone. Use a name such as `Europe/Paris` or `America/Montreal`.": "Fuseau horaire inconnu. Utilisez un nom comme `Europe/Paris` ou `America/Montreal`.",
+    "Polls about dates use Approval voting.": "Les sondages sur des dates utilisent le vote par approbation (Approval).",
+    "A poll about dates can't collect options.": "Un sondage sur des dates ne peut pas recueillir d'options.",
+    "With `time_zone`, leave `candidates` out and type one date per line.": "Avec `time_zone`, laissez `candidates` vide et saisissez une date par ligne.",
     "Correct options": "Corriger les options",
     "Choose the option to correct:": "Choisissez l'option à corriger :",
     "Choose an option": "Choisissez une option",
@@ -505,6 +511,13 @@ def ballot_error(error: Exception, language: str) -> str:
             methods = methods.replace(spec.label, spec.label_fr)
         return f"`{unused[1]}` ne s'applique qu'à ces méthodes : {methods}. Retirez ce paramètre ou choisissez l'une d'elles."
     patterns = (
+        (r"^“(.+?)” can be read two ways\. Write the month in words, or the date like `2027-01-09`\.$", r"« \1 » peut se lire de deux façons. Écrivez le mois en toutes lettres, ou la date sous la forme `2027-01-09`."),
+        (r"^Couldn't read “(.+?)” as a date and a time\. Write it like `2027-01-09 20:00`\.$", r"Impossible de lire « \1 » comme une date et une heure. Écrivez par exemple `2027-01-09 20:00`."),
+        (r"^“(.+?)” names another time zone\. All dates of a poll are in the same one\.$", r"« \1 » indique un autre fuseau horaire. Toutes les dates d'un sondage sont dans le même."),
+        (r"^In “(.+?)”, the date doesn't fall on that day of the week\.$", r"Dans « \1 », la date ne tombe pas ce jour de la semaine."),
+        (r"^“(.+?)” doesn't exist in this time zone, as clocks skip that hour\. Choose another time\.$", r"« \1 » n'existe pas dans ce fuseau horaire : les horloges sautent cette heure. Choisissez une autre heure."),
+        (r"^“(.+?)” happens twice in this time zone, as clocks go back\. Choose another time\.$", r"« \1 » a lieu deux fois dans ce fuseau horaire : les horloges reculent. Choisissez une autre heure."),
+        (r"^“(.+?)” is in the past\.$", r"« \1 » est dans le passé."),
         (r"^With (\d+) options, the points `(.+?)` give every option the same score, whatever people vote\. Use points that differ, such as `5,3,1`\.$", r"Avec \1 options, les points `\2` donnent le même score à toutes les options, quels que soient les votes. Utilisez des points différents, par exemple `5,3,1`."),
         (r"^There is no option \*\*(.+?)\*\* \(choose from 1 to (.+?)\)\.$", r"Il n'y a pas d'option **\1** (choisissez de 1 à \2)."),
         (r"^“(.+?)” is ambiguous: (.+?)\.$", r"« \1 » est ambiguë : \2."),

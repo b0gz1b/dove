@@ -120,6 +120,8 @@ class Election:
     rules_version: int = 0
     # Ballots cast by proxy holders: {holder: {voter: ballot}}. Saved with the poll's metadata.
     proxy_ballots: dict[str, dict[str, object]] = field(default_factory=dict)
+    # For a poll about dates: {"zone": "Europe/Paris", "times": {option name: timestamp}}.
+    date_options: dict = field(default_factory=dict)
     _dirty_ballots: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # Counts of a closed poll, never saved. Kept here so that they go away with the poll.
     _counts: dict = field(default_factory=dict, init=False, repr=False, compare=False)

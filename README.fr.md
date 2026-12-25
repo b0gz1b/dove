@@ -64,6 +64,7 @@ Réglages facultatifs de `/election create` :
 | `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Un mandataire n'a pas besoin du rôle pour voter à la place d'une personne qui l'a. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
 | `public_ballots` | Autorise la publication des bulletins avec les noms |
 | `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins, au plus 100 en comptant ceux déposés par procuration |
+| `time_zone` | Crée un sondage sur des dates, avec le vote par approbation : saisissez une date et une heure par ligne, par exemple `2027-01-09 20:00`, `samedi 9 janvier 2027 à 20h` ou `9 January 2027 8pm`, dans le fuseau horaire indiqué, comme `Europe/Paris`. Chaque option porte la date écrite et le fuseau, et le sondage comme ses résultats l'affichent aussi à l'heure de chaque lecteur. Les dates passées et les heures que les horloges sautent ou répètent sont refusées |
 
 ### Commandes
 
