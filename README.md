@@ -39,6 +39,8 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 
 **Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. A ballot that ties every remaining option doesn't count in that round. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
 
+A web page in [`site/`](site/) asks the same three questions and writes the `/election create` command for you, with only the settings that apply to the method. It is in English and French, and nothing typed in it leaves your browser. To use it from a copy of this repository, run `python3 -m http.server -b 127.0.0.1 -d site` and open <http://127.0.0.1:8000>.
+
 ## Usage
 
 Create a poll with `/election create`: give a title, a method and 2 to 25 options separated by commas. With `open_submissions`, you can start with one option or none. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
@@ -293,6 +295,7 @@ make build   # build the container image as dove:local
 | `store.py` | Data model and SQLite persistence |
 | `bot.py` | Discord commands, views and embeds |
 | `i18n.py` | English and French messages |
+| `site/` | Static guide and command builder. `site/data.js` is generated: run `python3 scripts/site_data.py` after changing methods, suggestions or their messages |
 
 Dependencies are pinned with hashes. To change one, edit the matching `.in` file and run `make lock`, which requires [uv](https://docs.astral.sh/uv/). See [README_TESTING.md](README_TESTING.md) for the live Discord tests and [ROADMAP.md](ROADMAP.md) for planned work.
 

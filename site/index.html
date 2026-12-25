@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>DOVE: choose a voting method</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Skip to the content</a>
+  <header>
+    <div class="languages" role="group" aria-label="Language / Langue">
+      <button type="button" lang="en" data-language="en">English</button>
+      <button type="button" lang="fr" data-language="fr">Français</button>
+    </div>
+    <h1 data-i18n="heading">Choose a voting method</h1>
+    <p data-i18n="intro">Answer three questions, then copy a command that creates your poll with DOVE, a Discord bot. Nothing you type leaves this page.</p>
+    <noscript><p>This page needs JavaScript. Cette page a besoin de JavaScript.</p></noscript>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section aria-labelledby="questions-heading">
+      <h2 id="questions-heading" data-i18n="questions">1. Three questions</h2>
+      <form id="questions"></form>
+      <div id="suggestions" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="builder-heading">
+      <h2 id="builder-heading" data-i18n="builder">2. Your poll</h2>
+      <form id="builder" autocomplete="off">
+        <div class="field">
+          <label for="title" data-i18n="title">Title</label>
+          <input id="title" name="title" type="text" aria-required="true">
+        </div>
+        <div class="field">
+          <label for="method" data-i18n="method">Voting method</label>
+          <select id="method" name="method" aria-describedby="method-about"></select>
+          <p id="method-about" class="hint"></p>
+          <p class="hint"><a id="method-more" rel="noreferrer" data-i18n="wikipedia">Wikipedia article</a></p>
+        </div>
+        <div class="field">
+          <label for="candidates" data-i18n="options">Options, one per line</label>
+          <textarea id="candidates" name="candidates" rows="5" aria-describedby="candidates-hint"></textarea>
+          <p id="candidates-hint" class="hint" data-i18n="options_hint">2 to 25 options. A comma also separates two options.</p>
+        </div>
+        <div class="field check">
+          <input id="open_submissions" name="open_submissions" type="checkbox">
+          <label for="open_submissions" data-i18n="open_submissions">Let members suggest options before voting opens</label>
+        </div>
+        <div class="field" data-setting="max_suggestions">
+          <label for="max_suggestions" data-i18n="max_suggestions">Suggestions a member can have waiting for approval (5 if empty)</label>
+          <input id="max_suggestions" name="max_suggestions" type="text" inputmode="numeric">
+        </div>
+        <div class="field" data-setting="k">
+          <label for="k" data-i18n="k">Number of top choices that get a point (1 if empty)</label>
+          <input id="k" name="k" type="text" inputmode="numeric">
+        </div>
+        <div class="field" data-setting="points">
+          <label for="points" data-i18n="points">Points for each rank, from first to last, such as 5,3,1</label>
+          <input id="points" name="points" type="text">
+        </div>
+        <div class="field" data-setting="max_grade">
+          <label for="max_grade" data-i18n="max_grade">Highest grade (10 if empty)</label>
+          <input id="max_grade" name="max_grade" type="text" inputmode="numeric">
+        </div>
+        <fieldset>
+          <legend data-i18n="time">Time</legend>
+          <div class="field">
+            <label for="duration_minutes" data-i18n="duration_minutes">How long voting lasts, in minutes (empty: until you close the poll)</label>
+            <input id="duration_minutes" name="duration_minutes" type="text" inputmode="numeric">
+          </div>
+          <div class="field" data-setting="reminder_minutes">
+            <label for="reminder_minutes" data-i18n="reminder_minutes">Reminder, in minutes before the end</label>
+            <input id="reminder_minutes" name="reminder_minutes" type="text" inputmode="numeric">
+          </div>
+          <div class="field check" data-setting="manual_start">
+            <input id="manual_start" name="manual_start" type="checkbox">
+            <label for="manual_start" data-i18n="manual_start">Open voting later with /election start</label>
+          </div>
+          <div class="field" data-setting="start_at">
+            <label for="start_at" data-i18n="start_at">Opening time, in your time zone (empty: now)</label>
+            <input id="start_at" name="start_at" type="datetime-local">
+          </div>
+        </fieldset>
+        <div class="field check">
+          <input id="public_ballots" name="public_ballots" type="checkbox">
+          <label for="public_ballots" data-i18n="public_ballots">Allow publishing ballots with names</label>
+        </div>
+        <div class="field check">
+          <input id="dummy" name="dummy" type="checkbox">
+          <label for="dummy" data-i18n="dummy">Test poll: one person can vote several times</label>
+        </div>
+        <p class="hint" data-i18n="role">To limit voting to a role, add eligible_role in Discord.</p>
+      </form>
+    </section>
+
+    <section aria-labelledby="result-heading">
+      <h2 id="result-heading" data-i18n="result">3. Your command</h2>
+      <div role="status">
+        <p id="ready"></p>
+        <ul id="errors"></ul>
+      </div>
+      <label for="command" data-i18n="command">Command to paste in Discord</label>
+      <textarea id="command" rows="4" readonly></textarea>
+      <button type="button" id="copy" data-i18n="copy">Copy the command</button>
+      <p id="copied" role="status"></p>
+      <p class="hint" data-i18n="paste">If Discord doesn't fill in the settings from the pasted text, type /election create and choose each setting with the same values.</p>
+    </section>
+  </main>
+
+  <script src="data.js"></script>
+  <script src="builder.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

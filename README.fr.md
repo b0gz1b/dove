@@ -39,6 +39,8 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 
 **Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Un bulletin qui place à égalité toutes les options encore en lice ne compte pas dans ce tour. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
 
+Une page web dans [`site/`](site/) pose les mêmes trois questions et écrit pour vous la commande `/election create`, avec seulement les réglages utiles à la méthode. Elle existe en français et en anglais, et rien de ce que vous y écrivez ne quitte votre navigateur. Pour l'utiliser depuis une copie de ce dépôt, lancez `python3 -m http.server -b 127.0.0.1 -d site` puis ouvrez <http://127.0.0.1:8000>.
+
 ## Utilisation
 
 Créez un sondage avec `/election create` : indiquez un titre, une méthode et 2 à 25 options séparées par des virgules. Avec `open_submissions`, vous pouvez commencer avec une seule option ou aucune. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
@@ -293,6 +295,7 @@ make build   # construit l'image dove:local
 | `store.py` | Modèle de données et persistance SQLite |
 | `bot.py` | Commandes, vues et embeds Discord |
 | `i18n.py` | Messages en anglais et en français |
+| `site/` | Guide statique et générateur de commande. `site/data.js` est généré : lancez `python3 scripts/site_data.py` après avoir changé les méthodes, les suggestions ou leurs messages |
 
 Les dépendances sont figées avec leurs empreintes. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock`, qui nécessite [uv](https://docs.astral.sh/uv/). Voir [README_TESTING.md](README_TESTING.md) pour les tests sur Discord et [ROADMAP.md](ROADMAP.md) pour la suite prévue (tous deux en anglais).
 
