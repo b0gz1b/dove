@@ -2805,6 +2805,214 @@ class RejectOptionButton(
         await _review_option(interaction, self.election_id, self.submission_id, accept=False)
 
 
+async def _correct_option(interaction: discord.Interaction, election_id: int, change):
+    """Apply a correction of the options. Return whether it was made, and what to answer.
+
+    `change` receives the poll, and returns an undo function, the suggestions to update and
+    the answer.
+    """
+    e = store.get(election_id, interaction.guild_id)
+    if not e:
+        return False, _t(interaction.guild_id, "Poll not found.")
+    # The locks of opening, editing and approving: none may happen halfway through.
+    async with _close_locks.setdefault(e.id, asyncio.Lock()):
+        async with _option_approval_locks.setdefault(e.id, asyncio.Lock()):
+            if store.get(e.id) is not e:
+                return False, _t(e.guild_id, "Poll not found.")
+            if not can_manage(interaction, e):
+                return False, _not_manager_text(e)
+            try:
+                undo, submissions, answer = change(e)
+            except v.BallotError as err:
+                return False, _refusal_text(e.guild_id, err)
+            with _undoable_save():
+                try:
+                    await store.save(e)
+                except Exception:
+                    undo()
+                    log.exception("Couldn't save the corrected options of election %s", e.id)
+                    schedule_refresh(interaction.client, e)  # it may have been shown changed
+                    return False, _t(
+                        e.guild_id,
+                        "The change couldn't be saved, so nothing changed. Please try again.",
+                    )
+            await _refresh_poll_message(interaction.client, e)
+            for submission in submissions:
+                await _update_submission_message(interaction.client, e, submission)
+    return True, answer
+
+
+class RenameOptionForm(_Form):
+    def __init__(self, menu: "CorrectOptionsView", name: str):
+        super().__init__(title=_t(menu.guild_id, "Rename an option")[:45])
+        self.menu = menu
+        self.name = name
+        self.field = discord.ui.TextInput(
+            label=_t(menu.guild_id, "New name")[:45], default=name[:60], max_length=60
+        )
+        self.add_item(self.field)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        new = self.field.value
+
+        def change(e):
+            undo, submissions = services.rename_option(e, self.name, new)
+            answer = _t(
+                e.guild_id, "**{old}** renamed to **{new}**.", old=_md(self.name),
+                new=_md(v.parse_candidate_name(new)),
+            )
+            return undo, submissions, answer
+
+        made, text = await _correct_option(interaction, self.menu.election_id, change)
+        await interaction.followup.send(text, ephemeral=True)
+        if made:  # the menu shows the old names
+            self.menu.stop()
+            if self.menu.edit_message is not None:
+                try:
+                    await self.menu.edit_message(view=None)
+                except DISCORD_ERRORS as exc:
+                    log.info("Couldn't remove a menu of options: %s", exc)
+
+
+class CorrectOptionsView(_Menu):
+    """Choose an option, then what to correct."""
+
+    def __init__(self, e: Election):
+        super().__init__(e.guild_id)
+        self.election_id = e.id
+        self.names = list(e.candidates)
+        self.name = None
+        self.select = discord.ui.Select(
+            placeholder=_t(e.guild_id, "Choose an option"),
+            options=[
+                discord.SelectOption(label=name[:100], value=str(number))
+                for number, name in enumerate(self.names)
+            ],
+        )
+        self.select.callback = self.on_select
+        self.add_item(self.select)
+        self.buttons = []
+        for label, style, callback in (
+            ("Rename", discord.ButtonStyle.primary, self.on_rename),
+            ("Remove", discord.ButtonStyle.danger, self.on_remove),
+            ("Remove the description", discord.ButtonStyle.secondary, self.on_remove_description),
+        ):
+            button = discord.ui.Button(label=_t(e.guild_id, label), style=style, disabled=True)
+            button.callback = callback
+            self.add_item(button)
+            self.buttons.append(button)
+
+    async def on_select(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if not e:
+            return
+        self.name = self.names[int(self.select.values[0])]
+        for option in self.select.options:
+            option.default = option.value == self.select.values[0]
+        rename, remove, description = self.buttons
+        rename.disabled = remove.disabled = False
+        description.disabled = not e.option_descriptions.get(self.name)
+        await interaction.response.edit_message(view=self)
+
+    async def _refused(self, interaction: discord.Interaction, e: Election) -> bool:
+        """Refuse at once what `_correct_option` would refuse after the next step."""
+        if not can_manage(interaction, e):
+            refusal = _not_manager_text(e)
+        else:
+            try:
+                services.check_can_correct(e)
+                return False
+            except v.BallotError as err:
+                refusal = _refusal_text(e.guild_id, err)
+        await interaction.response.send_message(refusal, ephemeral=True)
+        return True
+
+    async def on_rename(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if not e or await self._refused(interaction, e):
+            return
+        await interaction.response.send_modal(RenameOptionForm(self, self.name))
+
+    async def on_remove(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if not e or await self._refused(interaction, e):
+            return
+        name = self.name
+
+        def change(e):
+            undo, submissions = services.remove_option(e, name, str(interaction.user.id))
+            answer = _t(e.guild_id, "**{option}** removed from the poll.", option=_md(name))
+            return undo, submissions, answer
+
+        async def action(click: discord.Interaction) -> str:
+            return (await _correct_option(click, self.election_id, change))[1]
+
+        self.stop()
+        confirm = ConfirmView(e.guild_id, _t(e.guild_id, "Remove the option"), action)
+        await interaction.response.edit_message(
+            content=_t(
+                e.guild_id,
+                "Remove **{option}** from the poll, with its description? This can't be undone.",
+                option=_md(name),
+            ),
+            view=confirm.sent_by(interaction),
+        )
+
+    async def on_remove_description(self, interaction: discord.Interaction):
+        name = self.name
+
+        def change(e):
+            undo, submissions = services.remove_description(e, name)
+            answer = _t(e.guild_id, "Description of **{option}** removed.", option=_md(name))
+            return undo, submissions, answer
+
+        self.stop()
+        await interaction.response.defer()
+        _, text = await _correct_option(interaction, self.election_id, change)
+        await interaction.edit_original_response(content=text, view=None)
+
+
+class CorrectButton(
+    discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:correct:(?P<id>[0-9]+)"
+):
+    def __init__(self, election_id: int):
+        e = store.get(election_id)
+        super().__init__(
+            discord.ui.Button(
+                label=_t(e.guild_id, "Correct options") if e else "Correct options",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"ballot:correct:{election_id}",
+            )
+        )
+        self.election_id = election_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    @_explain_failures
+    async def callback(self, interaction: discord.Interaction):
+        e = store.get(self.election_id, interaction.guild_id)
+        if not e:
+            refusal = _t(interaction.guild_id, "Poll not found.")
+        elif not can_manage(interaction, e):
+            refusal = _not_manager_text(e)
+        else:
+            try:
+                services.check_can_correct(e)
+                refusal = None if e.candidates else _t(e.guild_id, "No options yet.")
+            except v.BallotError as err:
+                refusal = _refusal_text(e.guild_id, err)
+        if refusal:
+            return await interaction.response.send_message(refusal, ephemeral=True)
+        await interaction.response.send_message(
+            _t(e.guild_id, "Choose the option to correct:"),
+            view=CorrectOptionsView(e).sent_by(interaction),
+            ephemeral=True,
+        )
+
+
 def poll_view(e: Election) -> discord.ui.View | None:
     if not e.is_open and not services.is_not_started(e):
         return None
@@ -2815,6 +3023,8 @@ def poll_view(e: Election) -> discord.ui.View | None:
     if e.status in ("submitting", "nominating"):
         view.add_item(SuggestButton(e.id))
     view.add_item(ProxyButton(e.id))
+    if services.is_not_started(e) and e.candidates:
+        view.add_item(CorrectButton(e.id))
     if e.is_open:
         view.add_item(CloseButton(e.id))
     return view
@@ -3179,6 +3389,7 @@ class BallotBot(commands.Bot):
             RejectOptionButton,
             CountButton,
             WithdrawButton,
+            CorrectButton,
         )
         dev_guild = os.environ.get("DEV_GUILD_ID")  # instant command sync while developing
         if dev_guild:
@@ -3677,6 +3888,11 @@ async def _submission_numbers(interaction: discord.Interaction, current):
     return _match_choices([(f"#{item.id} {item.name}", item.id) for item in pending], current)
 
 
+def _submission_text(e: Election, proposal: OptionSubmission) -> str:
+    description = _md(proposal.description) or _t(e.guild_id, "*none*")
+    return f"**{_md(proposal.name)}**\n{_t(e.guild_id, 'Description:')} {description}"
+
+
 async def _suggest(interaction: discord.Interaction, e: Election, option: str, description: str):
     """Record a suggestion and post it in the poll's channel for approval."""
     # Saving and posting the suggestion can take more than Discord's 3 seconds.
@@ -3698,9 +3914,7 @@ async def _suggest(interaction: discord.Interaction, e: Election, option: str, d
     # Build the embed with anonymized submitter
     em = discord.Embed(
         title=_t(e.guild_id, "Suggestion #{id}", id=proposal.id),
-        description=f"**{_md(proposal.name)}**\n"
-        f"{_t(e.guild_id, 'Description:')} "
-        f"{_md(proposal.description) or _t(e.guild_id, '*none*')}",
+        description=_submission_text(e, proposal),
         color=0x23395B,
     )
     em.add_field(
@@ -3778,6 +3992,11 @@ async def _update_submission_message(bot: commands.Bot, e: Election, proposal: O
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
         message = await channel.fetch_message(proposal.message_id)
         embed = message.embeds[0].copy()
+        # The option can have been renamed, or removed after its approval.
+        embed.description = _submission_text(e, proposal)
+        for index, shown in reversed(list(enumerate(embed.fields))):
+            if shown.name in ("Decision", i18n._FR["Decision"]):
+                embed.remove_field(index)
         status = (
             _t(e.guild_id, "Approved")
             if proposal.review_status == "approved"
