@@ -127,9 +127,113 @@ cd /opt/appdata/compose
 docker compose up -d
 ```
 
-Pour mettre à jour, lancez `docker compose pull && docker compose up -d --wait` : la commande échoue si le bot n'est pas prêt. Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`. Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
+Pour mettre à jour, voir [Sauvegarder, restaurer et mettre à jour](#sauvegarder-restaurer-et-mettre-à-jour). Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`.
 
-**Revenir à une version précédente** est possible, mais seulement vers une version sortie après la 0.1.0. [Sauvegardez d'abord la base](#données-et-confidentialité). La version précédente garde les informations enregistrées qu'elle ne connaît pas, mais elle les ignore : les réglages plus récents d'un sondage n'ont pas d'effet, `/privacy` ne les prend pas en compte, et un sondage qui utilise une méthode de vote ou des règles de dépouillement plus récentes peut ne pas fonctionner ou être compté autrement. La version 0.1.0 peut ne pas démarrer avec une base utilisée par une version ultérieure : restaurez plutôt une sauvegarde faite avec la 0.1.0.
+### Sauvegarder, restaurer et mettre à jour
+
+Avec Docker, lancez ces commandes depuis `/opt/appdata/compose`. Depuis les sources, lancez-les depuis le répertoire `dove`, avec l'environnement virtuel activé. `backups/` est toujours à côté de la base. Si `BALLOTBOT_DB` indique un autre emplacement, restaurez depuis le répertoire de la base, avec le nom de son fichier à la place de `elections.json`, puis revenez dans `dove` pour lancer le bot.
+
+#### Sauvegarder
+
+Cela fonctionne que le bot soit lancé ou arrêté :
+
+```bash
+docker compose run --rm --no-deps dove python backup.py   # avec Docker
+python backup.py                                          # depuis les sources
+```
+
+Une copie est enregistrée dans `backups/`, à côté de la base (`/opt/appdata/dove/backups` avec Docker), et les copies au-delà des 3 dernières ou de plus de 7 jours sont supprimées. L'image ne contient pas la commande `sqlite3`, et les versions jusqu'à la 0.1.1 n'ont pas `backup.py` : récupérez d'abord une version plus récente, comme indiqué dans [Mettre à jour](#mettre-à-jour).
+
+**Les copies contiennent des bulletins et des identités**, y compris ceux effacés depuis. Protégez-les comme la base. Elles sont sur le même disque : si vous en gardez aussi ailleurs, supprimez-les à temps elles aussi. Sans le [timer](#déploiement-continu), les anciennes copies ne sont supprimées que quand vous en faites une nouvelle : supprimez-les vous-même après 7 jours.
+
+#### Restaurer
+
+Tout ce qui s'est passé depuis la copie est perdu, y compris les votes. Ne faites pas de nouvelle copie avant : elle pourrait supprimer celle dont vous avez besoin.
+
+Avec Docker, arrêtez le bot, et d'abord le timer si vous l'avez [installé](#déploiement-continu). Sinon, il relancerait le bot :
+
+```bash
+sudo systemctl stop dove-update.timer dove-update.service   # seulement avec le timer
+docker compose stop
+sudo ls -l /opt/appdata/dove/backups
+```
+
+Choisissez une copie et mettez son nom dans la première ligne. Ces commandes déplacent la base actuelle dans `/opt/appdata/dove/replaced` et mettent la copie à sa place, avec l'utilisateur 10001 comme propriétaire. Les fichiers `-wal` et `-shm` doivent être déplacés aussi : laissés à côté d'une autre base, ils peuvent l'endommager ou y mêler d'anciennes données.
+
+```bash
+copy=elections-20260131T180000Z.sqlite3
+sudo sh -euc '
+  cd /opt/appdata/dove
+  install -o 10001 -g 10001 -m 0600 "backups/$1" backups/restored.tmp
+  mkdir -m 0700 replaced
+  find . -maxdepth 1 -name "elections.json*" -exec mv {} replaced/ \;
+  mv backups/restored.tmp elections.json
+' sh "$copy"
+```
+
+Si une erreur s'affiche, corrigez-la et relancez ces commandes avant de continuer. Si `replaced` est encore là après une restauration précédente, vérifiez que le bot fonctionne avec la base actuelle, puis supprimez-le. Pour [revenir aussi à une version précédente](#revenir-à-une-version-précédente), modifiez `DOVE_IMAGE` maintenant. Relancez ensuite le bot, et le timer en dernier :
+
+```bash
+docker compose up -d --wait
+docker compose logs --tail 20 dove
+sudo systemctl start dove-update.timer   # seulement avec le timer
+```
+
+Depuis les sources, arrêtez le bot avec Ctrl+C et choisissez une copie avec `ls -l backups`. Les commandes font la même chose, et ne lancent le bot que s'il n'y a pas eu d'erreur :
+
+```bash
+copy=elections-20260131T180000Z.sqlite3
+sh -euc '
+  install -m 0600 "backups/$1" backups/restored.tmp
+  mkdir -m 0700 replaced
+  find . -maxdepth 1 -name "elections.json*" -exec mv {} replaced/ \;
+  mv backups/restored.tmp elections.json
+' sh "$copy" && python bot.py
+```
+
+Le journal affiche `Logged in as` avec le nombre de sondages en cours. Après une restauration :
+
+- **Effacez à nouveau ce qui a été effacé depuis la copie.** Les sondages supprimés et les identités retirées avec `/privacy erase` sont revenus. Supprimez à nouveau ces sondages, et demandez aux personnes concernées de relancer `/privacy erase` : elles seules peuvent le faire. Les sondages qui ont dépassé la durée de `/settings retention` sont supprimés à nouveau tout seuls, mais une durée réglée depuis la copie doit être réglée à nouveau.
+- **Les sondages clos depuis la copie sont rouverts.** Ceux dont l'heure de clôture est passée se terminent aussitôt et publient à nouveau leurs résultats, sans les votes perdus.
+- **Supprimez les messages Discord des sondages créés depuis la copie.** Ces sondages n'existent plus, et les nouveaux reprennent les mêmes numéros : un bouton d'un ancien message agirait alors sur un nouveau sondage.
+- **Supprimez le répertoire `replaced`** une fois que tout fonctionne, dans les 7 jours : il contient aussi des bulletins, et rien ne le supprime à votre place. Avec Docker, lancez `sudo rm -r /opt/appdata/dove/replaced`.
+
+#### Mettre à jour
+
+Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
+
+Avec Docker, le [timer](#déploiement-continu) fait tout cela de lui-même. Sans lui, modifiez d'abord `DOVE_IMAGE` si vous l'avez défini, puis lancez ces commandes. La copie est faite avant que la nouvelle version n'ouvre la base :
+
+```bash
+docker compose pull &&
+  docker compose run --rm --no-deps dove python backup.py &&
+  docker compose up -d --wait
+```
+
+La commande échoue si le bot n'est pas prêt : `docker compose logs dove` montre pourquoi. Ne relancez pas tout le bloc : chaque lancement fait une copie, et seules les 3 dernières sont gardées. Une fois le problème corrigé, lancez seulement la dernière commande.
+
+La version 0.1.1 n'a pas `backup.py`. Pour passer à celle-ci, faites la copie avec `DOVE_IMAGE=ghcr.io/b0gz1b/dove:latest docker compose run --rm --no-deps dove python backup.py`, puis lancez la première et la dernière commande.
+
+Si `compose.yaml` a changé dans ce dépôt, reportez le changement dans `/opt/appdata/compose/` avant ces commandes, même avec le timer.
+
+Depuis les sources, arrêtez le bot avec Ctrl+C, puis :
+
+```bash
+git pull &&
+  python -m pip install -r requirements.txt &&
+  python backup.py &&
+  python bot.py
+```
+
+Ces commandes suivent `main`. Le bot est prêt quand il affiche `Logged in as`.
+
+#### Revenir à une version précédente
+
+C'est possible, mais seulement vers une version sortie après la 0.1.0. Si la nouvelle version a abîmé les données, ne faites pas de nouvelle copie : [restaurez](#restaurer) celle faite avant la mise à jour. Sinon, faites d'abord une sauvegarde. La version précédente garde les informations enregistrées qu'elle ne connaît pas, mais elle les ignore : les réglages plus récents d'un sondage n'ont pas d'effet, `/privacy` ne les prend pas en compte, et un sondage qui utilise une méthode de vote ou des règles de dépouillement plus récentes peut ne pas fonctionner ou être compté autrement. La version 0.1.0 peut ne pas démarrer avec une base utilisée par une version ultérieure : restaurez plutôt une sauvegarde faite avant de quitter la 0.1.0.
+
+Avec Docker, indiquez dans `.env`, avec `DOVE_IMAGE`, une release ou n'importe quelle image de `main`, par exemple `ghcr.io/b0gz1b/dove:sha-<commit complet>`, puis lancez `docker compose up -d --wait`. Le timer s'y tient jusqu'à ce que vous retiriez la ligne. Les images de `main` jusqu'à la 0.1.1 n'ont pas de tag `sha-`.
+
+Depuis les sources, arrêtez le bot, puis lancez `git checkout v0.1.1` (ou un commit), `python -m pip install -r requirements.txt` et `python bot.py`. Lancez `git checkout main` avant la mise à jour suivante.
 
 ### Déploiement continu
 
@@ -151,7 +255,7 @@ Avant chaque mise à jour, il copie la base dans `/opt/appdata/dove/backups`. Il
 
 Après une mise à jour, il attend jusqu'à 2 minutes que le bot se connecte à Discord. Si le bot n'y arrive pas, `systemctl status dove-update` montre un échec, et rien ne revient en arrière tout seul. `journalctl -u dove-update` montre ce qui a été fait, avec le commit de la version d'avant et de celle d'après.
 
-**Pour revenir à une ancienne version**, lisez [ce qu'il faut savoir](#avec-docker), puis indiquez dans `.env`, avec `DOVE_IMAGE`, une release ou n'importe quelle image de `main`, par exemple `ghcr.io/b0gz1b/dove:sha-<commit complet>`. Le timer s'y tient jusqu'à ce que vous retiriez la ligne. Les images de `main` jusqu'à la 0.1.1 n'ont pas de tag `sha-`.
+Pour restaurer une copie ou revenir en arrière, voir [Sauvegarder, restaurer et mettre à jour](#sauvegarder-restaurer-et-mettre-à-jour).
 
 Les changements de `compose.yaml` et des fichiers de `deploy/` doivent être copiés à la main sur le serveur. N'enregistrez pas de runner auto-hébergé sur ce dépôt : il est public, et une pull request pourrait exécuter du code sur cette machine.
 
@@ -162,8 +266,8 @@ Les tests sur Discord nécessitent les secrets `TEST_BOT_TOKEN` et `TEST_GUILD_I
 Les sondages, identifiants des votants, bulletins, propositions et procurations sont enregistrés sans chiffrement dans une base SQLite.
 
 - **Données effacées :** ce qui est supprimé est écrasé dans le fichier. Si vous utilisiez une version plus ancienne depuis les sources, arrêtez le bot et lancez une fois `sqlite3 elections.json VACUUM` pour nettoyer ce qui restait.
-- **Sauvegardes :** la base utilise le mode WAL. Avec Docker, lancez `docker compose exec dove python backup.py`, et depuis les sources `python backup.py` : une copie est enregistrée dans `backups/`, à côté de la base, et les copies au-delà des 3 dernières ou de plus de 7 jours sont supprimées. Vous pouvez aussi arrêter le bot et copier le fichier avec ses fichiers `-wal` et `-shm`. Les copies contiennent des bulletins et des identités, y compris ceux effacés depuis.
-- **Sondages endommagés :** un sondage illisible au démarrage du bot est ignoré, et son numéro est inscrit dans le journal. Ses données restent dans le fichier, hors de portée des commandes et de la suppression automatique : `/privacy` et `/settings retention` ne les prennent pas en compte. Réparez-le ou restaurez une sauvegarde.
+- **Sauvegardes :** les copies contiennent des bulletins et des identités, y compris ceux effacés depuis. Voir [comment les faire et les restaurer](#sauvegarder-restaurer-et-mettre-à-jour).
+- **Sondages endommagés :** un sondage illisible au démarrage du bot est ignoré, et son numéro est inscrit dans le journal. Ses données restent dans le fichier, hors de portée des commandes et de la suppression automatique : `/privacy` et `/settings retention` ne les prennent pas en compte. Réparez-le ou [restaurez une sauvegarde](#restaurer).
 - **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
 - **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.
 - **Anonymat :** la publication sans les noms omet les identifiants des votants, mais le contexte peut permettre de deviner les choix. L'exploitant peut lire la base.
