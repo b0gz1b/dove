@@ -282,3 +282,12 @@ def test_settings_are_kept_while_the_polls_cannot_be_deleted(removed, monkeypatc
     assert _settings_and_polls(removed) == ({"1", "2", "3", "4"}, {1, 2, 3})
     _loop_at(monkeypatch, _client_in(3), NOW + 31 * DAY)
     assert _settings_and_polls(removed) == ({"3"}, {3})
+
+
+def test_servers_that_left_at_different_times_are_forgotten_in_turn(removed, monkeypatch):
+    _clock(monkeypatch, NOW + 10 * DAY)
+    _handle(bot.BallotBot.on_guild_remove, SimpleNamespace(), SimpleNamespace(id=3))
+    _loop_at(monkeypatch, _client_in(), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"3"}, {3})
+    _loop_at(monkeypatch, _client_in(), NOW + 41 * DAY)
+    assert _settings_and_polls(removed) == (set(), set())
