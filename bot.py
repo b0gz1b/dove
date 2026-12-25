@@ -211,7 +211,7 @@ def poll_embed(e: Election) -> discord.Embed:
         else GREY
     )
     em = discord.Embed(
-        title=_md(e.title)[:256], color=color, description=_test_poll_notice(e) + _instructions(e)
+        title=_fit_title(e.title), color=color, description=_test_poll_notice(e) + _instructions(e)
     )
     candidate_fields: list[list[str]] = []
     current_field: list[str] = []
@@ -484,14 +484,15 @@ def _result_chart(
     return label, lines
 
 
-def _fit_title(title: str, frame=lambda shown: shown) -> str:
+def _fit_title(title: str, frame=lambda shown: shown, suffix: str = "") -> str:
     """Put a poll title in an embed title, shortening it first so that the words around it
-    stay within Discord's limit."""
+    stay within Discord's limit, and leave room for a suffix that some pages add."""
+    limit = 256 - len(suffix)
     whole = frame(_md(title))
-    if len(whole) <= 256:
+    if len(whole) <= limit:
         return whole
-    length = min(len(title), 256)
-    while length and len(frame(_md(title[:length]) + "…")) > 256:
+    length = min(len(title), limit)
+    while length and len(frame(_md(title[:length]) + "…")) > limit:
         length -= 1  # the title is cut as typed, so that no escape is cut in half
     return frame(_md(title[:length]) + "…")
 
@@ -566,6 +567,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         title=_fit_title(
             e.title,
             lambda title: f"{title}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
+            _t(e.guild_id, " (continued)"),
         ),
         description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
         color=GOLD,
@@ -727,6 +729,7 @@ def compare_embed(
         title=_fit_title(
             e.title,
             lambda title: _t(e.guild_id, "Comparison of voting methods: {title}", title=title),
+            _t(e.guild_id, " (continued)"),
         ),
         color=COLOR,
     )

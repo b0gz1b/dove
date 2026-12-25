@@ -14,11 +14,6 @@ Each numbered line is one pull request unless it says otherwise.
 
 5. #205.
 
-### What voters and readers see
-
-16. #195.
-18. #199 (after #167).
-
 ### Features
 
 19. #183, then #181 (after #172, #173, #179 and #192). Both are needed for 1.0.

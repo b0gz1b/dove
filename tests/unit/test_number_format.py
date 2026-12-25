@@ -226,4 +226,19 @@ def test_a_continued_page_shows_that_its_title_is_cut(store):
     titles = [page.title for page in bot._result_pages(embed, 1)]
 
     assert len(titles) == 2 and len(titles[1]) <= 256
-    assert titles[1].endswith("… (continued)")
+    assert titles[1].endswith("…: Results (continued)")
+
+
+def test_a_second_page_keeps_the_words_after_a_long_title(store):
+    e = _election(store, ["A"], title="*" * 150)
+    embed = _results(e)
+    for i in range(30):
+        embed.add_field(name=str(i), value="x")
+    first, second = bot._result_pages(embed, e.guild_id)[:2]
+    assert first.title.endswith("…: Results")
+    assert second.title.endswith("…: Results (continued)") and len(second.title) <= 256
+
+
+def test_a_long_title_is_not_cut_inside_an_escape_on_the_poll(store):
+    title = bot.poll_embed(_election(store, [], title="a" + "*" * 149)).title
+    assert len(title) <= 256 and title.endswith("\\*…")
