@@ -985,6 +985,122 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
     return outcome
 
 
+# ----------------------------------------------------------------------------
+# The rounds of the elimination methods
+# ----------------------------------------------------------------------------
+ROUND_RULES = {"irv", "coombs", "baldwin", "nanson", "kim_roush"}
+# These rounds eliminate one option each, so the tie-break settles a tie for last place. The
+# others eliminate every option that is tied.
+_ONE_BY_ONE = {"irv", "coombs", "baldwin"}
+# These rounds count how often an option is ranked last: the higher, the worse.
+LAST_PLACE_RULES = {"coombs", "kim_roush"}
+
+
+@dataclass
+class CountRound:
+    """One round of a count. Options that are eliminated together can still be ranked apart."""
+
+    # What the round counted, for each option still in: first choices, Borda points, or ballots
+    # ranking it last (LAST_PLACE_RULES). First choices if `majority`.
+    scores: dict[str, Fraction]
+    eliminated: list[list[str]] = field(default_factory=list)  # weak order, best first
+    winners: list[str] = field(default_factory=list)  # only in the last round
+    average: Fraction | None = None  # of the scores, if the method eliminates by it
+    drawn: bool = False  # the tie-break settled a tie for last place
+    # Coombs: an option has more than half of the first choices, which ends the count. The
+    # others stay in the order of the eliminations that would have followed.
+    majority: bool = False
+    then: list[list[str]] = field(default_factory=list)
+    then_drawn: bool = False
+
+
+def implied_order(rounds: list[CountRound]) -> list[list[str]]:
+    """The ranking that the rounds lead to, best first."""
+    last = rounds[-1]
+    order = [last.winners, *(last.then if last.majority else last.eliminated)]
+    for earlier in reversed(rounds[:-1]):
+        order += earlier.eliminated
+    return order
+
+
+def count_rounds(rule_key: str, raw_ballots: list, candidates: list[str],
+                 options: dict | None = None, seed: str | None = None,
+                 rules_version: int = CURRENT_RULES) -> list[CountRound]:
+    """Return the rounds of the count that `evaluate` makes of the same ranked ballots, for a
+    method in ROUND_RULES."""
+    if not raw_ballots:
+        return []
+    wballots, names = _prepare("ranking", raw_ballots, tie_break_order(candidates, seed))
+    options = (options or {}) | {"rules": rules_version}
+    eliminations = RULES[rule_key].build(wballots, set(names), options).eliminations_
+
+    def real(level) -> list[str]:
+        return sorted(names[alias] for alias in level)
+
+    def drawn(elimination) -> bool:
+        rule = elimination.rule_
+        return rule_key in _ONE_BY_ONE and len(rule.candidates_) > 1 and len(rule.order_[-1]) > 1
+
+    rounds: list[CountRound] = []
+    for number, elimination in enumerate(eliminations):
+        rule = elimination.rule_
+        present = rule.candidates_
+        if rule_key == "coombs" and rules_version >= 1:
+            # The same test as in _RuleCoombsMajority
+            firsts = _PLUR(options)(wballots, candidates=present).gross_scores_
+            total = len(wballots)
+            shared = Fraction(total - sum(firsts.values()), len(firsts))
+            support = {c: Fraction(votes) + shared for c, votes in firsts.items()}
+            winner = next((c for c, votes in support.items() if 2 * votes > total), None)
+            if winner is not None:
+                later = eliminations[number:]
+                then = [level - {winner} for after in reversed(later)
+                        for level in after.eliminated_order_]
+                rounds.append(CountRound(
+                    {names[c]: votes for c, votes in support.items()},
+                    winners=[names[winner]], majority=True,
+                    then=[real(level) for level in then if level],
+                    then_drawn=any(map(drawn, later))))
+                break
+        sign = -1 if rule_key in LAST_PLACE_RULES else 1
+        scores = {names[c]: sign * Fraction(x) for c, x in rule.gross_scores_.items()}
+        count = CountRound(scores, [real(level) for level in elimination.eliminated_order_],
+                           drawn=drawn(elimination))
+        if rule_key not in _ONE_BY_ONE:
+            count.average = sum(scores.values()) / len(scores)
+        left = present - elimination.eliminated_
+        if len(left) == 1:
+            count.winners = real(left)
+        elif not left:  # they are all tied
+            count.winners, count.eliminated = count.eliminated[0], count.eliminated[1:]
+        rounds.append(count)
+        if count.winners:
+            break
+    return rounds
+
+
+# ----------------------------------------------------------------------------
+# Counting again without options that are no longer possible
+# ----------------------------------------------------------------------------
+def can_withdraw(rule_key: str) -> bool:
+    """Tell whether a poll's ballots can be counted again without some of its options.
+
+    Plurality and veto ballots say nothing about the other options, and the settings of
+    k-Approval and custom points depend on the number of options."""
+    return (RULES[rule_key].ballot not in ("single", "veto")
+            and rule_key not in ("kapproval", "positional"))
+
+
+def without_options(kind: str, data: Any, removed: set[str]) -> Any:
+    """Return a stored ballot of a ranking, approval or grades without the removed options."""
+    if kind == "ranking":
+        levels = ([c for c in level if c not in removed] for level in data)
+        return [level for level in levels if level]
+    if kind == "grades":
+        return {c: grade for c, grade in data.items() if c not in removed}
+    return [c for c in data if c not in removed]
+
+
 def first_choices(raw_ballots: list, candidates: list[str],
                   rules_version: int = CURRENT_RULES) -> dict[str, Fraction]:
     """Votes of each option in the first round of irv and two_round. Unlike a simple count of
