@@ -74,6 +74,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 
 - **Editing:** once voting is open, only the closing time and the reminder can change.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
+- **Rounds:** for Instant-Runoff, Coombs, Baldwin, Nanson and Kim-Roush, the **Show the count** button under the results shows each round privately: what was counted, who was eliminated, and whether the tie-break was needed. Anyone who can see the poll can use it, however few ballots it has.
 - **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
 - **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll. A voter can't change who holds theirs: they can only revoke it, and then can't give another. If the holder declines it, they can choose someone else. `/settings proxies` changes both limits.
 
