@@ -115,11 +115,15 @@ def _state_label(e: Election) -> str:
 def _rule_line(e: Election) -> str:
     """Name the poll's method, with the settings needed to check its count."""
     line = _rule_label(v.RULES[e.rule_key], e.guild_id)
+    # A poll that collects options keeps the settings as typed until voting opens.
     if e.rule_key == "kapproval":
-        line += f" (k = {e.options.get('k', 1)})"
+        k = e.options.get("k") or e.options.get("pending_k")
+        if k:
+            line += f" (k = {k})"
     if e.rule_key == "positional":
+        points = e.options.get("points") or e.options["pending_points"].split(",")
         line += _t(
-            e.guild_id, " (points: {points})", points=", ".join(map(str, e.options["points"]))
+            e.guild_id, " (points: {points})", points=", ".join(str(p).strip() for p in points)
         )
     return line
 
