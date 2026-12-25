@@ -44,6 +44,15 @@ def last_text(i):
     return c.args[0] if c.args else c.kwargs.get("content", "")
 
 
+async def open_ranking_form(uid, election_id):
+    """Press Vote, then "Type it instead"."""
+    i = fake_interaction(uid)
+    await B.VoteButton(election_id).callback(i)
+    click = fake_interaction(uid)
+    await i.response.send_message.call_args.kwargs["view"].on_type(click)
+    return click.response.send_modal.call_args.args[0]
+
+
 def test_ranking_modal_prefills_numeric_rankings():
     long_candidates = [
         f"Option {i:02} " + "x" * (60 - len(f"Option {i:02} ")) for i in range(25)
@@ -139,12 +148,12 @@ async def main():
     long_election.ballots.clear()
 
     async def vote_ranking(uid, text):
-        i = fake_interaction(uid)
-        await B.VoteButton(e.id).callback(i)
-        modal = i.response.send_modal.call_args.args[0]
+        modal = await open_ranking_form(uid, e.id)
         modal.field._value = text
         i2 = fake_interaction(uid)
         await modal.on_submit(i2)
+        if i2.response.edit_message.called:  # saved: the confirmation replaces the menu
+            return i2.response.edit_message.call_args.kwargs["content"]
         return last_text(i2)
 
     print(await vote_ranking(1, "1 > 2 > 3 > 4"))
@@ -414,9 +423,7 @@ async def main():
     assert all(str(10**19 + index) in "\n".join(submitter_messages) for index in range(25))
 
     # modal is prefilled with the previous ballot on re-vote
-    i = fake_interaction(1)
-    await B.VoteButton(e.id).callback(i)
-    print("prefill:", i.response.send_modal.call_args.args[0].field.default)
+    print("prefill:", (await open_ranking_form(1, e.id)).field.default)
 
     # "My ballot"
     i = fake_interaction(2)
@@ -507,18 +514,15 @@ async def main():
                 assert "Ballot saved" in last_text(i2), last_text(i2)
         else:
             for uid, r in [(1, "1>2>3"), (2, "2>3>1"), (3, "2>1>3")]:
-                i = fake_interaction(uid)
-                await B.VoteButton(x.id).callback(i)
-                m = i.response.send_modal.call_args.args[0]
+                m = await open_ranking_form(uid, x.id)
                 m.field._value = r
                 i2 = fake_interaction(uid)
                 await m.on_submit(i2)
-                assert "Ballot saved" in last_text(i2), last_text(i2)
+                saved = i2.response.edit_message.call_args.kwargs["content"]
+                assert "Ballot saved" in saved, saved
         # strict-only rules reject ties
         if kind == "ranking":
-            i = fake_interaction(9)
-            await B.VoteButton(x.id).callback(i)
-            m = i.response.send_modal.call_args.args[0]
+            m = await open_ranking_form(9, x.id)
             m.field._value = "1 = 2 > 3"
             i2 = fake_interaction(9)
             await m.on_submit(i2)

@@ -33,7 +33,9 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 
 `/election learn` explains each method in Discord.
 
-**Ranking syntax.** `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
+**Ranking.** **Vote** opens a private menu where you pick the options one at a time, best first. **Tie with the previous one** ties your last choice with the one before, **Undo** and **Start over** take choices back, and nothing is saved until you press **Save**. Options you don't rank count as explained below. You can also press **Type it instead** and write the ranking.
+
+**Ranking syntax.** In that form, `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
 
 **Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when the poll closes and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable, and it is published with the ballots, so anyone can check the tie-break. The results say when such a tie-break decided the winner. In Ranked Pairs, it is duels that are put in order: equally strong duels are taken in the order of their winner, the option favoured by the tie-break first. Duels with the same winner are taken in the reverse order of their loser. An exactly tied duel is included too, once in each direction.
 

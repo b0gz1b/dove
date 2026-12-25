@@ -676,6 +676,91 @@ def assume_left_out(ranking: list[list[str]]) -> list[list[str]]:
     return ranking[:-1] if len(ranking) > 1 and len(ranking[-1]) > 1 else ranking
 
 
+class RankingDraft:
+    """A ranking built one option at a time. Its `ballot` is what `parse_ranking` would give for
+    the same ranking typed, with the same `strict_only` and `listed_only`.
+
+    With `strict_only`, the last option left is added by itself: it can't go anywhere else.
+    """
+
+    def __init__(self, candidates: list[str], ranking: list[list[str]] | None = None,
+                 *, strict_only: bool = False, listed_only: bool = False):
+        self.candidates = list(candidates)
+        self.strict_only = strict_only
+        self.listed_only = listed_only
+        self.start_over()
+        for level in ranking or []:  # a saved ballot, replayed so that it can be undone
+            tie = False
+            for option in level:
+                if self.add(option):
+                    if tie:
+                        self.tie()
+                    tie = True
+        self.added_for_voter = None
+
+    def start_over(self) -> None:
+        self._tiers: list[list[str]] = []
+        self._history: list[list[list[str]]] = []
+        self.added_for_voter: str | None = None
+
+    @property
+    def ranking(self) -> list[list[str]]:
+        """What is ranked so far, best first."""
+        return in_poll_order("ranking", self._tiers, self.candidates)
+
+    @property
+    def missing(self) -> list[str]:
+        return left_out(self._tiers, self.candidates)
+
+    def add(self, option: str) -> bool:
+        """Rank an option below the others. Do nothing if it is already ranked."""
+        if option not in self.missing:
+            return False
+        self._remember()
+        self._tiers.append([option])
+        rest = self.missing
+        if self.strict_only and len(rest) == 1:
+            self._tiers.append(rest)
+            self.added_for_voter = rest[0]
+        return True
+
+    @property
+    def can_tie(self) -> bool:
+        """Tell whether the last option is below another one that it could be tied with."""
+        return not self.strict_only and len(self._tiers) > 1 and len(self._tiers[-1]) == 1
+
+    def tie(self) -> None:
+        """Tie the last option with the one before."""
+        if not self.can_tie:
+            return
+        self._remember()
+        self._tiers[-2:] = [self._tiers[-2] + self._tiers[-1]]
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._history)
+
+    def undo(self) -> None:
+        if self._history:
+            self._tiers = self._history.pop()
+            self.added_for_voter = None
+
+    def _remember(self) -> None:
+        self._history.append([list(level) for level in self._tiers])
+        self.added_for_voter = None
+
+    @property
+    def can_save(self) -> bool:
+        return bool(self._tiers) and not (self.strict_only and self.missing)
+
+    def ballot(self) -> list[list[str]]:
+        if not self.can_save:
+            raise ValueError("This ranking can't be saved yet.")
+        rest = self.missing
+        levels = self._tiers if self.listed_only or not rest else [*self._tiers, rest]
+        return in_poll_order("ranking", levels, self.candidates)
+
+
 def to_whalrus_ballot(kind: str, data: Any, candidates: list[str]):
     cset = set(candidates)
     if kind == "single":

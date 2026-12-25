@@ -19,6 +19,12 @@ from store import Store
 pytestmark = pytest.mark.integration
 
 
+async def _ranking_form(voter):
+    """Return the form behind "Type it instead" in the ranking menu that `voter` just opened."""
+    await voter.response.messages[-1][1]["view"].on_type(voter)
+    return voter.response.modals[-1]
+
+
 class _SmokeResponse:
     def __init__(self, client, channel):
         self.client = client
@@ -172,7 +178,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(kapproval_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(kapproval_election.ballots) == 3
@@ -226,7 +232,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(positional_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(positional_election.ballots) == 3
@@ -270,7 +276,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(irv_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(irv_election.ballots) == 4
@@ -786,7 +792,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(schulze_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(schulze_election.ballots) == 3

@@ -1323,9 +1323,16 @@ class CorrectView(_Menu):
     """
 
     def __init__(
-        self, e: Election, form: type, text: str, ballot_owner: str | None = None, menu=None
+        self,
+        e: Election,
+        form: type,
+        text: str,
+        ballot_owner: str | None = None,
+        menu=None,
+        opener: "RankingView | None" = None,
     ):
         super().__init__(e.guild_id)
+        self.opener = opener  # the clicking menu that the form was opened from
         self.election_id = e.id
         self.form = form
         self.text = text
@@ -1353,8 +1360,9 @@ class CorrectView(_Menu):
             refusal = _t(e.guild_id, "You no longer have this person's proxy.")
         if refusal:
             return await interaction.response.send_message(refusal, ephemeral=True)
+        opener = {} if self.opener is None else {"opener": self.opener}
         form = self.form(
-            e, None, self.ballot_owner, self.menu, text=self.text, correcting=self
+            e, None, self.ballot_owner, self.menu, text=self.text, correcting=self, **opener
         )
         self.opened.append(form)
         await interaction.response.send_modal(form)
@@ -1403,11 +1411,13 @@ class RankingModal(_Form):
         *,
         text: str | None = None,
         correcting: CorrectView | None = None,
+        opener: "RankingView | None" = None,
     ):
         name = _represented(ballot_owner, menu)
         super().__init__(
             title=_form_title(e, _t(e.guild_id, "Rank: {title}", title=e.title), name)
         )
+        self.opener = opener
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         self.menu = menu
@@ -1448,19 +1458,259 @@ class RankingModal(_Form):
                 error=error,
                 example=_example_ranking(e),
             )
-            view = CorrectView(e, type(self), typed, self.ballot_owner, self.menu)
+            view = CorrectView(e, type(self), typed, self.ballot_owner, self.menu, self.opener)
             # With full names, the example may not fit in a message.
             return await _answer_form(
                 interaction, self.correcting, text if len(text) <= 2000 else error[:2000], view
             )
         if await _save_ballot(interaction, e, ranking, self.ballot_owner):
             name = _represented(self.ballot_owner, self.menu)
-            await _answer_form(interaction, self.correcting, _form_saved_text(e, ranking, name))
+            if self.opener is None:
+                await _answer_form(
+                    interaction, self.correcting, _form_saved_text(e, ranking, name)
+                )
+            else:
+                # The clicking menu holds an older draft: the confirmation takes its place.
+                self.opener.close()
+                saved = _menu_saved_text(e, ranking, name)
+                if self.correcting is None:
+                    await interaction.response.edit_message(content=saved, view=None)
+                else:
+                    await _answer_form(
+                        interaction, self.correcting, _form_saved_text(e, ranking, name)
+                    )
+                    await self.opener.replace(saved)
             await _update_proxy_menu(self.ballot_owner, self.menu)
 
 
 def _example_ranking(e: Election) -> str:
     return describe_plain_ranking([[c] for c in e.candidates], e.candidates)
+
+
+def _menu_saved_text(e: Election, ballot, name: str | None) -> str:
+    """Confirm a ballot in the place of the menu that it was ranked in."""
+    ballot = _own_ballot(e, ballot)
+    if name is not None:
+        return _t(
+            e.guild_id,
+            "Ballot for {name} saved. {ballot}\nPress **Vote** again to change it.",
+            name=_md(name),
+            ballot=ballot,
+        )
+    return _t(
+        e.guild_id,
+        "Ballot saved. {ballot}\nVote again to add another ballot."
+        if e.dummy
+        else "Ballot saved. {ballot}\nPress **Vote** again to change it.",
+        ballot=ballot,
+    )
+
+
+class RankingView(_Menu):
+    """A ranking built by picking the options one at a time. Nothing is saved before **Save**."""
+
+    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+        super().__init__(e.guild_id)
+        self.election_id = e.id
+        self.ballot_owner = ballot_owner
+        self.menu = menu
+        self.had_ballot = bool(current)
+        self.busy = False  # saving, or saved: the draft must not change or be saved twice
+        spec = v.RULES[e.rule_key]
+        self.draft = v.RankingDraft(
+            e.candidates,
+            current,
+            strict_only=spec.strict_only,
+            listed_only=e.rules_version >= 1,
+        )
+        self.select = discord.ui.Select(placeholder=_t(e.guild_id, "Your next choice"), row=0)
+        self.select.callback = self.on_select
+
+        def button(label, callback, row, style=discord.ButtonStyle.secondary):
+            item = discord.ui.Button(label=label, style=style, row=row)
+            item.callback = callback
+            self.add_item(item)
+            return item
+
+        self.tie_button = None
+        if not spec.strict_only:
+            self.tie_button = button(
+                _t(e.guild_id, "Tie with the previous one"), self.on_tie, 1
+            )
+        self.undo_button = button(_t(e.guild_id, "Undo"), self.on_undo, 1)
+        self.start_over_button = button(_t(e.guild_id, "Start over"), self.on_start_over, 1)
+        self.save_button = button(
+            _t(e.guild_id, "Save"), self.on_save, 2, discord.ButtonStyle.success
+        )
+        self.type_button = button(_t(e.guild_id, "Type it instead"), self.on_type, 2)
+        self._refresh(e)
+
+    def content(self, e: Election) -> str:
+        text = self._content(e, _md)
+        if len(text) <= 1900:
+            return text
+        numbers = {c: str(i) for i, c in enumerate(e.candidates, 1)}
+        return self._content(e, numbers.__getitem__, by_number=True)
+
+    def _content(self, e: Election, shown, *, by_number: bool = False) -> str:
+        lines = []
+        name = _represented(self.ballot_owner, self.menu)
+        if name is not None:
+            lines.append(_t(e.guild_id, "Ballot for {name}", name=_md(name)))
+        lines.append(
+            _t(e.guild_id, "Rank the options from best to worst: pick them one at a time.")
+        )
+        ranked, place = [], 1
+        for level in self.draft.ranking:
+            # The backslash keeps Discord from renumbering the places after a tie.
+            ranked.append(f"{place}\\. " + " = ".join(f"**{shown(c)}**" for c in level))
+            place += len(level)
+        if not ranked:
+            lines.append(_t(e.guild_id, "*Nothing ranked yet.*"))
+        elif by_number:
+            lines.append(
+                _t(e.guild_id, "By option number: {ballot}", ballot="\n" + "\n".join(ranked))
+            )
+        else:
+            lines += ranked
+        if self.draft.added_for_voter is not None:
+            lines.append(
+                _t(
+                    e.guild_id,
+                    "**{option}** was added last, as the only option left.",
+                    option=shown(self.draft.added_for_voter),
+                )
+            )
+        missing = self.draft.missing
+        if missing and self.draft.strict_only:
+            lines.append(
+                _t(
+                    e.guild_id,
+                    "Still to rank: {count}. This method needs every option, without ties.",
+                    count=len(missing),
+                )
+            )
+        elif missing:
+            lines.append(
+                _t(
+                    e.guild_id,
+                    "Options you don't rank get no support from you."
+                    if e.rule_key == "bucklin_rounds" and e.rules_version >= 1
+                    else "Options you don't rank come last.",
+                )
+            )
+        lines.append(
+            _t(
+                e.guild_id,
+                "Nothing is saved until you press **Save**, which adds another ballot."
+                if e.dummy and self.ballot_owner is None
+                else "The saved ballot doesn't change until you press **Save**."
+                if self.had_ballot
+                else "Nothing is saved until you press **Save**.",
+            )
+        )
+        return "\n".join(lines)
+
+    def _refresh(self, e: Election):
+        """Show the draft in the menu and the buttons."""
+        missing = self.draft.missing
+        if not missing:  # Discord refuses a menu without options
+            self.remove_item(self.select)
+        else:
+            # Say which number is which when the text can only use numbers.
+            numbered = len(self._content(e, _md)) > 1900
+            self.select.options = [
+                discord.SelectOption(
+                    label=(f"{i + 1}. {c}" if numbered else c)[:100], value=str(i)
+                )
+                for i, c in enumerate(e.candidates)
+                if c in missing
+            ]
+            if self.select not in self.children:
+                self.add_item(self.select)
+        if self.tie_button is not None:
+            self.tie_button.disabled = not self.draft.can_tie
+        self.undo_button.disabled = not self.draft.can_undo
+        self.start_over_button.disabled = not self.draft.ranking
+        self.save_button.disabled = not self.draft.can_save
+
+    async def _change(self, interaction: discord.Interaction, change=lambda: None):
+        if self.busy:
+            return await interaction.response.defer()
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        change()
+        self._refresh(e)
+        await interaction.response.edit_message(content=self.content(e), view=self)
+
+    async def on_select(self, interaction: discord.Interaction):
+        option = self.draft.candidates[int(self.select.values[0])]
+        await self._change(interaction, lambda: self.draft.add(option))
+
+    async def on_tie(self, interaction: discord.Interaction):
+        await self._change(interaction, self.draft.tie)
+
+    async def on_undo(self, interaction: discord.Interaction):
+        await self._change(interaction, self.draft.undo)
+
+    async def on_start_over(self, interaction: discord.Interaction):
+        await self._change(interaction, self.draft.start_over)
+
+    async def on_save(self, interaction: discord.Interaction):
+        if self.busy or not self.draft.can_save:
+            return await self._change(interaction)
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        ballot = self.draft.ballot()
+        self.busy = True
+        saved = False
+        try:
+            saved = await _save_ballot(interaction, e, ballot, self.ballot_owner)
+        finally:
+            self.busy = saved
+        if saved:
+            self.stop()
+            name = _represented(self.ballot_owner, self.menu)
+            await interaction.response.edit_message(
+                content=_menu_saved_text(e, ballot, name), view=None
+            )
+            await _update_proxy_menu(self.ballot_owner, self.menu)
+
+    async def on_type(self, interaction: discord.Interaction):
+        if self.busy:
+            return await interaction.response.defer()
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        await interaction.response.send_modal(
+            RankingModal(
+                e, self.draft.ranking or None, self.ballot_owner, self.menu, opener=self
+            )
+        )
+
+    def close(self):
+        """Stop using the draft: a ballot was saved from the form."""
+        self.busy = True
+        self.stop()
+
+    async def replace(self, content: str):
+        if self.edit_message is None:
+            return
+        try:
+            await self.edit_message(content=content, view=None)
+        except DISCORD_ERRORS as exc:
+            log.info("Couldn't replace a ranking menu: %s", exc)
+
+    def expire(self) -> dict:
+        return {
+            "content": _t(
+                self.guild_id,
+                "This menu has expired: the ranking on it wasn't saved. Open it again to vote.",
+            ),
+            "view": None,
+        }
 
 
 class GradesModal(_Form):
@@ -2033,7 +2283,10 @@ class ProxyBallotView(_Menu):
         elif k == "grades":
             await interaction.response.send_modal(GradesModal(e, current, ballot_owner, self))
         else:
-            await interaction.response.send_modal(RankingModal(e, current, ballot_owner, self))
+            view = RankingView(e, current, ballot_owner, self).sent_by(interaction)
+            await interaction.response.send_message(
+                view.content(e), view=view, ephemeral=True
+            )
 
     async def previous_page(self, interaction: discord.Interaction):
         await self._show_page(interaction, self.page - 1)
@@ -2128,7 +2381,10 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
         elif k == "grades":
             await interaction.response.send_modal(GradesModal(e, current))
         else:
-            await interaction.response.send_modal(RankingModal(e, current))
+            view = RankingView(e, current).sent_by(interaction)
+            await interaction.response.send_message(
+                view.content(e), view=view, ephemeral=True
+            )
 
 
 class MyBallotButton(

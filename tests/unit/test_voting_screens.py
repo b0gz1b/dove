@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from test_election_features import _election, _interaction
-from test_proxy_ballots import HOLDER, KINDS, VOTER, _choose, _setup, _submit
+from test_proxy_ballots import (
+    HOLDER, KINDS, VOTER, _choose, _setup, _submit, _type_instead,
+)
 
 import bot
 import i18n
@@ -39,7 +41,11 @@ async def _choose_with_text(menu):
     if click.response.send_modal.called:
         return click.response.send_modal.call_args.args[0], None
     call = click.response.send_message.await_args
-    return call.kwargs["view"], call.args[0]
+    view, prompt = call.kwargs["view"], call.args[0]
+    if isinstance(view, bot.RankingView):
+        assert prompt.startswith(f"Ballot for {SHOWN_NAME}\n")
+        return await _type_instead(view), None
+    return view, prompt
 
 
 def _status(menu):
@@ -60,7 +66,7 @@ def test_proxy_screens_name_the_represented_voter(tmp_path, monkeypatch, kind):
         else:
             assert prompt.startswith(f"Ballot for {SHOWN_NAME}. Pick ")
         answer = await _submit(form, entry)
-        if isinstance(form, FORMS):
+        if isinstance(form, bot.GradesModal):
             reply = answer.response.send_message.await_args.args[0]
         else:
             reply = answer.response.edit_message.await_args.kwargs["content"]

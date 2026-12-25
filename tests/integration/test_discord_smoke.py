@@ -15,6 +15,12 @@ from store import Store
 pytestmark = pytest.mark.integration
 
 
+async def _ranking_form(voter):
+    """Return the form behind "Type it instead" in the ranking menu that `voter` just opened."""
+    await voter.response.messages[-1][1]["view"].on_type(voter)
+    return voter.response.modals[-1]
+
+
 class _SmokeResponse:
     def __init__(self, client, channel):
         self.client = client
@@ -397,7 +403,11 @@ async def _run_smoke(token, guild_id, database_path):
                     _SmokeInteraction(client, channel, guild_id, mode_voter_id)
                 )
             else:
-                modal = mode_voter.response.modals[-1]
+                modal = (
+                    mode_voter.response.modals[-1]
+                    if ballot_kind == "grades"
+                    else await _ranking_form(mode_voter)
+                )
                 assert prompt.lower() in modal.field.label.lower()
                 modal.field._value = (
                     "Red: 8\nGreen: 5\nBlue: 2" if ballot_kind == "grades" else "1 > 2 > 3"
@@ -471,7 +481,7 @@ async def _run_smoke(token, guild_id, database_path):
             voter_id = 55100 + index
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(two_round_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
             refresh = ballot_bot._refresh_tasks.pop(two_round_id, None)
