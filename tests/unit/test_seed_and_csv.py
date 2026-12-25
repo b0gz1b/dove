@@ -41,6 +41,23 @@ def _shown(e):
 # ---- seed
 
 
+def test_votes_cast_after_a_failed_closure_are_counted(store):
+    e = _create(store)
+    e.ballots["1"] = [["A"]]
+    services.close_election(e)
+    assert asyncio.run(bot.count_closed(e)).winners == ["A"]  # asked while the save waits
+    services.undo_close(e)
+    e.ballots |= {"2": [["B"]], "3": [["B"]]}
+    services.close_election(e)
+    assert asyncio.run(bot.count_closed(e)).winners == ["B"]
+
+
+def test_a_cancelled_poll_does_not_promise_its_seed(store):
+    e = _create(store)
+    e.status = "cancelled"
+    assert "SHA-256" not in _shown(e)
+
+
 @pytest.mark.parametrize("settings", [{}, {"manual_start": True}, {"open_submissions": True}])
 def test_fingerprint_is_shown_from_the_opening_and_matches_the_seed(store, settings):
     e = _create(store, **settings)
@@ -131,9 +148,9 @@ def test_csv_row_of_each_kind(kind, ballot, cells):
 
 @pytest.mark.parametrize("delimiter", [",", ";"])
 def test_csv_names_are_kept_and_never_run_as_formulas(delimiter):
-    names = ['Dune, "2"; é', "=1+1", "+1", "-1", "@SUM"]
+    names = ['Dune, "2"; é', "=1+1", "+1", "-1", "@SUM", "A;+1;x", "A, -1", "Mid-size"]
     assert _table("single", ["+1"], names, delimiter)[0] == [
-        "Ballot", 'Dune, "2"; é', "'=1+1", "'+1", "'-1", "'@SUM"]
+        "Ballot", 'Dune, "2"; é', "'=1+1", "'+1", "'-1", "'@SUM", "A;'+1;x", "A,' -1", "Mid-size"]
 
 
 def test_csv_voters_are_not_rounded():

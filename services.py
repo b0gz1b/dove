@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -992,8 +993,11 @@ def ballots_csv(data: dict, *, labels: tuple[str, str, str], delimiter: str = ",
 
 
 def _not_a_formula(name: str) -> str:
-    """Members choose the names of options: a spreadsheet must not run them."""
-    return "'" + name if name.startswith(("=", "+", "-", "@")) else name
+    """Members choose the names of options: a spreadsheet must not run them.
+
+    A spreadsheet may split names on another separator than the file's.
+    """
+    return re.sub(r"(^|[,;\t])(\s*[=+\-@])", r"\1'\2", name)
 
 
 def _ballot_cells(kind: str, ballot, options: list[str]) -> list:

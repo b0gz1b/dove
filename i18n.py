@@ -333,7 +333,7 @@ _FR = {
     " • Ties during the count: random draw at closing": " • Égalités pendant le dépouillement : tirage au sort à la clôture",
     " • Ties during the count: alphabetical order": " • Égalités pendant le dépouillement : ordre alphabétique",
     "Ties": "Égalités",
-    "Ties during the count are settled by a random draw made when the poll closes.": "Les égalités pendant le dépouillement sont départagées par un tirage au sort effectué à la clôture.",
+    "Ties during the count are settled by a random draw made when voting opens.": "Les égalités pendant le dépouillement sont départagées par un tirage au sort effectué à l'ouverture du vote.",
     "A ballot with several options tied first splits its vote equally between them.": "Un bulletin plaçant plusieurs options ex æquo en tête répartit sa voix à parts égales entre elles.",
     " Use `=` for ties. Options you leave out get no support from you.": " Utilisez `=` pour les ex æquo. Les options que vous omettez ne reçoivent aucun soutien de votre part.",
     "Options you leave out get no support from you.": "Les options que vous omettez ne reçoivent aucun soutien de votre part.",

@@ -279,7 +279,7 @@ def poll_embed(e: Election) -> discord.Embed:
             else " • Ties during the count: random draw at closing",
         )
         fingerprint = services.seed_fingerprint(e)
-        if fingerprint:
+        if fingerprint and e.status != "cancelled":  # never shown then
             value = _t(
                 e.guild_id,
                 "A random seed settles them. It was drawn when voting opened, and is shown when "
@@ -3776,8 +3776,8 @@ async def _count_once(e: Election, key: str, prepare, still_wanted=lambda: True)
     can't change while it reads the ballots. The result is shared between callers, so they must not change it.
     `still_wanted` is asked after waiting for other counts: if it says no, return None.
     """
-    # A closure that couldn't be saved is undone, and the next one draws another seed.
-    key = (e.tie_break_seed, key)
+    # A closure that couldn't be saved is undone, and people can vote before the next one.
+    key = (e.closed_at, e.tie_break_seed, key)
     async with _count_locks.setdefault(e.guild_id, asyncio.Lock()):
         if key not in e._counts:
             if not still_wanted():
@@ -5580,7 +5580,7 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
         )
     ties = []
     if v.breaks_ties_while_counting(spec.key):
-        ties.append("Ties during the count are settled by a random draw made when the poll closes.")
+        ties.append("Ties during the count are settled by a random draw made when voting opens.")
     if spec.key in ("irv", "two_round"):
         ties.append(
             "A ballot with several options tied first splits its vote equally between them."
