@@ -7,6 +7,7 @@ import secrets
 import time
 from datetime import datetime
 
+import dates
 import voting as v
 from store import Election, OptionSubmission, Store
 
@@ -80,8 +81,15 @@ def check_settings(
     start_at: str | None = None,
     manual_start: bool = False,
     reminder_minutes: int | None = None,
+    time_zone: str | None = None,
 ) -> float | None:
     """Refuse settings that don't fit together. Return the time at which voting is to open."""
+    if time_zone is not None:
+        dates.find_zone(time_zone)
+        if rule_key != "approval":
+            raise v.BallotError("Polls about dates use Approval voting.")
+        if open_submissions:
+            raise v.BallotError("A poll about dates can't collect options.")
     _check_reminder(reminder_minutes, duration_minutes)
     scheduled_start = _parse_start_at(start_at)
     if open_submissions and (scheduled_start is not None or manual_start):
@@ -105,6 +113,7 @@ def check_settings_before_options(
     start_at: str | None = None,
     manual_start: bool = False,
     reminder_minutes: int | None = None,
+    time_zone: str | None = None,
 ) -> None:
     """Refuse what can be refused before the options are typed.
 
@@ -113,7 +122,7 @@ def check_settings_before_options(
     check_settings(
         rule_key=rule_key, k=k, points=points, max_grade=max_grade,
         duration_minutes=duration_minutes, start_at=start_at, manual_start=manual_start,
-        reminder_minutes=reminder_minutes,
+        reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
     build_rule_options(v.RULES[rule_key], 25, k, points, max_grade or 10)
 
@@ -141,13 +150,15 @@ async def create_election(
     eligible_role_id: int | None = None,
     reminder_minutes: int | None = None,
     option_descriptions: dict[str, str] | None = None,
+    time_zone: str | None = None,
 ) -> Election:
     scheduled_start = check_settings(
         rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
         max_grade=max_grade, duration_minutes=duration_minutes, start_at=start_at,
-        manual_start=manual_start, reminder_minutes=reminder_minutes,
+        manual_start=manual_start, reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
     spec = v.RULES[rule_key]
+    date_options = {}
     if max_grade is None:
         max_grade = 10
 
@@ -165,7 +176,17 @@ async def create_election(
             "duration_minutes": duration_minutes,
         }
     else:
-        if option_lines is not None:
+        if time_zone is not None:
+            if candidates or option_lines is None:
+                raise v.BallotError(
+                    "With `time_zone`, leave `candidates` out and type one date per line."
+                )
+            zone = dates.find_zone(time_zone)
+            language = election_store.guild_setting(guild_id, "language", "en")
+            times = dates.parse_dates(option_lines, zone, language)
+            names = list(times)
+            date_options = {"zone": zone, "times": times}
+        elif option_lines is not None:
             names = v.parse_option_lines(option_lines)
         elif candidates:
             names = v.parse_candidates(candidates)
@@ -212,6 +233,7 @@ async def create_election(
         eligible_role_id=eligible_role_id,
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
+        date_options=date_options,
     )
 
 
@@ -284,6 +306,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
         "manual_start": election.status == "draft" and not collecting,
         "max_suggestions": election.max_suggestions,
         "eligible_role_id": election.eligible_role_id,
+        "time_zone": election.date_options.get("zone"),
         "reminder_minutes": reminder,
         "option_descriptions": {
             name: text for name, text in election.option_descriptions.items()
@@ -367,7 +390,8 @@ def _check_still_there(election: Election, name: str) -> None:
 
 
 # What a correction can change. Each is replaced, never changed in place, so that it can be undone.
-_NAMED = ("candidates", "option_descriptions", "option_submitters", "candidate_users", "options")
+_NAMED = ("candidates", "option_descriptions", "option_submitters", "candidate_users", "options",
+          "date_options")
 
 
 def _correction_undo(election: Election, submissions: list[OptionSubmission]):
@@ -391,12 +415,27 @@ def _approved_suggestions(election: Election, name: str) -> list[OptionSubmissio
     ]
 
 
-def rename_option(election: Election, name: str, new: str):
+def _move_date(election: Election, name: str, new: str | None, timestamp: int = 0) -> None:
+    """Keep the date of an option under its new name, or forget it."""
+    times = dict(election.date_options.get("times", {}))
+    times.pop(name, None)
+    if new is not None:
+        times[new] = timestamp
+    election.date_options = election.date_options | {"times": times}
+
+
+def rename_option(election: Election, name: str, new: str, language: str = "en"):
     """Rename an option before voting opens. Everything kept under its name follows.
 
     Return a function that undoes it, and the suggestions whose message must be updated.
     """
     _check_still_there(election, name)
+    timestamp = None
+    if election.date_options:  # the new name must be a date too
+        new, timestamp = dates.parse_date(new, election.date_options["zone"], language)
+        times = election.date_options.get("times", {})
+        if any(times.get(option) == timestamp for option in election.candidates if option != name):
+            raise v.BallotError("That option is already in the poll or waiting for approval.")
     new = v.parse_candidate_name(new)
     key = v.name_key(new)
     others = [option for option in election.candidates if option != name]
@@ -412,6 +451,8 @@ def rename_option(election: Election, name: str, new: str):
         })
     for submission in submissions:
         submission.name = new
+    if timestamp is not None:
+        _move_date(election, name, new, timestamp)
     return undo, submissions
 
 
@@ -447,6 +488,8 @@ def remove_option(election: Election, name: str, manager_id: str):
     for submission in submissions:
         submission.review_status = "rejected"
         submission.reviewed_by = manager_id
+    if election.date_options:
+        _move_date(election, name, None)
     return undo, submissions
 
 
