@@ -19,6 +19,7 @@ import secrets
 import signal
 import sys
 import time
+import traceback
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
@@ -988,9 +989,94 @@ def describe_ballot(e: Election, data) -> str:
     return ranking
 
 
-class PickOneView(discord.ui.View):
-    def __init__(self, e: Election, ballot_owner: str | None = None):
+async def _report_failure(interaction: discord.Interaction, error: Exception, where: str):
+    """Tell someone that their command, click or form failed.
+
+    What they typed can be a ballot, and error messages can repeat it: log neither.
+    """
+    detail = f" {error}" if isinstance(error, discord.HTTPException) else ""
+    log.error(
+        "%s failed: %s%s\n%s",
+        where,
+        type(error).__name__,
+        detail,
+        "".join(traceback.format_tb(error.__traceback__)),
+    )
+    text = _t(interaction.guild_id, "Something went wrong. Please try again.")
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(text, ephemeral=True)
+        else:
+            await interaction.response.send_message(text, ephemeral=True)
+    except DISCORD_ERRORS as exc:
+        log.warning("Couldn't tell someone about a failure: %s", exc)
+
+
+def _explain_failures(callback):
+    """For the callbacks of persistent buttons: discord.py only logs their errors."""
+
+    @functools.wraps(callback)
+    async def wrapper(self, interaction: discord.Interaction):
+        try:
+            await callback(self, interaction)
+        except Exception as error:
+            await _report_failure(interaction, error, type(self).__name__)
+
+    return wrapper
+
+
+class _Menu(discord.ui.View):
+    """A private menu. It explains its failures, and is disabled once it expires.
+
+    Call `stop` when the menu is replaced or removed, or it would come back when it expires.
+    """
+
+    def __init__(self, guild_id: int | None):
         super().__init__(timeout=300)
+        self.guild_id = guild_id
+        self.edit_message = None
+
+    def sent_by(self, interaction: discord.Interaction):
+        """Remember how to edit the message that carries this menu."""
+        self.edit_message = interaction.edit_original_response
+        return self
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.message is not None:
+            # Discord accepts edits for 15 minutes after a click: use the latest one.
+            self.edit_message = functools.partial(
+                interaction.followup.edit_message, interaction.message.id
+            )
+        return True
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item):
+        await _report_failure(interaction, error, type(self).__name__)
+
+    def expire(self) -> dict:
+        """Disable the menu. Return what to change in its message."""
+        for item in self.children:
+            item.disabled = True
+            if hasattr(item, "placeholder"):
+                item.placeholder = _t(self.guild_id, "This menu has expired. Open it again.")
+        return {"view": self}
+
+    async def on_timeout(self):
+        if self.edit_message is None:
+            return
+        try:
+            await self.edit_message(**self.expire())
+        except DISCORD_ERRORS as exc:
+            log.info("Couldn't disable an expired menu: %s", exc)
+
+
+class _Form(discord.ui.Modal):
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        await _report_failure(interaction, error, type(self).__name__)
+
+
+class PickOneView(_Menu):
+    def __init__(self, e: Election, ballot_owner: str | None = None):
+        super().__init__(e.guild_id)
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         placeholder = _t(
@@ -1023,11 +1109,12 @@ class PickOneView(discord.ui.View):
                 ),
                 view=None,
             )
+            self.stop()
 
 
-class ApprovalView(discord.ui.View):
+class ApprovalView(_Menu):
     def __init__(self, e: Election, current: list[str] | None, ballot_owner: str | None = None):
-        super().__init__(timeout=300)
+        super().__init__(e.guild_id)
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         current = current or []
@@ -1055,11 +1142,12 @@ class ApprovalView(discord.ui.View):
                     "Ballot saved. {ballot}\nUse the menu again to change it.",
                     ballot=describe_ballot(e, data),
                 ),
-                view=ApprovalView(e, data, self.ballot_owner),
+                view=ApprovalView(e, data, self.ballot_owner).sent_by(interaction),
             )
+            self.stop()
 
 
-class RankingModal(discord.ui.Modal):
+class RankingModal(_Form):
     def __init__(self, e: Election, current, ballot_owner: str | None = None):
         super().__init__(title=_t(e.guild_id, "Rank: {title}", title=e.title)[:45])
         self.election_id = e.id
@@ -1109,7 +1197,7 @@ def _example_ranking(e: Election) -> str:
     return describe_plain_ranking([[c] for c in e.candidates], e.candidates)
 
 
-class GradesModal(discord.ui.Modal):
+class GradesModal(_Form):
     def __init__(self, e: Election, current, ballot_owner: str | None = None):
         mg = e.options.get("max_grade", 10)
         super().__init__(title=_t(e.guild_id, "Grade: {title}", title=e.title)[:45])
@@ -1299,11 +1387,11 @@ async def _change_proxy(
     e: Election,
     holder: discord.User | discord.Member | None,
     *,
-    edit: bool = False,
+    menu: _Menu | None = None,
 ):
     """Give the user's proxy to `holder`, or revoke it if None, then tell the holders.
 
-    With `edit`, the answer replaces the private message the user clicked on.
+    With `menu`, the answer replaces the private menu the user clicked on.
     """
     giver_id = str(interaction.user.id)
     if holder is not None and not _is_eligible(interaction, e):
@@ -1339,7 +1427,8 @@ async def _change_proxy(
         )
     await store.save(e)
     schedule_refresh(interaction.client, e)  # a ballot already cast by proxy no longer counts
-    if edit:
+    if menu is not None:
+        menu.stop()
         await interaction.response.defer()
     else:
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -1394,7 +1483,7 @@ async def _change_proxy(
                 )
             )
     content, no_ping = "\n".join(lines), discord.AllowedMentions.none()
-    if edit:
+    if menu is not None:
         await interaction.edit_original_response(
             content=content, view=None, allowed_mentions=no_ping
         )
@@ -1474,11 +1563,11 @@ async def _notify_proxy_holders(client: discord.Client, e: Election):
                 await _send_dm(client, e, giver, warning)
 
 
-class ProxyView(discord.ui.View):
+class ProxyView(_Menu):
     """Private menu to give a proxy, or to change or revoke the current one."""
 
     def __init__(self, e: Election, holder_id: str | None, can_give: bool = True):
-        super().__init__(timeout=300)
+        super().__init__(e.guild_id)
         self.election_id = e.id
         if can_give:
             self.select = discord.ui.UserSelect(placeholder=_t(e.guild_id, "Choose a member"))
@@ -1494,16 +1583,16 @@ class ProxyView(discord.ui.View):
     async def on_select(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
         if e is not None:
-            await _change_proxy(interaction, e, self.select.values[0], edit=True)
+            await _change_proxy(interaction, e, self.select.values[0], menu=self)
 
     async def on_revoke(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
         if e is not None:
-            await _change_proxy(interaction, e, None, edit=True)
+            await _change_proxy(interaction, e, None, menu=self)
 
 
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
-class ProxyBallotView(discord.ui.View):
+class ProxyBallotView(_Menu):
     PAGE_SIZE = 24
 
     def __init__(
@@ -1512,9 +1601,8 @@ class ProxyBallotView(discord.ui.View):
         givers: list[str],
         include_own: bool = True,
     ):
-        super().__init__(timeout=300)
+        super().__init__(e.guild_id)
         self.election_id = e.id
-        self.guild_id = e.guild_id
         self.givers = givers
         self.include_own = include_own
         self.giver_labels: dict[str, str] = {}
@@ -1599,13 +1687,13 @@ class ProxyBallotView(discord.ui.View):
         if k in ("single", "veto"):
             await interaction.response.send_message(
                 _t(e.guild_id, "Pick one:"),
-                view=PickOneView(e, ballot_owner),
+                view=PickOneView(e, ballot_owner).sent_by(interaction),
                 ephemeral=True,
             )
         elif k == "approval":
             await interaction.response.send_message(
                 _t(e.guild_id, "Pick every option you approve of:"),
-                view=ApprovalView(e, current, ballot_owner),
+                view=ApprovalView(e, current, ballot_owner).sent_by(interaction),
                 ephemeral=True,
             )
         elif k == "grades":
@@ -1645,6 +1733,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         e = store.get(self.election_id, interaction.guild_id)
         if not e:
@@ -1668,7 +1757,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
             include_own = user_id not in e.procurations and _is_eligible(interaction, e)
             view = ProxyBallotView(e, givers, include_own=include_own)
             await view.load_names(interaction.guild)
-            await interaction.followup.send(
+            message = await interaction.followup.send(
                 _t(e.guild_id, "Choose a ballot to cast")
                 + "\n"
                 + _t(
@@ -1679,6 +1768,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
                 view=view,
                 ephemeral=True,
             )
+            view.edit_message = message.edit
             return
         if not _is_eligible(interaction, e):
             return await interaction.response.send_message(
@@ -1692,7 +1782,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
             current = current[-1] if current else None
         k = e.ballot_kind
         if k in ("single", "veto"):
-            view = PickOneView(e)
+            view = PickOneView(e).sent_by(interaction)
             msg = (
                 _t(e.guild_id, "Pick one:")
                 if current is None
@@ -1706,7 +1796,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
         elif k == "approval":
             await interaction.response.send_message(
                 _t(e.guild_id, "Pick every option you approve of:"),
-                view=ApprovalView(e, current),
+                view=ApprovalView(e, current).sent_by(interaction),
                 ephemeral=True,
             )
         elif k == "grades":
@@ -1733,6 +1823,7 @@ class MyBallotButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         e = store.get(self.election_id, interaction.guild_id)
         if not e:
@@ -1771,6 +1862,7 @@ class ProxyButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         e = store.get(self.election_id, interaction.guild_id)
         if not e:
@@ -1808,7 +1900,7 @@ class ProxyButton(
                 "this poll.",
                 holder=f"<@{holder_id}>",
             ),
-            view=ProxyView(e, holder_id, can_give),
+            view=ProxyView(e, holder_id, can_give).sent_by(interaction),
             ephemeral=True,
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -1836,6 +1928,7 @@ class DeclineProxyButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["election_id"]), match["giver_id"])
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.defer()
         e = store.get(self.election_id)
@@ -1850,7 +1943,7 @@ class DeclineProxyButton(
         await interaction.followup.send(text, allowed_mentions=discord.AllowedMentions.none())
 
 
-class SuggestModal(discord.ui.Modal):
+class SuggestModal(_Form):
     def __init__(self, e: Election):
         super().__init__(title=_t(e.guild_id, "Suggest an option"))
         self.election_id = e.id
@@ -1891,6 +1984,7 @@ class SuggestButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         e = store.get(self.election_id, interaction.guild_id)
         if not e or e.status not in ("submitting", "nominating"):
@@ -1918,6 +2012,7 @@ class CloseButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         e = store.get(self.election_id, interaction.guild_id)
         if not e or not e.is_open:
@@ -1957,6 +2052,7 @@ class AcceptOptionButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["election_id"]), int(match["submission_id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         await _review_option(interaction, self.election_id, self.submission_id, accept=True)
 
@@ -1982,6 +2078,7 @@ class RejectOptionButton(
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["election_id"]), int(match["submission_id"]))
 
+    @_explain_failures
     async def callback(self, interaction: discord.Interaction):
         await _review_option(interaction, self.election_id, self.submission_id, accept=False)
 
@@ -3234,14 +3331,14 @@ async def _send_reminder(bot: commands.Bot, e: Election):
         log.warning("Couldn't send the reminder of election %s: %s", e.id, exc)
 
 
-class ConfirmView(discord.ui.View):
+class ConfirmView(_Menu):
     """Ask before doing something that can't be undone.
 
     `action` must check the person's rights again: they can change before the click.
     """
 
     def __init__(self, guild_id: int, label: str, action):
-        super().__init__(timeout=300)
+        super().__init__(guild_id)
         self.action = action
         button = discord.ui.Button(label=label, style=discord.ButtonStyle.danger)
         button.callback = self.on_confirm
@@ -3254,7 +3351,16 @@ class ConfirmView(discord.ui.View):
             text = await self.action(interaction)
         except v.BallotError as err:
             text = i18n.ballot_error(err, i18n.language_for(store, interaction.guild_id))
+        except Exception as error:
+            await _report_failure(interaction, error, "A confirmation")
+            return await interaction.edit_original_response(view=None)
         await interaction.edit_original_response(content=text, view=None)
+
+    def expire(self) -> dict:
+        return {
+            "content": _t(self.guild_id, "This confirmation has expired. Nothing was changed."),
+            "view": None,
+        }
 
 
 async def _delete_proposal_messages(bot: commands.Bot, e: Election):
@@ -3326,7 +3432,7 @@ async def cancel(interaction: discord.Interaction, election_id: int):
             "Cancel **{title}**? Voting stops and no results are published. This can't be undone.",
             title=_md(e.title),
         ),
-        view=ConfirmView(e.guild_id, _t(e.guild_id, "Cancel the poll"), action),
+        view=ConfirmView(e.guild_id, _t(e.guild_id, "Cancel the poll"), action).sent_by(interaction),
         ephemeral=True,
     )
 
@@ -3363,7 +3469,7 @@ async def delete(interaction: discord.Interaction, election_id: int):
             "This can't be undone.",
             title=_md(e.title),
         ),
-        view=ConfirmView(e.guild_id, _t(e.guild_id, "Delete the poll"), action),
+        view=ConfirmView(e.guild_id, _t(e.guild_id, "Delete the poll"), action).sent_by(interaction),
         ephemeral=True,
     )
 
@@ -3977,7 +4083,7 @@ async def set_retention(
             days=days,
             count=len(services.expired_elections(store, time.time(), {guild_id: days})),
         ),
-        view=ConfirmView(guild_id, _t(guild_id, "Delete old polls"), action),
+        view=ConfirmView(guild_id, _t(guild_id, "Delete old polls"), action).sent_by(interaction),
         ephemeral=True,
     )
 
@@ -4027,7 +4133,7 @@ async def privacy_erase(interaction: discord.Interaction):
             "created. Polls that aren't finished and messages already posted are not affected. "
             "This can't be undone.",
         ),
-        view=ConfirmView(guild_id, _t(guild_id, "Erase my data"), action),
+        view=ConfirmView(guild_id, _t(guild_id, "Erase my data"), action).sent_by(interaction),
         ephemeral=True,
     )
 
@@ -4039,12 +4145,9 @@ bot.tree.add_command(election)
 
 @bot.tree.error
 async def on_tree_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    log.exception("command error", exc_info=error)
-    msg = _t(interaction.guild_id, "Something went wrong. Please try again.")
-    if interaction.response.is_done():
-        await interaction.followup.send(msg, ephemeral=True)
-    else:
-        await interaction.response.send_message(msg, ephemeral=True)
+    cause = error.__cause__ if isinstance(error, app_commands.CommandInvokeError) else error
+    command = interaction.command.qualified_name if interaction.command else "unknown"
+    await _report_failure(interaction, cause or error, f"/{command}")
 
 
 def main():

@@ -206,6 +206,8 @@ _FR = {
     "any number of approvals": "approbations sans limite de nombre",
     "grades": "notes",
     "Something went wrong. Please try again.": "Un problème est survenu. Veuillez réessayer.",
+    "This menu has expired. Open it again.": "Ce menu a expiré. Ouvrez-le de nouveau.",
+    "This confirmation has expired. Nothing was changed.": "Cette confirmation a expiré. Rien n'a été modifié.",
     "The ballot couldn't be saved, so nothing changed. Please try again.": "Le bulletin n'a pas pu être enregistré, donc rien n'a changé. Veuillez réessayer.",
     "Voting couldn't be opened, so nothing changed. Please try again.": "Le vote n'a pas pu être ouvert, donc rien n'a changé. Veuillez réessayer.",
     "The poll couldn't be cancelled, so nothing changed. Please try again.": "Le sondage n'a pas pu être annulé, donc rien n'a changé. Veuillez réessayer.",
