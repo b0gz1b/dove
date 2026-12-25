@@ -1168,11 +1168,12 @@ def parse_candidates(text: str, minimum: int = 2) -> list[str]:
     return _unique_names(names, lambda name: _parse_setting_name(name, form_hint=minimum > 0))
 
 
-def parse_option_lines(text: str) -> list[str]:
+def parse_option_lines(text: str, *, minimum: int = 2) -> list[str]:
     """Read options typed one per line, where commas, semicolons and colons are allowed."""
     names = [line.strip() for line in text.splitlines() if line.strip()]
-    if not 2 <= len(names) <= 25:
-        raise BallotError("Give between 2 and 25 options, one per line.")
+    if not minimum <= len(names) <= 25:
+        raise BallotError("Give between 2 and 25 options, one per line." if minimum
+                          else "Give at most 25 options, one per line.")
     return _unique_names(names, parse_candidate_name)
 
 

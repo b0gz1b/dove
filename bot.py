@@ -3371,11 +3371,19 @@ def _refusal_text(guild_id: int | None, error: v.BallotError) -> str:
     return i18n.ballot_error(error, i18n.language_for(store, guild_id))
 
 
-def _settings_refusal(interaction: discord.Interaction, poll: dict) -> str | None:
+def _settings_refusal(
+    interaction: discord.Interaction, poll: dict, *, copy: bool = False
+) -> str | None:
     """Explain what is wrong with the settings of a poll whose options aren't typed yet."""
     role_id = poll["eligible_role_id"]
     # The role can be deleted while the options are being typed.
     if role_id is not None and interaction.guild.get_role(role_id) is None:
+        if copy:
+            return _t(
+                interaction.guild_id,
+                "Only one role could vote in this poll, and it no longer exists. So that the new "
+                "poll isn't open to everyone, create it with `/election create`.",
+            )
         return _t(
             interaction.guild_id,
             "The role chosen for this poll no longer exists. Use `/election create` again.",
@@ -3392,31 +3400,49 @@ def _settings_refusal(interaction: discord.Interaction, poll: dict) -> str | Non
 
 
 class OptionsForm(_Form):
-    """Options typed one per line. `submit` receives the interaction and the text."""
+    """Options typed one per line. `submit` receives the interaction and the text.
 
-    def __init__(self, guild_id: int | None, submit, text: str = ""):
-        super().__init__(title=_t(guild_id, "New poll")[:45])
+    With a `title`, the form also asks for one, and `submit` receives it as `title`.
+    """
+
+    def __init__(
+        self, guild_id: int | None, submit, text: str = "", *, title: str | None = None,
+        required: bool = True,
+    ):
+        super().__init__(
+            title=_t(guild_id, "New poll" if title is None else "Copy this poll")[:45]
+        )
         self.submit = submit
+        self.title_field = None
+        if title is not None:
+            self.title_field = discord.ui.TextInput(
+                label=_t(guild_id, "Title")[:45], default=title[:150], max_length=150
+            )
+            self.add_item(self.title_field)
         self.field = discord.ui.TextInput(
             label=_t(guild_id, "Options, one per line")[:45],
             style=discord.TextStyle.paragraph,
-            default=text,
-            required=True,
+            default=text[:4000],
+            required=required,
             max_length=4000,
         )
         self.add_item(self.field)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await self.submit(interaction, self.field.value)
+        if self.title_field is None:
+            await self.submit(interaction, self.field.value)
+        else:
+            await self.submit(interaction, self.field.value, title=self.title_field.value)
 
 
 class RetryOptionsView(_Menu):
     """Reopen a refused form with what was typed."""
 
-    def __init__(self, guild_id: int | None, submit, text: str):
+    def __init__(self, guild_id: int | None, submit, text: str, **form):
         super().__init__(guild_id)
         self.submit = submit
         self.text = text
+        self.form = form  # the other arguments of `OptionsForm`
         button = discord.ui.Button(
             label=_t(guild_id, "Edit the options"), style=discord.ButtonStyle.primary
         )
@@ -3425,11 +3451,11 @@ class RetryOptionsView(_Menu):
 
     async def on_edit(self, interaction: discord.Interaction):
         await interaction.response.send_modal(
-            OptionsForm(self.guild_id, self.on_resubmit, self.text)
+            OptionsForm(self.guild_id, self.on_resubmit, self.text, **self.form)
         )
 
-    async def on_resubmit(self, interaction: discord.Interaction, text: str):
-        await self.submit(interaction, text)
+    async def on_resubmit(self, interaction: discord.Interaction, text: str, **values):
+        await self.submit(interaction, text, **values)
         # The answer has its own button if the options were refused again.
         self.stop()
         if self.edit_message is not None:
@@ -3439,9 +3465,25 @@ class RetryOptionsView(_Menu):
                 log.info("Couldn't remove the button of a refused form: %s", exc)
 
 
-async def _submit_options(interaction: discord.Interaction, text: str, *, poll: dict):
-    """Create the poll described by `poll` with the options typed in a form."""
-    refusal = _settings_refusal(interaction, poll)
+async def _submit_options(
+    interaction: discord.Interaction,
+    text: str,
+    *,
+    poll: dict,
+    title: str | None = None,
+    missing: list[str] | None = None,
+):
+    """Create the poll described by `poll` with the options typed in a form.
+
+    A copy of a poll has a `title` field, and `missing` lists what couldn't be copied.
+    """
+    copy = missing is not None
+    if title is not None:
+        poll = poll | {"title": title.strip() or poll["title"]}
+    # The person's permissions can have changed since the form was opened.
+    refusal = (copy and _create_refusal(interaction)) or _settings_refusal(
+        interaction, poll, copy=copy
+    )
     if refusal:
         # The command has to be used again: give back what was typed.
         reply = f"{refusal}\n```\n{text}\n```"
@@ -3454,12 +3496,55 @@ async def _submit_options(interaction: discord.Interaction, text: str, *, poll: 
         )
     refusal = await _create_poll(interaction, option_lines=text, **poll)
     if refusal:
+        form = {}
+        if copy:
+            form = {"title": poll["title"], "required": not poll["open_submissions"]}
         view = RetryOptionsView(
-            interaction.guild_id, functools.partial(_submit_options, poll=poll), text
+            interaction.guild_id,
+            functools.partial(_submit_options, poll=poll, missing=missing),
+            text,
+            **form,
         )
         await interaction.response.send_message(
             refusal, view=view.sent_by(interaction), ephemeral=True
         )
+    elif missing:
+        await interaction.followup.send(
+            "\n".join(_not_copied_text(interaction.guild_id, what) for what in missing),
+            ephemeral=True,
+        )
+
+
+def _not_copied_text(guild_id: int | None, what: str) -> str:
+    if what == "suggestions":
+        return _t(guild_id, "Not copied: the options that members suggested.")
+    if what == "duration":
+        return _t(
+            guild_id,
+            "Not copied: the duration, which the old poll didn't keep. Set it with "
+            "`/election edit` if needed.",
+        )
+    if what == "reminder":
+        return _t(guild_id, "Not copied: the reminder, which needs a longer duration.")
+    return _t(guild_id, "Not copied: the start time, so voting is already open.")
+
+
+def _create_refusal(interaction: discord.Interaction) -> str | None:
+    """Say why the person may not use `/election create` here, as far as the bot can know.
+
+    Discord doesn't tell bots which commands a server's Integrations settings let someone use.
+    """
+    permissions = interaction.permissions
+    channel = interaction.channel
+    if isinstance(channel, discord.Thread):
+        can_write = permissions.send_messages_in_threads and (
+            not channel.locked or permissions.manage_threads
+        )
+    else:
+        can_write = permissions.send_messages
+    if permissions.use_application_commands and can_write:
+        return None
+    return _t(interaction.guild_id, "You can't create polls in this channel.")
 
 
 async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
@@ -3518,6 +3603,32 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
             ),
             ephemeral=True,
         )
+
+
+@bot.tree.context_menu(name="Copy this poll")
+@app_commands.guild_only()
+async def copy_poll(interaction: discord.Interaction, message: discord.Message):
+    guild_id = interaction.guild_id
+    e = next((e for e in store.in_guild(guild_id) if e.message_id == message.id), None)
+    # The same answer for a poll the person can't see, so as not to reveal it.
+    if e is None or not await _can_see(interaction, e):
+        return await interaction.response.send_message(
+            _t(guild_id, "This isn't a poll. Use this on the message where DOVE posted a poll."),
+            ephemeral=True,
+        )
+    poll, names, missing = services.copy_poll(e)
+    refusal = _create_refusal(interaction) or _settings_refusal(interaction, poll, copy=True)
+    if refusal:
+        return await interaction.response.send_message(refusal, ephemeral=True)
+    await interaction.response.send_modal(
+        OptionsForm(
+            guild_id,
+            functools.partial(_submit_options, poll=poll, missing=missing),
+            "\n".join(names),
+            title=poll["title"],
+            required=not poll["open_submissions"],
+        )
+    )
 
 
 def _match_choices(choices: list[tuple[str, int]], current) -> list[app_commands.Choice[int]]:

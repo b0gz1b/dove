@@ -153,7 +153,7 @@ def test_create_election_can_be_created_without_starting(tmp_path):
     services.start_election(election, now=1_000)
     assert election.status == "open"
     assert election.closes_at == 2_800
-    assert election.options == {}
+    assert election.options == {"planned_duration": 30}
 
 
 def test_create_election_can_schedule_start_and_start_manually(tmp_path):
@@ -181,7 +181,7 @@ def test_create_election_can_schedule_start_and_start_manually(tmp_path):
     assert election.status == "open"
     assert election.starts_at is None
     assert election.closes_at == 1893555245
-    assert election.options == {}
+    assert election.options == {"planned_duration": 30}
 
 
 @pytest.mark.parametrize(

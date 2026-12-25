@@ -141,6 +141,7 @@ async def _run_smoke(token, guild_id, database_path):
         commands_by_name = {command.name: command for command in registered}
         assert "election" in commands_by_name
         assert "settings" in commands_by_name
+        assert commands_by_name["Copy this poll"].type is discord.AppCommandType.message
         election_commands = {option.name for option in commands_by_name["election"].options}
         assert election_commands == {
             command.name for command in ballot_bot.election.commands

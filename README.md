@@ -43,6 +43,8 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 
 Create a poll with `/election create`: give a title and a method, then type 2 to 25 options, one per line, in the form that opens. You can also list them in `candidates`, separated by commas. In the form and in suggestions, names can contain commas, semicolons and colons, such as `Dune: Part Two`, but not `>`, `=` or `~`; `candidates` refuses all of these. When a name contains a comma or a semicolon, voters type one grade per line. With `open_submissions`, you can start with one option or none. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
 
+To run a similar poll again, open the menu of a poll's message and choose **Apps > Copy this poll**. A form proposes its title and options, and submitting it creates a poll in the same channel with the same method and settings: `k`, `points`, `max_grade`, duration, reminder, who can vote, whether ballots can be published with names, test poll, collecting options and its limit of suggestions, and draft. Descriptions of options kept under the same name are copied. Ballots, proxies, suggestions, options suggested by members, names and the start time are not, and the new poll uses the current rules. Polls created by earlier versions may not have kept their duration: you are told when something couldn't be copied. It works on finished polls, for anyone who can see the poll and write in the channel.
+
 Optional settings of `/election create`:
 
 | Setting | Effect |

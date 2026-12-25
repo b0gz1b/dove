@@ -140,6 +140,7 @@ async def create_election(
     max_suggestions: int | None = None,
     eligible_role_id: int | None = None,
     reminder_minutes: int | None = None,
+    option_descriptions: dict[str, str] | None = None,
 ) -> Election:
     scheduled_start = check_settings(
         rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
@@ -152,7 +153,10 @@ async def create_election(
 
     if open_submissions:
         # Members add more options; `start_election` checks the final number.
-        names = v.parse_candidates(candidates, minimum=0) if candidates else []
+        if option_lines is not None:
+            names = v.parse_option_lines(option_lines, minimum=0)
+        else:
+            names = v.parse_candidates(candidates, minimum=0) if candidates else []
         build_rule_options(spec, 25, k, points, max_grade)
         options = {
             "pending_k": k,
@@ -172,6 +176,8 @@ async def create_election(
         if manual_start or scheduled_start is not None:
             options["duration_minutes"] = duration_minutes
 
+    descriptions = {v.name_key(name): text for name, text in (option_descriptions or {}).items()}
+
     return await election_store.create(
         guild_id=guild_id,
         channel_id=channel_id,
@@ -181,6 +187,9 @@ async def create_election(
         ballot_kind=spec.ballot,
         candidates=names,
         options=options,
+        option_descriptions={
+            name: descriptions[v.name_key(name)] for name in names if v.name_key(name) in descriptions
+        },
         public_ballots=public_ballots,
         dummy=dummy,
         status=(
@@ -204,6 +213,84 @@ async def create_election(
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
     )
+
+
+def _planned_duration(election: Election) -> tuple[int | None, bool]:
+    """Return the minutes voting was set to last, and whether that is unknown."""
+    duration = election.options.get("duration_minutes") or election.options.get("planned_duration")
+    if duration or not election.closes_at:
+        return duration, False
+    # A poll that opened when it was created, and whose closing time hasn't been changed, shows
+    # it exactly. Others keep it when voting opens, except those opened by older versions.
+    minutes = (election.closes_at - election.created_at) / 60
+    if 1 <= round(minutes) <= 60 * 24 * 30 and abs(minutes - round(minutes)) * 60 < 0.01:
+        return round(minutes), False
+    return None, True
+
+
+def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
+    """Read what a new poll takes from this one.
+
+    Return the settings for `create_election`, the options to propose, and what can't be copied
+    among "duration", "reminder", "start_time" and "suggestions". Ballots, proxies, suggestions,
+    names and the start time are never copied, and the new poll uses the current rules.
+    """
+    spec = v.RULES[election.rule_key]
+    saved = election.options
+    approved = [s.name for s in election.option_submissions if s.review_status == "approved"]
+    suggested = set(map(v.name_key, (
+        *approved, *election.option_submitters, *election.candidate_users
+    )))
+    collecting = election.status in ("submitting", "nominating") or bool(
+        election.option_submissions or election.option_submitters or election.candidate_users
+    )
+    names = [name for name in election.candidates if v.name_key(name) not in suggested]
+    missing = ["suggestions"] if len(names) < len(election.candidates) else []
+
+    k = points = max_grade = None
+    if "k" in spec.needs:
+        k = saved.get("k") or saved.get("pending_k")
+    if "points" in spec.needs:
+        points = saved.get("pending_points")
+        if saved.get("points"):
+            scale = list(saved["points"])
+            while scale and not scale[-1]:  # zeros are added back to suit the number of options
+                scale.pop()
+            points = ",".join(map(str, scale))
+    if "max_grade" in spec.needs:
+        max_grade = saved.get("max_grade") or saved.get("pending_max_grade")
+
+    duration, unknown = _planned_duration(election)
+    if unknown:
+        missing.append("duration")
+    reminder = election.reminder_minutes
+    if reminder and (not duration or reminder >= duration):
+        reminder = None
+        missing.append("reminder")
+    if election.status == "scheduled":
+        missing.append("start_time")
+
+    settings = {
+        "title": election.title,
+        "rule_key": election.rule_key,
+        "open_submissions": collecting,
+        "k": k,
+        "points": points,
+        "max_grade": max_grade,
+        "duration_minutes": duration,
+        "public_ballots": election.public_ballots,
+        "dummy": election.dummy,
+        "start_at": None,
+        "manual_start": election.status == "draft" and not collecting,
+        "max_suggestions": election.max_suggestions,
+        "eligible_role_id": election.eligible_role_id,
+        "reminder_minutes": reminder,
+        "option_descriptions": {
+            name: text for name, text in election.option_descriptions.items()
+            if v.name_key(name) not in suggested
+        },
+    }
+    return settings, names, missing
 
 
 def is_not_started(election: Election) -> bool:
@@ -243,6 +330,8 @@ def start_election(election: Election, *, now: float | None = None):
         raise v.BallotError("This poll has already started or ended.")
 
     _check_enough_options(election)
+    if duration:
+        options["planned_duration"] = duration  # for copies of the poll
 
     before = {
         name: getattr(election, name) for name in ("options", "closes_at", "starts_at", "status")
@@ -327,6 +416,11 @@ def edit_election(
     election.reminder_minutes = reminder
     if duration_minutes is not None:
         if election.is_open:
+            planned = _planned_duration(election)[0]  # read before the closing time changes
+            if not duration:
+                election.options.pop("planned_duration", None)
+            elif planned:
+                election.options["planned_duration"] = planned
             election.closes_at = now + duration * 60 if duration else None
         else:
             election.options["duration_minutes"] = duration
