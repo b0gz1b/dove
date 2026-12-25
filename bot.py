@@ -4917,6 +4917,8 @@ async def start(interaction: discord.Interaction, election_id: int):
     await interaction.response.defer(ephemeral=True)
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
         try:
+            if services.is_not_started(e):
+                services.check_before_dates(e, time.time())
             undo = services.start_election(e)
         except v.BallotError as err:
             return await interaction.followup.send(

@@ -290,6 +290,7 @@ _FR = {
     "New poll": "Nouveau sondage",
     "Dates, one per line": "Dates, une par ligne",
     "Pick every date that suits you.": "Choisissez toutes les dates qui vous conviennent.",
+    "Voting must open before the first date.": "Le vote doit ouvrir avant la première date.",
     "Unknown time zone. Use a name such as `Europe/Paris` or `America/Montreal`.": "Fuseau horaire inconnu. Utilisez un nom comme `Europe/Paris` ou `America/Montreal`.",
     "Polls about dates use Approval voting.": "Les sondages sur des dates utilisent le vote par approbation (Approval).",
     "A poll about dates can't collect options.": "Un sondage sur des dates ne peut pas recueillir d'options.",

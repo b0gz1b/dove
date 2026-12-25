@@ -36,7 +36,7 @@ LIMITS = {
 }
 
 # The settings of the command that the builder can write, in the command's order. `eligible_role`
-# is left out: a role can only be picked in Discord.
+# and `time_zone` are left out: a role can only be picked in Discord, and dates are typed in a form.
 SETTINGS = ("title", "rule", "candidates", "open_submissions", "k", "points", "max_grade",
             "duration_minutes", "public_ballots", "dummy", "start_at", "manual_start",
             "max_suggestions", "reminder_minutes")

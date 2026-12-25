@@ -5,7 +5,7 @@ import dataclasses
 import json
 import sqlite3
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from test_election_features import _interaction
@@ -82,6 +82,7 @@ def test_slash_dates():
     [
         ("Saturday 8 pm", "Couldn't read"),
         ("2100-02-30 20:00", "Couldn't read"),
+        ("0001-01-01 00:00", "Couldn't read"),
         ("2100-01-09", "Couldn't read"),
         ("9 jui 2100 20:00", "Couldn't read"),
         ("2100-01-09 25:00", "Couldn't read"),
@@ -219,3 +220,40 @@ def test_a_version_without_the_field_keeps_it(store, monkeypatch):
     # Renamed by a version that doesn't know the field: no wrong time is shown.
     again.date_options["times"]["Friday"] = again.date_options["times"][again.candidates[0]]
     assert dates.time_of(again.date_options, "Friday") is None
+
+
+def test_voting_cannot_open_after_the_first_date(store, monkeypatch):
+    late = "2199-01-01 10:00 +00:00"
+    with pytest.raises(v.BallotError, match="before the first date"):
+        _poll(store, start_at=late)
+    assert store.elections == {}
+
+    e = _poll(store, manual_start=True)
+    with pytest.raises(v.BallotError, match="before the first date"):
+        services.edit_election(e, title="New", start_at=late)
+    assert (e.title, e.status, e.starts_at) == ("Game night", "draft", None)
+
+    first = min(e.date_options["times"].values())
+    services.check_before_dates(e, first - 1)
+    with pytest.raises(v.BallotError, match="before the first date"):
+        services.check_before_dates(e, first)
+
+
+def test_a_date_cannot_be_moved_before_the_opening(store):
+    e = _poll(store, start_at="2050-01-01 10:00 +00:00")
+    with pytest.raises(v.BallotError, match="before the first date"):
+        services.rename_option(e, e.candidates[0], "2049-01-01 20:00")
+
+
+def test_a_draft_is_not_started_after_its_first_date(store, monkeypatch):
+    e = _poll(store, manual_start=True)
+    e.date_options["times"] = {name: 1 for name in e.candidates}
+    monkeypatch.setattr(bot, "_get", AsyncMock(return_value=e))
+    monkeypatch.setattr(bot, "can_manage", lambda *_: True)
+    interaction = MagicMock()
+    interaction.response.defer = interaction.followup.send = AsyncMock()
+
+    asyncio.run(bot.start.callback(interaction, e.id))
+
+    assert "before the first date" in interaction.followup.send.await_args.args[0]
+    assert e.status == "draft"

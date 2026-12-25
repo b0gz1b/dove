@@ -134,7 +134,7 @@ def parse_date(line: str, zone: str, language: str) -> tuple[str, int]:
         hour = hour % 12 + (12 if parts["half"] == "p" else 0)
     try:
         year = int(parts["year"])
-        if year > 2200:
+        if not 1970 <= year <= 2200:
             raise unreadable
         naive = datetime(year, month, day, hour,
                          int(parts.get("minute") or parts.get("french") or 0))

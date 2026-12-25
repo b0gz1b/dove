@@ -16,7 +16,6 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Features
 
-22. #213, after the next release: it adds an `Election` field.
 23. #186.
 24. #185 in two pull requests, blank ballots first. Then #218, which goes with the quorum.
 25. #210, after #168.

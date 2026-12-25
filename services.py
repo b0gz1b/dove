@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import re
 import secrets
 import time
@@ -192,6 +193,8 @@ async def create_election(
             times = dates.parse_dates(option_lines, zone, language)
             names = list(times)
             date_options = {"zone": zone, "times": times}
+            if scheduled_start is not None:
+                _check_before(date_options, scheduled_start)
         elif option_lines is not None:
             names = v.parse_option_lines(option_lines)
         elif candidates:
@@ -448,6 +451,8 @@ def rename_option(election: Election, name: str, new: str, language: str = "en")
     timestamp = None
     if election.date_options:  # the new name must be a date too
         new, timestamp = dates.parse_date(new, election.date_options["zone"], language)
+        if election.starts_at is not None and election.starts_at >= timestamp:
+            raise v.BallotError(_OPENS_TOO_LATE)
         times = election.date_options.get("times", {})
         if any(times.get(option) == timestamp for option in election.candidates if option != name):
             raise v.BallotError("That option is already in the poll or waiting for approval.")
@@ -556,6 +561,20 @@ def undo_close(election: Election) -> None:
     election.pending_results_page = None
 
 
+_OPENS_TOO_LATE = "Voting must open before the first date."
+
+
+def check_before_dates(election: Election, opening: float) -> None:
+    """Refuse to open the vote of a poll about dates once one of them has passed."""
+    if election.date_options:
+        _check_before(election.date_options, opening)
+
+
+def _check_before(date_options: dict, opening: float) -> None:
+    if opening >= min(date_options.get("times", {}).values(), default=math.inf):
+        raise v.BallotError(_OPENS_TOO_LATE)
+
+
 def edit_election(
     election: Election,
     *,
@@ -592,6 +611,9 @@ def edit_election(
             reminder = None  # nothing left to remind of
     if reminder_minutes is not None or duration_minutes is not None:
         _check_reminder(reminder, duration)
+
+    if starts_at is not None:
+        check_before_dates(election, starts_at)
 
     if title is not None:
         election.title = title
