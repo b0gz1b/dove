@@ -77,8 +77,9 @@ def test_close_publishes_large_results_separately_from_poll(tmp_path, monkeypatc
     assert all(candidate in str(results[0].to_dict()) for candidate in candidates)
 
 
-def test_large_result_is_paginated_without_losing_candidates(tmp_path):
+def test_large_result_is_paginated_without_losing_candidates(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
+    monkeypatch.setattr(bot, "store", store)
     candidates = _candidates(150)
     election = _election(store, candidates)
     outcome = voting.Outcome(

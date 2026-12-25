@@ -160,6 +160,11 @@ def is_not_started(election: Election) -> bool:
     return election.status in ("submitting", "nominating", "draft", "scheduled")
 
 
+def accepts_votes(election: Election) -> bool:
+    """Say if voting is going on. It stops at the closing time, even if the poll isn't closed yet."""
+    return election.is_open and not (election.closes_at and election.closes_at <= time.time())
+
+
 def _check_enough_options(election: Election) -> None:
     if len(election.candidates) < 2:
         raise v.BallotError("The poll needs at least two options before voting can open.")
@@ -237,7 +242,7 @@ def edit_election(
 
     Once voting is open, the title is fixed and the duration counts from now.
     """
-    if not election.is_open and not is_not_started(election):
+    if not accepts_votes(election) and not is_not_started(election):
         raise v.BallotError(
             "This poll was cancelled." if election.status == "cancelled" else "This poll is closed."
         )
@@ -456,7 +461,7 @@ def ballot_limit_reached(election: Election, user_id: str, giver_id: str | None 
 def check_proxies_can_change(election: Election) -> None:
     if election.status == "cancelled":
         raise v.BallotError("This poll was cancelled.")
-    if not election.is_open and not is_not_started(election):
+    if not accepts_votes(election) and not is_not_started(election):
         raise v.BallotError("This poll is closed.")
 
 

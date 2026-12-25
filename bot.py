@@ -746,21 +746,38 @@ def _refresh_outdated_messages(bot: commands.Bot, limit: int = 20):
             _start_refresh(bot, e)
 
 
+# Held while a poll's results are posted: deleting the poll waits for it.
+_publish_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
 async def _publish_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
     """Post the results, from the first page not posted yet.
 
     If this fails, `pending_results_page` stays set and `auto_close` tries again.
     """
+    lock = _publish_locks.setdefault(e.id, asyncio.Lock())
+    async with lock:
+        await _post_results(bot, e, outcome)
+
+
+async def _post_results(bot: commands.Bot, e: Election, outcome: v.Outcome):
     try:
         pages = _result_pages(results_embed(e, outcome), e.guild_id)
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
         first = e.pending_results_page or 0
         for number, embed in enumerate(pages[first:], first + 1):
+            if store.get(e.id) is None:  # deleted during the count
+                return
             await channel.send(embed=embed)
-            e.pending_results_page = number
+            e.pending_results_page = number if number < len(pages) else None
+            await _save_published(e)  # a page must not be posted again after a restart
         e.pending_results_page = None
     except DISCORD_ERRORS as exc:
         log.warning("Couldn't publish results for election %s: %s", e.id, exc)
+    await _save_published(e)
+
+
+async def _save_published(e: Election):
     try:
         await store.save(e)
     except Exception:
@@ -861,14 +878,14 @@ async def _save_ballot(
 async def _check_and_save_ballot(
     interaction: discord.Interaction, e: Election, data, ballot_owner: str | None
 ) -> bool:
-    if not e.is_open:
+    if not services.accepts_votes(e):
         await interaction.response.send_message(_not_open_text(e), ephemeral=True)
         return False
     user_id = str(interaction.user.id)
     if ballot_owner is not None:
         refusal = await _proxy_giver_refusal(interaction, e, ballot_owner)
         # Asking Discord takes time: the poll may have closed since.
-        if not e.is_open:
+        if not services.accepts_votes(e):
             await interaction.response.send_message(_not_open_text(e), ephemeral=True)
             return False
         if e.procurations.get(ballot_owner) != user_id:
@@ -1634,7 +1651,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
             return await interaction.response.send_message(
                 _t(interaction.guild_id, "Poll not found."), ephemeral=True
             )
-        if not e.is_open:
+        if not services.accepts_votes(e):
             return await interaction.response.send_message(_not_open_text(e), ephemeral=True)
         user_id = str(interaction.user.id)
         givers = [giver for giver, holder in e.procurations.items() if holder == user_id]
@@ -2264,7 +2281,11 @@ async def _retry_results(bot: commands.Bot, e: Election):
     if lock.locked() or time.time() < _publish_retry_at.get(e.id, 0):
         return
     async with lock:
-        if time.time() - (e.closed_at or 0) > PUBLISH_RETRY_PERIOD:
+        if e.pending_results_page is None or store.get(e.id) is None:
+            return
+        # Always try once after a restart, however long the bot was stopped.
+        tried = e.id in _publish_retry_at
+        if tried and time.time() - (e.closed_at or 0) > PUBLISH_RETRY_PERIOD:
             log.warning("Giving up on publishing results for election %s", e.id)
             e.pending_results_page = None
             _publish_retry_at.pop(e.id, None)
@@ -2380,6 +2401,10 @@ class BallotBot(commands.Bot):
     @tasks.loop(seconds=20)
     async def auto_close(self):
         now = time.time()
+        # First, so that opening a poll or posting a reminder doesn't delay a closure.
+        for e in store.open_elections():
+            if e.status == "open" and e.closes_at and e.closes_at <= now:
+                _close_in_background(close_election(self, e), "auto-close failed for %s", e.id)
         for e in store.open_elections():
             if e.status == "scheduled" and e.starts_at and e.starts_at <= now:
                 try:
@@ -2396,8 +2421,6 @@ class BallotBot(commands.Bot):
                         await _refresh_poll_message(self, e)
                 except Exception:
                     log.exception("scheduled start failed for %s", e.id)
-            elif e.closes_at and e.closes_at <= now:
-                _close_in_background(close_election(self, e), "auto-close failed for %s", e.id)
             elif services.reminder_is_due(e, now):
                 try:
                     await _send_reminder(self, e)
@@ -3346,7 +3369,11 @@ async def delete(interaction: discord.Interaction, election_id: int):
 
 
 async def _delete_elections(*elections: Election):
-    await store.delete(*elections)
+    async with contextlib.AsyncExitStack() as stack:
+        for e in sorted(elections, key=lambda e: e.id):
+            lock = _publish_locks.setdefault(e.id, asyncio.Lock())
+            await stack.enter_async_context(lock)
+        await store.delete(*elections)
     for e in elections:
         _close_locks.pop(e.id, None)
         _option_approval_locks.pop(e.id, None)
