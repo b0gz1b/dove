@@ -423,7 +423,8 @@ def test_a_damaged_poll_is_ignored_and_its_rows_are_kept(tmp_path, caplog, damag
     asyncio.run(services.set_retention(store, 101, 1))
     services.note_guild(store, 101, 1.0)
     asyncio.run(store.save())
-    expired = services.expired_elections(store, 1e10)
+    left = services.guilds_left_for_good(store, 1e10, set())
+    expired = services.expired_elections(store, 1e10, left_guilds=left)
     assert [election.id for election in expired] == [first.id, last.id]
     asyncio.run(store.delete(*expired))
     assert _create_election(store).id == last.id + 1

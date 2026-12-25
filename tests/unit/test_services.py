@@ -520,11 +520,15 @@ def test_polls_of_a_server_that_removed_the_bot_expire_after_a_grace_period(tmp_
     services.note_present_guilds(store, {1}, 1000.0)
     services.note_guild(store, 2, 5000.0)  # keeps the first date
 
-    assert services.expired_elections(store, 1000 + 30 * DAY) == []
+    def expired(at, present=frozenset({1})):
+        left = services.guilds_left_for_good(store, at, present)
+        return [poll.id for poll in services.expired_elections(store, at, left_guilds=left)]
+
+    assert expired(1000 + 30 * DAY) == []
     late = 1001 + 30 * DAY
-    assert [poll.id for poll in services.expired_elections(store, late)] == [2]
-    services.note_present_guilds(store, {1, 2}, late)
-    assert services.expired_elections(store, late) == []
+    assert expired(late) == [2]
+    assert services.expired_elections(store, late) == []  # the caller must say who left
+    assert expired(late, {1, 2}) == expired(late) == []  # it was there after all
 
 
 def _poll_involving(user_id, **kwargs):

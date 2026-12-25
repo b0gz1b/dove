@@ -2534,10 +2534,17 @@ class BallotBot(commands.Bot):
         except Exception:
             log.exception("Couldn't save the polls whose last save failed")
         try:
-            expired = services.expired_elections(store, now)
+            left = set()
+            if self.is_ready():  # otherwise, the list of servers may be incomplete
+                present = {guild.id for guild in self.guilds}
+                left = services.guilds_left_for_good(store, now, present)
+            expired = services.expired_elections(store, now, left_guilds=left)
             if expired:
                 await _delete_elections(*expired)
                 log.info("Deleted %d polls past their retention period", len(expired))
+            if left:
+                await services.forget_guilds(store, left)
+                log.info("Deleted the settings of %d servers that removed the bot", len(left))
         except Exception:
             log.exception("deleting expired polls failed")
         if _closing_tasks:

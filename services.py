@@ -545,18 +545,46 @@ async def set_retention(election_store: Store, guild_id: int, days: int) -> None
     await election_store.set_guild_setting(guild_id, "retention_days", days)
 
 
+def guilds_left_for_good(election_store: Store, now: float, present: set[int]) -> set[int]:
+    """Return the servers that removed the bot long enough ago to delete what they stored.
+
+    `present` is where the bot is now. A removal date there is wrong, so it is cleared: a later
+    removal must start a new period.
+    """
+    left = set()
+    for key, settings in list(election_store.guild_settings.items()):
+        guild_id, left_at = int(key), settings.get("left_at")
+        if guild_id in present:
+            note_guild(election_store, guild_id, None)
+        elif left_at and now - left_at > REMOVED_GUILD_DAYS * 86400:
+            left.add(guild_id)
+    return left
+
+
+async def forget_guilds(election_store: Store, guild_ids: set[int]) -> None:
+    """Delete the settings of servers left for good, once none of their polls remain."""
+    keep = {election.guild_id for election in election_store.elections.values()}
+    for guild_id in guild_ids - keep:
+        # The date is gone if the server invited the bot back in the meantime.
+        if election_store.guild_setting(guild_id, "left_at"):
+            del election_store.guild_settings[str(guild_id)]
+    await election_store.save_unsaved()
+
+
 def expired_elections(
-    election_store: Store, now: float, retention: dict[int, int] | None = None
+    election_store: Store,
+    now: float,
+    retention: dict[int, int] | None = None,
+    left_guilds: set[int] = frozenset(),
 ) -> list[Election]:
-    """Return the polls to delete: those kept long enough, and those of servers left long ago.
+    """Return the polls to delete: those kept long enough, and those of `left_guilds`.
 
     `retention` tells how many days other settings would keep polls, instead of the saved ones.
     """
     expired = []
     for election in election_store.elections.values():
         guild_id = election.guild_id
-        left_at = election_store.guild_setting(guild_id, "left_at")
-        if retention is None and left_at and now - left_at > REMOVED_GUILD_DAYS * 86400:
+        if guild_id in left_guilds:
             expired.append(election)
             continue
         if retention is None:

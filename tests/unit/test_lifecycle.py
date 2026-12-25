@@ -63,7 +63,8 @@ def _handle(handler, *args):
 
 
 def _expired(store, at):
-    return {e.id for e in services.expired_elections(store, at)}
+    left = services.guilds_left_for_good(store, at, set())
+    return {e.id for e in services.expired_elections(store, at, left_guilds=left)}
 
 
 def _left_at(store):
@@ -210,3 +211,74 @@ def test_changing_retention_does_not_restart_the_clock_of_old_polls(store, monke
     saved = Store(store.path)
     assert _expired(saved, NOW + 9 * DAY) == set()
     assert _expired(saved, NOW + 11 * DAY) == {election.id}
+
+
+# ---- the last check before deleting
+
+
+def _client_in(*guild_ids, ready=True):
+    client, _, _ = _client()
+    client.guilds = [SimpleNamespace(id=guild_id) for guild_id in guild_ids]
+    client.is_ready = lambda: ready
+    return client
+
+
+def _loop_at(monkeypatch, client, now):
+    _clock(monkeypatch, now)
+    _handle(bot.BallotBot.auto_close.coro, client)
+
+
+def _settings_and_polls(store):
+    saved = Store(store.path)
+    return set(saved.guild_settings), {e.guild_id for e in saved.elections.values()}
+
+
+@pytest.fixture
+def removed(store, monkeypatch):
+    """Servers 1 and 2 are recorded as removed. Server 3 never left. Server 4 has no polls."""
+    _polls_per_server(store)
+    for e in store.elections.values():
+        e.pending_results_page = None
+    for guild_id in (1, 2, 3, 4):
+        asyncio.run(store.set_guild_setting(guild_id, "language", "fr"))
+    _clock(monkeypatch, NOW)
+    for guild_id in (1, 2, 4):
+        _handle(bot.BallotBot.on_guild_remove, SimpleNamespace(), SimpleNamespace(id=guild_id))
+    asyncio.run(store.save())
+    return store
+
+
+def test_only_servers_that_are_really_gone_lose_their_polls_and_settings(removed, monkeypatch):
+    # Server 1 is there, whatever its recorded date says.
+    _loop_at(monkeypatch, _client_in(1, 3), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"1", "3"}, {1, 3})
+    assert Store(removed.path).guild_setting(1, "language") == "fr"
+
+
+def test_nothing_is_deleted_during_the_grace_period(removed, monkeypatch):
+    _loop_at(monkeypatch, _client_in(3), NOW + 29 * DAY)
+    assert _settings_and_polls(removed) == ({"1", "2", "3", "4"}, {1, 2, 3})
+
+
+def test_nothing_is_deleted_while_the_bot_is_not_connected(removed, monkeypatch):
+    _loop_at(monkeypatch, _client_in(ready=False), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"1", "2", "3", "4"}, {1, 2, 3})
+
+
+def test_a_wrong_removal_date_does_not_shorten_the_next_grace_period(removed, monkeypatch):
+    _loop_at(monkeypatch, _client_in(1, 2, 3, 4), NOW + 31 * DAY)
+    _clock(monkeypatch, NOW + 40 * DAY)
+    _handle(bot.BallotBot.on_guild_remove, SimpleNamespace(), SimpleNamespace(id=1))
+    _loop_at(monkeypatch, _client_in(2, 3, 4), NOW + 69 * DAY)
+    assert 1 in _settings_and_polls(removed)[1]
+    _loop_at(monkeypatch, _client_in(2, 3, 4), NOW + 71 * DAY)
+    assert _settings_and_polls(removed) == ({"2", "3", "4"}, {2, 3})
+
+
+def test_settings_are_kept_while_the_polls_cannot_be_deleted(removed, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(removed, "_delete_rows", MagicMock(side_effect=OSError("disk full")))
+        _loop_at(monkeypatch, _client_in(3), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"1", "2", "3", "4"}, {1, 2, 3})
+    _loop_at(monkeypatch, _client_in(3), NOW + 31 * DAY)
+    assert _settings_and_polls(removed) == ({"3"}, {3})
