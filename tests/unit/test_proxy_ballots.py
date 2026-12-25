@@ -85,7 +85,18 @@ async def _choose(menu, choice):
     await menu.on_select(interaction)
     if interaction.response.send_modal.called:
         return interaction.response.send_modal.call_args.args[0]
-    return interaction.response.send_message.await_args.kwargs["view"]
+    view = interaction.response.send_message.await_args.kwargs["view"]
+    if isinstance(view, bot.RankingView):
+        return await _type_instead(view)
+    return view
+
+
+async def _type_instead(view):
+    """Press **Type it instead** and return the form that opens."""
+    interaction = _interaction(int(HOLDER))
+    interaction.response.send_modal = AsyncMock()
+    await view.on_type(interaction)
+    return interaction.response.send_modal.call_args.args[0]
 
 
 def _contents(form):
@@ -108,7 +119,8 @@ async def _submit(form, entry):
 
 def _assert_saved(interaction, form):
     """A menu is edited in place; a modal gets a new message."""
-    if isinstance(form, discord.ui.Modal):
+    # The form opened from the ranking menu answers in that menu's message.
+    if isinstance(form, discord.ui.Modal) and getattr(form, "opener", None) is None:
         reply = interaction.response.send_message.await_args.args[0]
     else:
         reply = interaction.response.edit_message.await_args.kwargs["content"]
