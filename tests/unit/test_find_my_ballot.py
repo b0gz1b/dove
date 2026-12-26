@@ -81,7 +81,7 @@ def _ten():
 def test_number_is_that_of_the_published_list_and_export(store, public, saved_order):
     election = _poll(store, ballots=_ten(), public_ballots=public)
     if saved_order:
-        bot._ensure_ballot_order(election)
+        bot.ensure_ballot_order(election)
 
     answers = {voter: _my_ballot(election, int(voter)) for voter in _ten()}
 
@@ -138,7 +138,7 @@ def test_test_poll_lists_each_ballot(store):
 
 def test_after_erasure_the_ballot_is_no_longer_known(store):
     election = _poll(store, ballots=_ten())
-    bot._ensure_ballot_order(election)
+    bot.ensure_ballot_order(election)
     others = {voter: _my_ballot(election, int(voter)) for voter in _ten() if voter != "3"}
     before = _export(election, identified=False)
 

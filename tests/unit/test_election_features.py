@@ -107,13 +107,13 @@ def test_proxy_delegation_counts_proxy_ballot_and_reverts_after_revocation(tmp_p
     election.procurations = {"200": "100"}
     monkeypatch.setattr(bot, "store", store)
 
-    assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Beta", "Beta"]
+    assert sorted(bot.counted_ballots(election)) == ["Alpha", "Beta", "Beta"]
 
     interaction = _interaction(200)
     asyncio.run(bot.revoke_proxy.callback(interaction, election.id))
 
     assert "200" not in election.procurations
-    assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Beta", "Beta"]
+    assert sorted(bot.counted_ballots(election)) == ["Alpha", "Beta", "Beta"]
     assert Store(store.path).get(election.id).procurations == {}
 
 
@@ -250,7 +250,7 @@ def test_proxy_holder_can_cast_different_ballots_for_multiple_delegators(tmp_pat
     assert asyncio.run(bot._save_ballot(_interaction(100), election, "Beta", ballot_owner="200"))
     assert asyncio.run(bot._save_ballot(_interaction(100), election, "Alpha", ballot_owner="300"))
 
-    assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Alpha", "Beta"]
+    assert sorted(bot.counted_ballots(election)) == ["Alpha", "Alpha", "Beta"]
     persisted = Store(store.path).get(election.id)
     assert persisted.proxy_ballots == {"100": {"200": "Beta", "300": "Alpha"}}
 
@@ -386,7 +386,7 @@ def test_dummy_election_retains_every_ballot(tmp_path, monkeypatch):
     asyncio.run(bot._save_ballot(_interaction(100), election, "Beta"))
 
     assert election.ballots == {"100": ["Alpha", "Beta"]}
-    assert bot._get_proxy_effective_ballots(election) == ["Alpha", "Beta"]
+    assert bot.counted_ballots(election) == ["Alpha", "Beta"]
     persisted = Store(store.path).get(election.id)
     assert persisted.dummy is True
     assert persisted.ballots == {"100": ["Alpha", "Beta"]}
@@ -402,7 +402,7 @@ def test_dummy_proxy_ranking_counts_one_ballot_with_tiers(tmp_path, monkeypatch)
 
     assert asyncio.run(bot._save_ballot(_interaction(100), election, ranking, ballot_owner="200"))
 
-    assert bot._get_proxy_effective_ballots(election) == [ranking]
+    assert bot.counted_ballots(election) == [ranking]
 
 
 def test_dummy_direct_ranking_ballots_remain_independent(tmp_path, monkeypatch):
@@ -416,7 +416,7 @@ def test_dummy_direct_ranking_ballots_remain_independent(tmp_path, monkeypatch):
     asyncio.run(bot._save_ballot(_interaction(100), election, first_ranking))
     asyncio.run(bot._save_ballot(_interaction(100), election, second_ranking))
 
-    assert bot._get_proxy_effective_ballots(election) == [
+    assert bot.counted_ballots(election) == [
         first_ranking,
         second_ranking,
     ]
@@ -430,7 +430,7 @@ def test_dummy_legacy_proxy_counts_each_stored_ballot(tmp_path):
     election.ballots = {"200": [first_ranking, second_ranking]}
     election.procurations = {"200": "100"}
 
-    assert bot._get_proxy_effective_ballots(election) == [
+    assert bot.counted_ballots(election) == [
         first_ranking,
         second_ranking,
     ]
@@ -2023,7 +2023,7 @@ def test_test_polls_are_labelled_on_the_poll_and_its_results(tmp_path, monkeypat
 def test_database_path_is_read_from_the_env_file(tmp_path):
     (tmp_path / ".env").write_text("BALLOTBOT_DB=custom.db\n")
     root = os.path.dirname(bot.__file__)
-    for name in ("bot.py", "dates.py", "i18n.py", "phragmen.py", "services.py", "store.py", "tie_search.py", "voting.py"):
+    for name in ("bot.py", "counting.py", "dates.py", "i18n.py", "phragmen.py", "services.py", "store.py", "tie_search.py", "voting.py"):
         shutil.copy(os.path.join(root, name), tmp_path)
     environment = {
         key: value for key, value in os.environ.items()

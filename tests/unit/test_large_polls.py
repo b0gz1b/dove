@@ -22,12 +22,12 @@ def store(tmp_path, monkeypatch):
 def test_ballot_order_of_a_large_poll(store):
     e = _election(store)
     e.ballots = {str(n): "Alpha" for n in range(50_000)}
-    first = list(bot._ensure_ballot_order(e))
+    first = list(bot.ensure_ballot_order(e))
     del e.ballots["7"]
     e.ballots["new"] = "Beta"
 
     start = time.process_time()
-    order = bot._ensure_ballot_order(e)
+    order = bot.ensure_ballot_order(e)
     # A few hundredths of a second, against more than 10 s if each ballot is looked up in a list
     assert time.process_time() - start < 3
     assert order == [key for key in first if key != "7"] + ["new"] == e.ballot_order

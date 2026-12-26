@@ -10,6 +10,7 @@ import pytest
 from test_election_features import _interaction
 
 import bot
+import counting
 import services
 import voting
 from store import Store
@@ -22,8 +23,9 @@ def store(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.db"))
     monkeypatch.setattr(bot, "store", store)
     monkeypatch.setattr(bot, "schedule_refresh", MagicMock())
-    for name in ("_close_locks", "_count_locks", "_publish_retry_at"):
+    for name in ("_close_locks", "_publish_retry_at"):
         monkeypatch.setattr(bot, name, {})
+    monkeypatch.setattr(counting, "_count_locks", {})
     return store
 
 
