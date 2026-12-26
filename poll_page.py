@@ -5,6 +5,7 @@ It returns facts, with those of `result_facts`. The page puts them into words.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Iterable
@@ -323,30 +324,32 @@ async def _save_order(store: Store, e: Election) -> None:
         raise NotSaved from None
 
 
-async def published_ballots(store: Store, e: Election) -> list[object]:
-    """Return the ballots of a closed poll in their published order, without their voters.
+async def published_ballots(store: Store, e: Election, part: slice) -> tuple[int, list[object]]:
+    """Return how many ballots a closed poll has, and a part of them in their published order,
+    without their voters.
 
     Raises NotSaved. Ask `services.check_can_publish` first.
     """
     await store.load_ballots(e)
     ballots = counting.effective_ballots(e)
     by_key = dict(zip(counting.ballot_keys(ballots), ballots))
-    found = [
-        v.in_poll_order(e.ballot_kind, by_key[key][1], e.candidates)
-        for key in counting.ensure_ballot_order(e)
-    ]
+    order = counting.ensure_ballot_order(e)
+    found = [v.in_poll_order(e.ballot_kind, by_key[key][1], e.candidates) for key in order[part]]
     await _save_order(store, e)
-    return found
+    return len(order), found
 
 
-async def files_of(
-    store: Store, e: Election, outcome: v.Outcome, *, identified: bool, language: str
-) -> dict[str, bytes]:
-    """Return the files of `/election export` by name, in the same way as `published_ballots`."""
+async def file_of(
+    store: Store, e: Election, outcome: v.Outcome, kind: str, *, identified: bool, language: str
+) -> bytes:
+    """Return a file of `/election export`, in the same way as `published_ballots`.
+
+    A thread writes it, as this can take seconds. Don't keep it: it can hold voters' IDs.
+    """
     await store.load_ballots(e)
-    files = counting.export_files(e, outcome, identified=identified, language=language)
+    write = counting.prepare_file(e, outcome, kind, identified=identified, language=language)
     await _save_order(store, e)
-    return files
+    return await asyncio.to_thread(write)
 
 
 # ---- counts in the background -----------------------------------------------

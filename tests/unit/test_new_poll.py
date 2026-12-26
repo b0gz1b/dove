@@ -500,6 +500,17 @@ def test_a_server_whose_limits_are_unknown(tmp_path, problem):
     _run(tmp_path, scenario)
 
 
+def test_a_server_that_the_website_does_not_show(tmp_path):
+    async def scenario(site):
+        base = await site.fill()
+        await site.app[web._FACTS].store().set_guild_setting(1, "website", False)
+        await site.get(NEW, 403)
+        await site.send(f"{base}/check", 403, revision="4")
+        assert site.created == []
+
+    _run(tmp_path, scenario, _server(manager=True))
+
+
 def test_someone_who_can_write_nowhere(tmp_path):
     async def scenario(site):
         assert "no channel in Book Club" in await site.get(NEW, 403)

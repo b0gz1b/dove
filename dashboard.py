@@ -301,6 +301,7 @@ class Server:
     open: int = 0
     waiting: int = 0
     unsure: bool = False  # Discord didn't answer
+    turned_off: bool = False  # by an admin of the server
 
 
 async def _server(
@@ -312,6 +313,8 @@ async def _server(
         return Server(guild.id, guild.name, unsure=True)
     if visitor is None:
         return None
+    if not services.website_is_on(store, guild.id):
+        return Server(guild.id, guild.name, turned_off=True)
     polls = await open_polls(visitor, store.in_guild(guild.id))
     return Server(
         guild.id, guild.name, len(polls), sum(poll.state == "waiting" for poll in polls),

@@ -21,6 +21,12 @@
 {% elif problem == "organisers" %}
 <h1>{{ t("This page is for organisers") }}</h1>
 <p>{{ t("Only the person who created the poll and people with Manage Server can open it.") }}</p>
+{% elif problem == "turned off" %}
+<h1>{{ t("This server doesn't use the website") }}</h1>
+<p>{{ t("Someone who manages the server turned it off. Its polls are still in Discord.") }}</p>
+{% elif problem == "busy" %}
+<h1>{{ t("DOVE is preparing other files") }}</h1>
+<p>{{ t("Please try again in a minute.") }}</p>
 {% elif problem == "not saved" %}
 <h1>{{ t("The ballots can't be shown yet") }}</h1>
 <p>{{ t("Their order was just drawn, but couldn't be saved. Please try again in a minute.") }}</p>

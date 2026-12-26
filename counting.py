@@ -315,20 +315,17 @@ async def best_pairs(e: Election) -> v.PairResult:
 
 
 # ---- export -----------------------------------------------------------------
-def export_data(
-    e: Election, outcome: v.Outcome, *, identified: bool, language: str = "en"
-) -> dict:
-    """Return everything needed to count a closed poll again, in the published ballot order.
-
-    This can draw that order: see `ensure_ballot_order`. `services.check_can_publish` tells who
-    may have it, and with names."""
+def _prepare_export(e: Election, outcome: v.Outcome, *, identified: bool, language: str):
+    """Return a function that makes `export_data`. It doesn't read the poll's voters or ballots, so
+    that a thread can run it."""
     ballots = effective_ballots(e)
-    by_key = {
-        # Older ballots kept the order in which their options were typed.
-        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
-        for key, (voter, ballot) in zip(ballot_keys(ballots), ballots)
-    }
-    return {
+    by_key = dict(zip(ballot_keys(ballots), ballots))
+    entries = [
+        ({"voter_id": voter, "by_proxy": services.proxy_ballot_is_cast(e, voter)}
+         if identified else {}, ballot)
+        for voter, ballot in map(by_key.__getitem__, ensure_ballot_order(e))
+    ]
+    data = {
         "poll": {
             "id": e.id,
             "title": e.title,
@@ -357,17 +354,41 @@ def export_data(
             **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
             "error": outcome.error,
         },
-        "ballots": [
-            {
-                "voter_id": by_key[key][0],
-                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
-                "ballot": by_key[key][1],
-            }
-            if identified
-            else {"ballot": by_key[key][1]}
-            for key in ensure_ballot_order(e)
-        ],
     }
+
+    def finish() -> dict:
+        kind, options = data["poll"]["ballot"], data["poll"]["options"]
+        # Older ballots kept the order in which their options were typed.
+        return data | {"ballots": [
+            voter | {"ballot": v.in_poll_order(kind, ballot, options)} for voter, ballot in entries
+        ]}
+
+    return finish
+
+
+def export_data(
+    e: Election, outcome: v.Outcome, *, identified: bool, language: str = "en"
+) -> dict:
+    """Return everything needed to count a closed poll again, in the published ballot order.
+
+    This can draw that order: see `ensure_ballot_order`. `services.check_can_publish` tells who
+    may have it, and with names."""
+    return _prepare_export(e, outcome, identified=identified, language=language)()
+
+
+EXPORTS = ("json", "csv")
+
+
+def _write_export(data: dict, kind: str, language: str) -> bytes:
+    if kind == "json":
+        return json.dumps(data, ensure_ascii=False, indent=2).encode()
+    labels = tuple(i18n.translate(language, text) for text in ("Ballot", "Voter", "By proxy"))
+    # What a spreadsheet expects where decimals are written with a comma
+    return services.ballots_csv(data, labels=labels, delimiter=";" if language == "fr" else ",")
+
+
+def export_name(e: Election, kind: str) -> str:
+    return f"dove-poll-{e.id}.{kind}"
 
 
 def export_files(
@@ -375,10 +396,10 @@ def export_files(
 ) -> dict[str, bytes]:
     """Return the files of `export_data` by name: JSON, and CSV for a spreadsheet."""
     data = export_data(e, outcome, identified=identified, language=language)
-    labels = tuple(i18n.translate(language, text) for text in ("Ballot", "Voter", "By proxy"))
-    # What a spreadsheet expects where decimals are written with a comma
-    delimiter = ";" if language == "fr" else ","
-    return {
-        f"dove-poll-{e.id}.json": json.dumps(data, ensure_ascii=False, indent=2).encode(),
-        f"dove-poll-{e.id}.csv": services.ballots_csv(data, labels=labels, delimiter=delimiter),
-    }
+    return {export_name(e, kind): _write_export(data, kind, language) for kind in EXPORTS}
+
+
+def prepare_file(e: Election, outcome: v.Outcome, kind: str, *, identified: bool, language: str):
+    """Return a function that makes one of `export_files`, and that a thread can run."""
+    finish = _prepare_export(e, outcome, identified=identified, language=language)
+    return lambda: _write_export(finish(), kind, language)

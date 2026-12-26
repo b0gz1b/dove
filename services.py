@@ -1134,6 +1134,11 @@ async def forget_guilds(election_store: Store, guild_ids: set[int]) -> None:
     await election_store.save_unsaved()
 
 
+def website_is_on(election_store: Store, guild_id: int) -> bool:
+    """Tell whether the website, if the bot has one, shows a server's polls. Its admins can say no."""
+    return election_store.guild_setting(guild_id, "website", True)
+
+
 def expired_elections(
     election_store: Store,
     now: float,
