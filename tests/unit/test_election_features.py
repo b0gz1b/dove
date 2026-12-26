@@ -1168,6 +1168,7 @@ def test_setup_hook_registers_option_review_dynamic_items(monkeypatch):
         bot.RejectOptionButton,
         bot.CountButton,
         bot.WithdrawButton,
+        bot.PairButton,
         bot.WithdrawSuggestionButton,
         bot.CorrectButton,
     )

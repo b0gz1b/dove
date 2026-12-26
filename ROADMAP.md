@@ -16,7 +16,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Later, without a date
 
-#215, #219 and #220 (after #183).
+#219 and #220 (after #183).
 
 After 1.0: the other phases of #231, the web dashboard, in the order of the issue. Its groundwork comes after #164 and #166, and creating polls from the web after #165 and #189.
 
@@ -41,6 +41,7 @@ The owner chose these on 24 December 2026. Follow them instead of the "For the o
 
 Chosen on 25 December 2026:
 
+- **Two activities (#215), chosen on 26 December 2026:** with fewer than 5 ballots, not counting blank ones, only people who can publish the ballots can use it.
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
 - **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
 
@@ -50,6 +51,8 @@ Defaults chosen while writing them, which the owner has not reviewed one by one:
 - **#185:** the quorum counts ballots, blank and proxy ones included. A blank ballot is called "vote blanc" in French, not an abstention.
 - **#210:** the setting `max_grade` turns numbers on. The files exported keep numbers.
 - **#212:** direct messages and dates used as option names stay in the server's language.
+
+- **#215:** an option suits a voter who approved it, ranked it first or second, or gave it their best grade. After two options tied for first, nothing is second.
 
 Defaults suggested by the audit, which the owner has not reviewed one by one:
 

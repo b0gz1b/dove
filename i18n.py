@@ -515,6 +515,21 @@ _FR = {
     "{title}: counted again": "{title} : nouveau dépouillement",
     "The new count couldn't be posted in the poll's channel. Check that DOVE can send messages and embeds there.": "Impossible de publier le nouveau dépouillement dans le salon du sondage. Vérifiez que DOVE peut y envoyer des messages et intégrer des liens.",
     "Posted in {channel}.": "Publié dans {channel}.",
+    "Two activities?": "Deux activités ?",
+    "{title}: two options": "{title} : deux options",
+    "{first} and {second}": "{first} et {second}",
+    "Voters who get one of their first two choices: **{count} of {total}**.": "Votants qui obtiennent l'un de leurs deux premiers choix : **{count} sur {total}**.",
+    "Voters who get an option they approved: **{count} of {total}**.": "Votants qui obtiennent une option qu'ils ont approuvée : **{count} sur {total}**.",
+    "Voters who get an option they gave their best grade: **{count} of {total}**.": "Votants qui obtiennent une option à laquelle ils ont donné leur meilleure note : **{count} sur {total}**.",
+    "No two options suit anyone: nobody chose any.": "Aucune paire d'options ne convient à qui que ce soit : personne n'en a choisi.",
+    "All pairs of options do equally well.": "Toutes les paires d'options se valent.",
+    "{count} pairs do equally well:": "{count} paires se valent :",
+    "- and {count} more": "- et {count} de plus",
+    "The first two in the ranking would suit {count}.": "Les deux premières du classement conviendraient à {count}.",
+    "They are also the first two in the ranking.": "Ce sont aussi les deux premières du classement.",
+    "The first two in the ranking are one of these pairs.": "Les deux premières du classement forment l'une de ces paires.",
+    "This is only a suggestion. The result of the poll doesn't change.": "Ce n'est qu'une suggestion. Le résultat du sondage ne change pas.",
+    "This poll has fewer than {count} ballots, not counting blank ones. The answer could reveal how people voted, so only the poll creator or someone with **Manage Server** can see it.": "Ce sondage compte moins de {count} bulletins, sans les bulletins blancs. La réponse pourrait révéler comment des personnes ont voté : seuls le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent la voir.",
 }
 
 

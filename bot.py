@@ -2925,6 +2925,103 @@ class WithdrawButton(
         )
 
 
+_MAX_PAIRS = 10  # shown when several pairs do equally well
+
+# What suits a voter, for each kind of ballot
+_SUITED_TEXTS = {
+    "ranking": "Voters who get one of their first two choices: **{count} of {total}**.",
+    "approval": "Voters who get an option they approved: **{count} of {total}**.",
+    "grades": "Voters who get an option they gave their best grade: **{count} of {total}**.",
+}
+
+
+def pairs_embed(e: Election, found: v.PairResult) -> discord.Embed:
+    """Suggest the two options that suit the most people."""
+    def named(pair) -> str:
+        return _t(e.guild_id, "{first} and {second}",
+                  **{key: f"**{_option_text(e, c)}**" for key, c in zip(("first", "second"), pair)})
+
+    if not found.suited:
+        lines = [_t(e.guild_id, "No two options suit anyone: nobody chose any.")]
+    else:
+        suited = _t(e.guild_id, _SUITED_TEXTS[e.ballot_kind],
+                    count=found.suited, total=found.voters)
+        if found.every_pair:
+            lines = [_t(e.guild_id, "All pairs of options do equally well."), suited]
+        elif len(found.pairs) == 1:
+            lines = [named(found.pairs[0]), suited]
+        else:
+            lines = [_t(e.guild_id, "{count} pairs do equally well:", count=len(found.pairs))]
+            lines += [f"- {named(pair)}" for pair in found.pairs[:_MAX_PAIRS]]
+            hidden = len(found.pairs) - _MAX_PAIRS
+            if hidden > 0:
+                lines.append(_t(e.guild_id, "- and {count} more", count=hidden))
+            lines.append(suited)
+        if found.leading and not found.every_pair:
+            if found.leading not in found.pairs:
+                lines.append(_t(e.guild_id, "The first two in the ranking would suit {count}.",
+                                count=found.leading_suited))
+            elif len(found.pairs) == 1:
+                lines.append(_t(e.guild_id, "They are also the first two in the ranking."))
+            else:
+                lines.append(_t(e.guild_id, "The first two in the ranking are one of these "
+                                            "pairs."))
+    lines.append("\n" + _t(e.guild_id, "This is only a suggestion. The result of the poll "
+                                       "doesn't change."))
+    return discord.Embed(
+        title=_fit_title(e.title, lambda title: _t(e.guild_id, "{title}: two options",
+                                                   title=title)),
+        description=_test_poll_notice(e) + _missed_quorum(e) + "\n".join(lines),
+        color=COLOR,
+    )
+
+
+class PairButton(
+    discord.ui.DynamicItem[discord.ui.Button], template=r"results:pair:(?P<id>[0-9]+)"
+):
+    def __init__(self, election_id: int):
+        e = store.get(election_id)
+        super().__init__(
+            discord.ui.Button(
+                label=_t(e.guild_id, "Two activities?") if e else "Two activities?",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"results:pair:{election_id}",
+            )
+        )
+        self.election_id = election_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    @_explain_failures
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        e = await _shown_poll(interaction, self.election_id)
+        if e is None:
+            return
+        ballots, rules_version = _ballots_to_count(e, False)
+        if not services.pairs_are_public(len(ballots)) and _publication_refusal(
+            interaction, e, False
+        ):
+            return await interaction.followup.send(
+                _t(e.guild_id, "This poll has fewer than {count} ballots, not counting blank ones. "
+                               "The answer could reveal how people voted, so only the poll creator "
+                               "or someone with **Manage Server** can see it.",
+                   count=services.MIN_BALLOTS_FOR_PAIRS),
+                ephemeral=True,
+            )
+        if not ballots:
+            return await interaction.followup.send(
+                _t(e.guild_id, "Nobody voted."), ephemeral=True
+            )
+        outcome = await count_closed(e)
+        found = await _count_once(e, "pairs", lambda: functools.partial(
+            v.best_pairs, e.ballot_kind, ballots, e.candidates, outcome.order, rules_version,
+        ))
+        await interaction.followup.send(embed=pairs_embed(e, found), ephemeral=True)
+
+
 def _results_view(e: Election, outcome: v.Outcome) -> dict:
     """Return the arguments that put buttons under the results of a poll, if it gets any."""
     view = discord.ui.View(timeout=None)
@@ -2933,6 +3030,8 @@ def _results_view(e: Election, outcome: v.Outcome) -> dict:
             view.add_item(CountButton(e.id))
         if v.can_withdraw(e.rule_key):
             view.add_item(WithdrawButton(e.id))
+        if v.can_pair(e.rule_key, e.candidates):
+            view.add_item(PairButton(e.id))
     return {"view": view} if view.children else {}
 
 
@@ -4354,6 +4453,7 @@ class BallotBot(commands.Bot):
             RejectOptionButton,
             CountButton,
             WithdrawButton,
+            PairButton,
             WithdrawSuggestionButton,
             CorrectButton,
         )

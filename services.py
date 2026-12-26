@@ -731,6 +731,16 @@ def withdraw_ballot(election: Election, user_id: str):
     return undo
 
 
+# With fewer ballots, numbers about combinations of options tell too much about each of them.
+MIN_BALLOTS_FOR_PAIRS = 5
+
+
+def pairs_are_public(counted: int) -> bool:
+    """Tell whether everyone may see which two options suit the most people (#215). If not, only
+    those who can publish the ballots may. Blank ballots don't count: they hide nobody."""
+    return counted >= MIN_BALLOTS_FOR_PAIRS
+
+
 def published_ballots_of(
     order: list[str], keys: list[str], ballots: list[tuple[str, object]], user_id: str
 ) -> list[tuple[int, object]]:
