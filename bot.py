@@ -1864,6 +1864,8 @@ class WordGradesView(_DraftMenu):
         for grade, button in self.word_buttons.items():
             chosen = self.grades.get(self.option) == grade
             button.style = discord.ButtonStyle.primary if chosen else discord.ButtonStyle.secondary
+            # Says which option the button was about when it was pressed
+            button.custom_id = f"{self.id}:{self.candidates.index(self.option)}:{grade}"
         self.save_button.disabled = bool(self._left())
 
     def content(self, e: Election) -> str:
@@ -1894,6 +1896,11 @@ class WordGradesView(_DraftMenu):
         await self._change(interaction, lambda: setattr(self, "option", option))
 
     async def on_grade(self, interaction: discord.Interaction, *, grade: int):
+        pressed = (getattr(interaction, "data", None) or {}).get("custom_id")
+        if isinstance(pressed, str) and pressed != self.word_buttons[grade].custom_id:
+            # The second press of a double click: it must not grade the next option.
+            return await interaction.response.defer()
+
         def change():
             self.grades[self.option] = grade
             left = self._left()
@@ -4461,7 +4468,7 @@ RULE_CHOICES = _localized_rule_choices()
     open_submissions="Let members suggest options / Laisser les membres proposer des options",
     k="[k-Approval only] number of top choices / [Approbation k] nombre de choix",
     points="[Positional only] points per rank, e.g. 5,3,1 / Points par rang",
-    max_grade="[Range / Majority Judgment] highest grade, not words / Note maximale",
+    max_grade="[Range / Majority Judgment] highest grade (empty: 10 / words) / Note max. (vide : 10 / mentions)",
     duration_minutes="How long voting lasts, in minutes / Durée du vote en minutes",
     public_ballots="Allow publishing ballots with names / Autoriser la publication des bulletins avec les noms",
     dummy="Test poll: people can vote several times / Sondage de test : votes multiples autorisés",
@@ -4580,6 +4587,22 @@ def _can_mention(role: discord.Role | None, permissions: discord.Permissions) ->
         and not role.is_default()
         and (role.mentionable or permissions.mention_everyone)
     )
+
+
+async def _may_mention_in_poll(interaction: discord.Interaction, e: Election) -> bool:
+    """Say if someone could mention the poll's role in its channel, which may not be this one."""
+    guild = interaction.guild
+    try:
+        # Archived threads aren't in the cache.
+        channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
+            e.channel_id
+        )
+        return _can_mention(
+            guild.get_role(e.eligible_role_id), channel.permissions_for(interaction.user)
+        )
+    except DISCORD_ERRORS as exc:
+        log.info("Couldn't check who can mention the role of election %s: %s", e.id, exc)
+        return False
 
 
 def _may_mention_role(interaction: discord.Interaction, poll: dict) -> bool:
@@ -5569,6 +5592,9 @@ async def edit(
         )
     await interaction.response.defer(ephemeral=True)
     silenced = False
+    may_mention = True
+    if e.mention_role and e.reminded_for is not None:
+        may_mention = await _may_mention_in_poll(interaction, e)
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
         reminded = e.reminded_for is not None
         try:
@@ -5586,12 +5612,7 @@ async def edit(
         changed = duration_minutes is not None or reminder_minutes is not None
         if e.mention_role and reminded and changed and e.reminder_minutes:
             # The reminder is posted again: that would let them mention a role they can't mention.
-            role = interaction.guild.get_role(e.eligible_role_id)
-            # In the poll's channel, which may not be this one
-            channel = interaction.guild.get_channel_or_thread(e.channel_id)
-            if channel is None or not _can_mention(
-                role, channel.permissions_for(interaction.user)
-            ):
+            if not may_mention:
                 e.mention_role, silenced = False, True
         await store.save(e)
     await _refresh_poll_message(interaction.client, e)

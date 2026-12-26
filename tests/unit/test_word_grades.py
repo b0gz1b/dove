@@ -222,3 +222,22 @@ def test_learn_explains_the_grades(store, rule):
 def test_both_languages_have_the_same_scale():
     english, french = v.GRADE_WORDS["en"], v.GRADE_WORDS["fr"]
     assert len(english) == len(french) == len(set(english)) == len(set(french)) == 6
+
+
+def test_a_double_click_does_not_grade_the_next_option(store):
+    e = _poll(store)
+    menu = _menu(e)
+    good = menu.word_buttons[3]
+    click = _voter()
+    click.data = {"custom_id": good.custom_id}
+    second = _voter()
+    second.data = dict(click.data)  # sent before the menu was updated
+    asyncio.run(good.callback(click))
+    asyncio.run(good.callback(second))
+    assert menu.grades == {"Alpha": 3} and menu.option == "Beta"
+    second.response.defer.assert_awaited_once()
+
+    third = _voter()
+    third.data = {"custom_id": good.custom_id}
+    asyncio.run(good.callback(third))
+    assert menu.grades == {"Alpha": 3, "Beta": 3}

@@ -294,3 +294,16 @@ def test_the_permission_is_that_of_the_channel_of_the_poll(store, allowed):
     )
     asyncio.run(bot.edit.callback(interaction, e.id, reminder_minutes=6))
     assert e.mention_role is allowed and asked == [10]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_a_poll_in_an_archived_thread(store, allowed):
+    e = _poll(store, mention_role=True)
+    e.closes_at, e.reminder_minutes = time.time() + 3600, 5
+    e.reminded_for = e.closes_at
+    interaction = _caller()
+    thread = MagicMock(permissions_for=lambda _: discord.Permissions(mention_everyone=allowed))
+    interaction.guild.get_channel_or_thread = lambda _: None
+    interaction.guild.fetch_channel = AsyncMock(return_value=thread)
+    asyncio.run(bot.edit.callback(interaction, e.id, reminder_minutes=6))
+    assert e.mention_role is allowed
