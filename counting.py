@@ -183,6 +183,11 @@ async def _count_once(e: Election, key: str, prepare, still_wanted=lambda: True)
         return e._counts[key]
 
 
+def is_busy() -> bool:
+    """Tell whether a count is running or waiting. The website lets the bot's own counts go first."""
+    return any(lock.locked() for lock in _count_locks.values())
+
+
 async def count_closed(e: Election, *, recompute: bool = False) -> v.Outcome:
     """Count a closed poll without blocking the bot. See `tally`."""
     return await _count_once(e, f"result:{recompute}", lambda: _prepare_count(e, recompute))
