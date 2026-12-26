@@ -16,7 +16,7 @@ from datetime import datetime
 
 import dates
 import voting as v
-from store import Election, OptionSubmission, Store
+from store import FINISHED, Election, OptionSubmission, Store
 
 
 # Ballots one person can cast in a test poll. They all count, and long counts slow the bot down.
@@ -1033,7 +1033,6 @@ def accept_proxy_again(election: Election, holder_id: str, giver_id: str) -> Non
 
 
 # ---- retention and personal data --------------------------------------------
-FINISHED = ("closed", "cancelled")
 REMOVED_GUILD_DAYS = 30
 ERASED_PREFIX = "erased-"
 
@@ -1169,9 +1168,11 @@ def member_data(election_store: Store, user_id: str) -> dict:
     able to see the poll.
     """
     polls = []
+    voted = election_store.ballots_of(user_id)
     for election in election_store.elections.values():
+        read = election.has_ballots_in_memory or election.id in voted
         data = {
-            "ballot": election.ballots.get(user_id),
+            "ballot": election.ballots.get(user_id) if read else None,
             "gave_a_proxy": user_id in election.procurations or None,
             "proxy_holder": election.procurations.get(user_id),
             "ballot_cast_by_proxy": election.proxy_ballots.get(
@@ -1328,13 +1329,20 @@ def erase_member(election_store: Store, user_id: str) -> list[Election]:
     Their ballots and proxies still count, so that results stay the same.
     """
     changed = []
+    voted = election_store.ballots_of(user_id)
+    for number in voted:
+        # Read them all first: a failure after some changes would leave those unsaved.
+        election_store.elections[number].ballots
     for election in election_store.elections.values():
-        if election.status in FINISHED and _erase_from(election, user_id):
+        if election.status in FINISHED and _erase_from(
+            election, user_id, voted=election.has_ballots_in_memory or election.id in voted
+        ):
             changed.append(election)
     return changed
 
 
-def _erase_from(election: Election, user_id: str) -> bool:
+def _erase_from(election: Election, user_id: str, *, voted: bool) -> bool:
+    """`voted` tells whether they may have a ballot, so that others aren't read for nothing."""
     alias = ERASED_PREFIX + secrets.token_hex(8)
 
     def renamed(value):
@@ -1346,7 +1354,7 @@ def _erase_from(election: Election, user_id: str) -> bool:
             return json.dumps([kind, renamed(voter), occurrence])
         return renamed(key)
 
-    changed = user_id in election.ballots
+    changed = voted and user_id in election.ballots
     if changed:  # only this one: assigning `ballots` would save every ballot again
         election.ballots[alias] = election.ballots.pop(user_id)
     replacements = {

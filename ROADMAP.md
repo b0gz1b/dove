@@ -14,7 +14,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 The aim is several servers with up to 100,000 members each, while staying easy to host. The times below were measured on 26 December 2026 with made-up polls on a desktop PC, not on the production host. SQLite isn't the limit: saving a vote took about 5 ms in a poll of 100,000 ballots. So keep it.
 
-8. **Finished polls out of memory**, before the web dashboard (#231). All polls are loaded at startup and stay in memory: 10,000 polls of 100 ballots took 9 s and 1.1 GB. Load finished polls when they are needed, and use SQL for lists, retention, export and erasure. Index `guild_id`, `status` and `closed_at` with expressions such as `CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.status') END` rather than new columns: an older version that saves a poll then can't leave them outdated, so the format of the database stays the same and going back stays possible. This is the riskiest step: test which polls retention deletes, and how to go back to the version before.
+8. **Finished polls, for the web dashboard (#231).** The ballots of finished polls are only read when needed, but the polls themselves all stay in memory: 5,000 polls of 100 ballots take about 75 MB and 3.5 s to start, mostly to check that no ballot is damaged. If the dashboard needs lists or searches over many more polls, use SQL. Index `guild_id`, `status` and `closed_at` with expressions such as `CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.status') END` rather than new columns: an older version that saves a poll then can't leave them outdated, so the format of the database stays the same and going back stays possible. Test which polls retention deletes.
 
 Only when the bot reaches these sizes:
 
@@ -94,6 +94,7 @@ Direct messages that are delivered, because the test members don't exist. `tests
 
 ## Limits to know before adding a command
 
+- `election.ballots` of a finished poll may read the database. In a loop over all polls, ask `Store.ballots_of` or `ballot_count` first, or every ballot comes back into memory.
 - `_MIGRATIONS` in `store.py` changes the format of the database. Once a new one is deployed, going back needs a backup, so add one only if older versions would misread the data.
 - `/election` has 24 of the 25 subcommands Discord allows, and all but a few of the 8,000 characters. A unit test fails when either limit is passed. Put new commands in `/settings`, `/privacy` or a new group, and new settings of a poll in the form that `more_settings` opens (`OptionsForm`), which can have one more field.
 - The bot deletes polls by itself in two cases: the `/settings retention` period, and 30 days after a server removes the bot. Both go through `services.expired_elections`. Treat any change there as high risk, and test which polls are kept as well as which are deleted.
