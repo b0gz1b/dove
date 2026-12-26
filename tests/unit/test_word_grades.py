@@ -235,7 +235,7 @@ def test_a_double_click_does_not_grade_the_next_option(store):
     asyncio.run(good.callback(click))
     asyncio.run(good.callback(second))
     assert menu.grades == {"Alpha": 3} and menu.option == "Beta"
-    second.response.defer.assert_awaited_once()
+    second.response.edit_message.assert_awaited_once()  # shows the current buttons
 
     third = _voter()
     third.data = {"custom_id": good.custom_id}

@@ -1898,8 +1898,9 @@ class WordGradesView(_DraftMenu):
     async def on_grade(self, interaction: discord.Interaction, *, grade: int):
         pressed = (getattr(interaction, "data", None) or {}).get("custom_id")
         if isinstance(pressed, str) and pressed != self.word_buttons[grade].custom_id:
-            # The second press of a double click: it must not grade the next option.
-            return await interaction.response.defer()
+            # The second press of a double click: it must not grade the next option. Show the menu
+            # again, as its last update may have failed.
+            return await self._change(interaction)
 
         def change():
             self.grades[self.option] = grade
@@ -5615,7 +5616,7 @@ async def edit(
     await interaction.response.defer(ephemeral=True)
     silenced = False
     may_mention = True
-    if e.mention_role and e.reminded_for is not None:
+    if e.mention_role:  # before the lock, under which the reminder may be posted
         may_mention = await _may_mention_in_poll(interaction, e)
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
         reminded = e.reminded_for is not None
