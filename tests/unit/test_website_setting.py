@@ -9,8 +9,10 @@ import pytest
 from test_dashboard import _error, _guild, _own_locks, _poll, _run
 from test_election_features import _interaction
 
+import access
 import bot
 import services
+import sign_in
 import web
 from store import Store
 
@@ -157,3 +159,27 @@ def test_every_page_links_to_the_privacy_policy_of_the_bot(tmp_path, address, sh
 
     facts = web.BotFacts(privacy_policy=lambda: address)
     _run(tmp_path, scenario, _guild(), signed_in=False)
+
+
+def test_ended_sessions_are_forgotten_without_a_visit(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "CLEAN_UP_EVERY", 0.01)
+
+    async def scenario(site):
+        sessions = site.app[web._SESSIONS]
+        await asyncio.sleep(0.05)
+        assert len(sessions._sessions) == 1
+        started = sessions._clock()
+        sessions._clock = lambda: started + sign_in.MAX_IDLE + 1
+        await asyncio.sleep(0.05)
+        assert not sessions._sessions
+
+    _run(tmp_path, scenario, _guild())
+
+
+def test_the_privacy_policy_gives_the_real_limits():
+    policy = (web.PAGES.parent / "PRIVACY.md").read_text(encoding="utf-8")
+    assert (sign_in.MAX_AGE, sign_in.MAX_IDLE) == (12 * 3600, 2 * 3600)
+    assert (sign_in.ATTEMPT_AGE, access.Answers.KEEP) == (600, 60)
+    for text in ("12 hours after", "after 2 hours", "10 minutes at most", "for 60 seconds",
+                 "12 heures après", "après 2 heures", "10 minutes au plus", "60 secondes"):
+        assert text in policy

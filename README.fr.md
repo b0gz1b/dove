@@ -124,6 +124,8 @@ Pour héberger le vôtre, suivez les étapes ci-dessous.
 | `DISCORD_TOKEN` | Jeton du bot (obligatoire) |
 | `BALLOTBOT_DB` | Chemin de la base SQLite. Par défaut : `elections.json` ; le conteneur utilise `/data/elections.json` |
 | `DEV_GUILD_ID` | Synchronise les commandes avec ce seul serveur, pour le développement. Sinon, elles sont synchronisées globalement, ce qui peut prendre du temps |
+| `WEB_BASE_URL` | Adresse du [site](#site-web) facultatif, par exemple `https://dove.example.org`. Vide : pas de site |
+| `WEB_HOST`, `WEB_PORT` | Où le bot écoute pour le site. Par défaut : `127.0.0.1` et `8080` ; le conteneur utilise `0.0.0.0` |
 
 ### Depuis les sources
 
@@ -153,6 +155,49 @@ docker compose up -d
 ```
 
 Pour mettre à jour, voir [Sauvegarder, restaurer et mettre à jour](#sauvegarder-restaurer-et-mettre-à-jour). Pour rester sur une version fixe, indiquez-la dans `.env`, par exemple `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`.
+
+### Site web
+
+DOVE peut aussi afficher les sondages et leurs résultats sur un site, où les membres se connectent avec Discord. Il est désactivé par défaut, et rien ne change si vous le laissez ainsi.
+
+Chaque personne y trouve les sondages des salons qu'elle peut voir dans Discord. Le vote reste dans Discord. Le créateur du sondage et les personnes ayant la permission **Gérer le serveur** peuvent aussi lire les bulletins sans les noms et télécharger les fichiers de `/election export`. Tous les serveurs qui utilisent votre bot ont accès au site, et leurs admins peuvent le désactiver avec `/settings website`. Les résultats publiés contiennent alors un lien vers leur page.
+
+Le bot ne parle que HTTP : un proxy inverse doit fournir le HTTPS. Pour activer le site :
+
+1. Complétez votre politique de confidentialité à partir du [PRIVACY.md](PRIVACY.md) actuel, y compris ce que votre proxy enregistre, et publiez-la. Indiquez son adresse dans le portail développeur de Discord, sous **General Information** : les pages du site y renvoient.
+2. Choisissez une adresse qui ne sert à rien d'autre, par exemple `dove.example.org`, et faites-la pointer vers votre proxy. Les cookies de connexion ne doivent pas être partagés avec un autre site, et les liens déjà publiés dans Discord ne fonctionnent plus si elle change.
+3. Dans le portail développeur, sous **OAuth2**, ajoutez `https://dove.example.org/callback` aux redirections. Aucun secret client n'est nécessaire.
+4. Configurez le proxy, comme décrit ci-dessous.
+5. Ajoutez `WEB_BASE_URL=https://dove.example.org` à `.env` et redémarrez le bot (`docker compose up -d` avec Docker). Le journal affiche `The website is at`.
+
+Si le site ne peut pas démarrer, le journal dit pourquoi et le bot fonctionne sans lui. Mettre à jour ou redémarrer le bot déconnecte tout le monde.
+
+**Avec votre propre proxy.** Envoyez toute l'adresse vers le port 8080 du bot, et limitez les requêtes de chaque visiteur, par exemple à 20 par minute pour `/sign-in` et `/callback` ensemble. DOVE ne lit jamais l'adresse des visiteurs : seul le proxy peut les distinguer. Vérifiez ce que le proxy enregistre sur les visiteurs, et ne le gardez que le temps annoncé dans votre politique.
+
+Avec Docker, `compose.yaml` ne publie pas le port. Un proxy dans un conteneur peut rejoindre le réseau du bot, `compose_default` avec les répertoires ci-dessus, et le trouver à `dove:8080`. Pour un proxy installé sur la même machine, créez `compose.override.yaml` à côté de `compose.yaml` :
+
+```yaml
+services:
+  dove:
+    ports:
+      - "127.0.0.1:8080:8080"
+```
+
+Si le proxy est sur une autre machine, mettez l'adresse privée de la machine du bot à la place de `127.0.0.1`. Les échanges entre les deux ne sont pas chiffrés : utilisez un réseau de confiance, et ne publiez jamais ce port sur Internet.
+
+**Sans proxy.** [`deploy/caddy`](deploy/caddy) est un exemple avec [Caddy](https://caddyserver.com), qui obtient le certificat HTTPS par lui-même. Il applique les limites ci-dessus et n'enregistre l'adresse d'aucun visiteur. Les ports 80 et 443 doivent être libres et accessibles depuis Internet. Démarrez d'abord le bot, puis lancez ceci depuis la copie du dépôt :
+
+```bash
+mkdir -p /opt/appdata/compose/caddy
+cp deploy/caddy/* /opt/appdata/compose/caddy/
+cd /opt/appdata/compose/caddy
+echo "SITE=dove.example.org" > .env
+docker compose up -d --build
+```
+
+Il est séparé du bot : un problème de ce côté ne peut arrêter ni les votes ni les mises à jour. Vous le mettez à jour vous-même, en copiant de nouveau les fichiers et en relançant la dernière commande.
+
+Pour désactiver le site, retirez `WEB_BASE_URL` et redémarrez le bot. Les liens déjà publiés ne fonctionnent plus.
 
 ### Sauvegarder, restaurer et mettre à jour
 

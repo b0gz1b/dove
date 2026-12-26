@@ -1,0 +1,24 @@
+# HTTPS for DOVE's website. Its own project, so that a problem here can't stop DOVE or its updates.
+services:
+  caddy:
+    build: .
+    restart: unless-stopped
+    environment:
+      SITE: ${SITE:?Write the address of the website in .env, such as SITE=dove.example.org}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - data:/data
+    networks:
+      - dove
+
+volumes:
+  data: # the certificates
+
+networks:
+  dove:
+    # Where DOVE's compose.yaml runs: the name of its directory, then _default.
+    name: compose_default
+    external: true

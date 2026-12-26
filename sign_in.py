@@ -25,6 +25,7 @@ DISCORD = "https://discord.com"
 HEADERS = {"User-Agent": "DiscordBot (https://github.com/b0gz1b/dove, 1)"}
 TIMEOUT = 10  # seconds for all the requests of a sign-in
 
+# PRIVACY.md gives these limits.
 MAX_AGE = 12 * 3600
 MAX_IDLE = 2 * 3600
 MAX_SESSIONS_EACH = 5  # per person, for several browsers
@@ -67,10 +68,13 @@ class Sessions:
         now = self._clock()
         return now - session.created >= MAX_AGE or now - session.used >= MAX_IDLE
 
-    def open(self, account: Account, language: str) -> str:
-        """Return the secret that the browser must send back."""
+    def drop_expired(self) -> None:
         for key in [key for key, session in self._sessions.items() if self._expired(session)]:
             del self._sessions[key]
+
+    def open(self, account: Account, language: str) -> str:
+        """Return the secret that the browser must send back."""
+        self.drop_expired()
         own = [k for k, s in self._sessions.items() if s.account.user_id == account.user_id]
         for key in own[:-(MAX_SESSIONS_EACH - 1)]:  # the oldest come first
             del self._sessions[key]
