@@ -47,6 +47,7 @@ The owner chose these on 24, 25 and 26 December 2026. Follow them instead of the
 - **Proxy label (#207):** "by proxy" on every poll published with names, older ones included. Never name the holder, and never show it without names.
 - **Tie-break seed (#217):** draw it when voting opens and show its SHA-256 on the poll. No outside source of randomness.
 - **#106:** turnout has its own issue (#218). A minimum time on the server is not planned.
+- **Suggested methods (#184):** the owner reviewed the methods, reasons and drawbacks in `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`, and kept them. The web guide in `site/` uses them too.
 - **Several winners (#219):** Phragmén's sequential method on approval ballots. A tie that changes who is elected is announced, with what the draw gives; approvals and earlier rounds never settle it. Ties that change nothing aren't mentioned.
 - **Two activities (#215):** if fewer than 5 people cast ballots that choose something, only people who can publish the ballots can use it. The button is only under `/election results`, not under the results posted at closing, and not for rankings of 3 options.
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
@@ -75,7 +76,6 @@ Suggested by the audit that the issues came from:
 
 ## 3. Decisions only the owner can make
 
-- **#184:** review the suggested methods, their reasons and drawbacks: `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`. The web guide in `site/` uses them too.
 - **Web guide:** publishing it needs GitHub Pages to be enabled, with GitHub Actions as its source, then the `Publish the guide` workflow to be run by hand.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 
