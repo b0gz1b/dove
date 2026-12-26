@@ -225,6 +225,13 @@ async def count_rounds(e: Election) -> list[v.CountRound]:
     ))
 
 
+async def count_duels(e: Election, option: str) -> dict[str, tuple[int, int]]:
+    """Compare an option of a closed poll with each of the others. For rankings: `voting.duels`."""
+    return await _count_once(e, f"duels:{option}", lambda: functools.partial(
+        v.duels, option, ballots_to_count(e, False)[0], e.candidates,
+    ))
+
+
 async def compare_methods(e: Election, *, recompute: bool = False) -> dict[str, v.Outcome]:
     """Count the rankings of a closed poll with every method that takes rankings and needs no
     setting, and with its own. Empty: nobody voted."""

@@ -4,6 +4,16 @@ Discord bot for polls with 24 voting methods. Tallies are computed by `whalrus`,
 
 `ROADMAP.md` says what to work on next and what needs a decision from the owner.
 
+## Working rules
+
+The owner asked for these:
+
+- Work through pull requests to `main`, one per step of the roadmap.
+- Ask the owner before any merge, release, publication or change to a secret.
+- Public texts written by an agent (issues, pull requests, comments, release notes, web pages) say that an AI agent wrote them at the owner's request.
+- Never put tokens, the owner's personal details or unpublished security problems in public texts. That includes commits and the files of this repository.
+- Keep a short list of what is waiting for the owner, and give it to them when you report.
+
 ## Commands
 
 - `make check`: everything CI runs without Discord (lint, `fuzz.py`, unit tests, `test_bot.py`). Takes a few seconds; run it before calling a change done.
@@ -17,6 +27,7 @@ Discord bot for polls with 24 voting methods. Tallies are computed by `whalrus`,
 - `services.py`: election workflows on top of `Store`. No Discord code.
 - `store.py`: `Election` dataclass and SQLite persistence.
 - `bot.py`: Discord views, embeds and slash commands. Put new logic in the modules above so it can be tested without Discord.
+- `web.py` and `pages/`: the web dashboard (#231), in the bot's process and off unless `WEB_BASE_URL` is set. It must never stop the bot, nor log who visits. `sign_in.py`: Discord sign-in and sessions, kept in memory only.
 - `backup.py`: copies the database; `deploy/dove-update.sh` runs it on the host before each update.
 - `i18n.py`: English and French messages.
 

@@ -950,7 +950,7 @@ def decimals_needed(values) -> int:
     return _MAX_DECIMALS
 
 
-def _score_parts(exact: str) -> tuple[str, str]:
+def score_parts(exact: str) -> tuple[str, str]:
     """Split an exact score in its number and its number of voters, "" for most methods."""
     number, _, voters = exact.strip("()").partition(", ")
     return number, voters
@@ -958,7 +958,7 @@ def _score_parts(exact: str) -> tuple[str, str]:
 
 def score_decimals(scores) -> int:
     """decimals_needed for a list of exact scores, as in Outcome.scores."""
-    return decimals_needed(_score_parts(exact)[0] for exact in scores)
+    return decimals_needed(score_parts(exact)[0] for exact in scores)
 
 
 def is_singular(count, language: str) -> bool:
@@ -970,7 +970,7 @@ def is_singular(count, language: str) -> bool:
 def score_message(unit: str, exact: str, language: str = "en", *,
                   decimals: int = 2) -> tuple[str, dict[str, str]]:
     """Return the English text to translate for a score of Outcome.scores, and its values."""
-    number, voters = _score_parts(exact)
+    number, voters = score_parts(exact)
     values = {"n": format_number(number, decimals=decimals, trim=unit != "average")}
     if voters:
         values["voters"] = format_number(voters)
@@ -1137,6 +1137,11 @@ ROUND_RULES = {"irv", "coombs", "baldwin", "nanson", "kim_roush"}
 _ONE_BY_ONE = {"irv", "coombs", "baldwin"}
 # These rounds count how often an option is ranked last: the higher, the worse.
 LAST_PLACE_RULES = {"coombs", "kim_roush"}
+
+
+def compares_pairs(rule_key: str) -> bool:
+    """Tell whether a method compares the options two by two."""
+    return RULES[rule_key].group == "Condorcet"
 
 
 def shows_count(rule_key: str) -> bool:
@@ -1323,6 +1328,21 @@ def best_pairs(kind: str, raw_ballots: list, candidates: list[str], order: list[
         result.leading = tuple(sorted(first, key=candidates.index))
         result.leading_suited = counts[result.leading]
     return result
+
+
+def duels(option: str, rankings: list, candidates: list[str]) -> dict[str, tuple[int, int]]:
+    """Compare an option with each of the others: how many ballots rank it higher, and lower.
+
+    The rest rank both equal. Options left out of a ballot are tied for last."""
+    better, worse = Counter(), Counter()
+    for ranking in rankings:
+        rank = {c: i for i, level in enumerate(ranking) for c in level}
+        own = rank.get(option, len(ranking))
+        for other in candidates:
+            theirs = rank.get(other, len(ranking))
+            better[other] += own < theirs
+            worse[other] += own > theirs
+    return {other: (better[other], worse[other]) for other in candidates if other != option}
 
 
 def first_choices(raw_ballots: list, candidates: list[str],

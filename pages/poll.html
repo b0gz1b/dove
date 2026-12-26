@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% import "states.html" as states with context %}
+{% import "how.html" as methods with context %}
+{% block title %}{{ e.title }} · DOVE{% endblock %}
+
+{% set label = method.label_fr if language == "fr" else method.label %}
+{% set discord_link %}https://discord.com/channels/{{ e.guild_id }}/{{ e.channel_id }}{% if e.message_id %}/{{ e.message_id }}{% endif %}{% endset %}
+
+{% macro about_method() %}
+{% if old_rules %}
+<p>{{ t("This method has changed since the poll was created. The poll keeps its original rules.") }}</p>
+{% endif %}
+<details>
+<summary>{{ t("More about this method: {method}", method=label) }}</summary>
+<p>{{ method.blurb_fr if language == "fr" else method.blurb }}</p>
+<p><a class="more" href="{{ method.wikipedia_url }}" rel="noreferrer">{{ t("Read more on Wikipedia") }}</a></p>
+</details>
+{% endmacro %}
+
+{% macro options() %}
+{% if e.candidates %}
+<ol class="options">
+{% for option in e.candidates %}
+<li>{{ option }}{% if e.option_descriptions.get(option) %}<span class="muted">{{ e.option_descriptions[option] }}</span>{% endif %}</li>
+{% endfor %}
+</ol>
+{% else %}
+<p>{{ t("No options yet.") }}</p>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+{% include "path.html" %}
+{% if result %}
+{% include "result.html" %}
+{% else %}
+<h1>{{ e.title }}</h1>
+{% if e.dummy %}
+<p><strong>{{ t("Test poll: one person can vote several times.") }}</strong></p>
+{% endif %}
+<section class="panel">
+{% if e.status == "cancelled" %}
+<p><strong>{{ t("Called off, no result") }}</strong></p>
+{% elif problem == "failed" %}
+<p><strong>{{ t("The count failed") }}</strong></p>
+{% elif problem == "counting" %}
+<p role="status"><strong>{{ t("The result isn't ready yet. Try again in a minute.") }}</strong></p>
+{% elif problem == "not posted" %}
+<p role="status"><strong>{{ states.state("closing") }}</strong></p>
+{% else %}
+<p><strong>{{ states.state(state) }}</strong></p>
+{% if state in ("collecting", "scheduled", "draft") %}
+{% if e.starts_at %}
+<p>{{ t("Voting opens: {when}", when=moment(e.starts_at)) }}</p>
+{% endif %}
+{% elif state != "closing" %}
+<p>{{ states.closing(e) }}</p>
+{% endif %}
+{% endif %}
+<p><a class="button" href="{{ discord_link }}">{{ t("Vote in Discord") if state == "waiting" else t("Open in Discord") }}</a></p>
+</section>
+{% if e.is_open %}
+<p><strong>
+{% if e.quorum %}
+{{ tn(ballots, "{count} ballot so far, {quorum} needed.", "{count} ballots so far, {quorum} needed.", quorum=e.quorum) }}
+{% else %}
+{{ tn(ballots, "{count} ballot so far.", "{count} ballots so far.") }}
+{% endif %}
+</strong> {{ t("The result appears when the poll closes. Nobody sees it before, not even the person who created the poll.") }}</p>
+{% endif %}
+<section>
+<h2>{{ t("Options") }}</h2>
+{{ options() }}
+</section>
+<section>
+<h2>{{ t("How the winner is chosen") if e.rule_key != "phragmen" else t("How the winners are chosen") }}</h2>
+<p>{{ methods.how(e, k, points) }}</p>
+{% if e.rule_key == "phragmen" and k %}
+<p>{{ tn(k, "{count} option will be elected.", "{count} options will be elected.") }}</p>
+{% endif %}
+{% if e.status != "cancelled" %}
+{% if e.blank_ballots %}
+<p>{{ t("Blank ballots are allowed. They show that someone took part, without counting for or against any option.") }}</p>
+{% endif %}
+{% if e.eligible_role_id %}
+<p>{{ t("Only members with the role {role} can vote.", role=role) if role else t("Only members with a certain role can vote") }}</p>
+{% endif %}
+{% endif %}
+{{ about_method() }}
+</section>
+{% endif %}
+{% endblock %}

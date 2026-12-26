@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{% block title %}DOVE{% endblock %}</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><a href="/?lang={{ language }}">DOVE</a></header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer>
+{% for code, name in languages.items() %}
+{% if code == language %}
+<strong>{{ name }}</strong>
+{% else %}
+<a href="{{ links[code] }}" lang="{{ code }}" hreflang="{{ code }}">{{ name }}</a>
+{% endif %}
+{% endfor %}
+{% if session %}
+<span>{{ t("Signed in as {name}", name=session.account.name) }}</span>
+<form method="post" action="/sign-out">
+<input type="hidden" name="token" value="{{ session.form_token }}">
+<button class="link">{{ t("Sign out") }}</button>
+</form>
+{% endif %}
+</footer>
+</body>
+</html>
