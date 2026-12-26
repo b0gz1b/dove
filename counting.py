@@ -1,13 +1,16 @@
-"""Which ballots of a poll count, the order they are published in, and the count. No Discord code."""
+"""Which ballots of a poll count, their published order, the count and the export. No Discord code."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 
+import i18n
+import services
 import voting as v
 from store import Election
 
@@ -247,3 +250,73 @@ async def best_pairs(e: Election) -> v.PairResult:
     return await _count_once(e, "pairs", lambda: functools.partial(
         v.best_pairs, e.ballot_kind, ballots, e.candidates, outcome.order, rules_version,
     ))
+
+
+# ---- export -----------------------------------------------------------------
+def export_data(
+    e: Election, outcome: v.Outcome, *, identified: bool, language: str = "en"
+) -> dict:
+    """Return everything needed to count a closed poll again, in the published ballot order.
+
+    This can draw that order: see `ensure_ballot_order`. `services.check_can_publish` tells who
+    may have it, and with names."""
+    ballots = effective_ballots(e)
+    by_key = {
+        # Older ballots kept the order in which their options were typed.
+        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
+        for key, (voter, ballot) in zip(ballot_keys(ballots), ballots)
+    }
+    return {
+        "poll": {
+            "id": e.id,
+            "title": e.title,
+            "method": e.rule_key,
+            "ballot": e.ballot_kind,
+            "options": e.candidates,
+            "settings": e.options,
+            # The words behind the grades 0, 1, 2…
+            **({"grade_words": v.GRADE_WORDS[language]}
+               if e.options.get("grade_words") else {}),
+            "test_poll": e.dummy,
+            "blank_ballots": e.blank_ballots,
+            "quorum": e.quorum,
+            "role_members_at_closing": e.role_members,
+            "created_at": e.created_at,
+            "closed_at": e.closed_at,
+            "tie_break_seed": e.tie_break_seed,
+            "rules_version": e.rules_version,
+        },
+        "results": {
+            "winners": outcome.winners,
+            "ranking": outcome.order,
+            "scores": outcome.scores,
+            "rounds": [dataclasses.asdict(round_result) for round_result in outcome.rounds],
+            "decided_by_tie_break": outcome.tie_break_decided,
+            **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
+            "error": outcome.error,
+        },
+        "ballots": [
+            {
+                "voter_id": by_key[key][0],
+                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
+                "ballot": by_key[key][1],
+            }
+            if identified
+            else {"ballot": by_key[key][1]}
+            for key in ensure_ballot_order(e)
+        ],
+    }
+
+
+def export_files(
+    e: Election, outcome: v.Outcome, *, identified: bool, language: str
+) -> dict[str, bytes]:
+    """Return the files of `export_data` by name: JSON, and CSV for a spreadsheet."""
+    data = export_data(e, outcome, identified=identified, language=language)
+    labels = tuple(i18n.translate(language, text) for text in ("Ballot", "Voter", "By proxy"))
+    # What a spreadsheet expects where decimals are written with a comma
+    delimiter = ";" if language == "fr" else ","
+    return {
+        f"dove-poll-{e.id}.json": json.dumps(data, ensure_ascii=False, indent=2).encode(),
+        f"dove-poll-{e.id}.csv": services.ballots_csv(data, labels=labels, delimiter=delimiter),
+    }

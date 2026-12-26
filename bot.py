@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import dataclasses
 import functools
 import inspect
 import io
@@ -49,6 +48,8 @@ from counting import (
     effective_ballot_for,
     effective_ballots,
     ensure_ballot_order,
+    export_data as export_data,  # for the tests
+    export_files,
     tally as tally,  # for the tests
 )
 from store import Election, OptionSubmission, Store
@@ -6355,17 +6356,10 @@ def _publication_refusal(
     interaction: discord.Interaction, e: Election, identified: bool
 ) -> str | None:
     """Explain why the caller can't get this poll's ballots, if they can't."""
-    if not can_manage(interaction, e):
-        return _t(
-            e.guild_id,
-            "Only the poll creator or someone with **Manage Server** can publish ballots.",
-        )
-    if identified and not e.public_ballots:
-        return _t(e.guild_id, "This poll doesn't allow publishing names.")
-    if e.status == "cancelled":
-        return _not_open_text(e)
-    if e.status != "closed":
-        return _t(e.guild_id, "Ballots can only be published once the poll is closed.")
+    try:
+        services.check_can_publish(e, identified, is_manager=can_manage(interaction, e))
+    except v.BallotError as err:
+        return i18n.ballot_error(err, _language(e.guild_id))
     return None
 
 
@@ -6436,56 +6430,6 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
         )
 
 
-def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
-    """Return everything needed to count a closed poll again, in the published ballot order."""
-    ballots = effective_ballots(e)
-    by_key = {
-        # Older ballots kept the order in which their options were typed.
-        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
-        for key, (voter, ballot) in zip(ballot_keys(ballots), ballots)
-    }
-    return {
-        "poll": {
-            "id": e.id,
-            "title": e.title,
-            "method": e.rule_key,
-            "ballot": e.ballot_kind,
-            "options": e.candidates,
-            "settings": e.options,
-            # The words behind the grades 0, 1, 2…
-            **({"grade_words": v.GRADE_WORDS[_language(e.guild_id)]}
-               if e.options.get("grade_words") else {}),
-            "test_poll": e.dummy,
-            "blank_ballots": e.blank_ballots,
-            "quorum": e.quorum,
-            "role_members_at_closing": e.role_members,
-            "created_at": e.created_at,
-            "closed_at": e.closed_at,
-            "tie_break_seed": e.tie_break_seed,
-            "rules_version": e.rules_version,
-        },
-        "results": {
-            "winners": outcome.winners,
-            "ranking": outcome.order,
-            "scores": outcome.scores,
-            "rounds": [dataclasses.asdict(round_result) for round_result in outcome.rounds],
-            "decided_by_tie_break": outcome.tie_break_decided,
-            **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
-            "error": outcome.error,
-        },
-        "ballots": [
-            {
-                "voter_id": by_key[key][0],
-                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
-                "ballot": by_key[key][1],
-            }
-            if identified
-            else {"ballot": by_key[key][1]}
-            for key in ensure_ballot_order(e)
-        ],
-    }
-
-
 @election.command(
     name="export", description="Get a closed poll as a file / Exporter un sondage clos"
 )
@@ -6502,20 +6446,12 @@ async def export(interaction: discord.Interaction, election_id: int, identified:
     if refusal:
         return await interaction.response.send_message(refusal, ephemeral=True)
     await interaction.response.defer(ephemeral=True)
-    data = export_data(e, await count_closed(e), identified=identified)
-    await store.save(e)  # exporting may have drawn the ballot order
-    content = json.dumps(data, ensure_ascii=False, indent=2).encode()
-    table = services.ballots_csv(
-        data,
-        labels=tuple(_t(e.guild_id, label) for label in ("Ballot", "Voter", "By proxy")),
-        # What a spreadsheet expects where decimals are written with a comma
-        delimiter=";" if _language(e.guild_id) == "fr" else ",",
+    files = export_files(
+        e, await count_closed(e), identified=identified, language=_language(e.guild_id)
     )
+    await store.save(e)  # exporting may have drawn the ballot order
     await interaction.followup.send(
-        files=[
-            discord.File(io.BytesIO(content), f"dove-poll-{e.id}.json"),
-            discord.File(io.BytesIO(table), f"dove-poll-{e.id}.csv"),
-        ],
+        files=[discord.File(io.BytesIO(content), name) for name, content in files.items()],
         ephemeral=True,
     )
 
