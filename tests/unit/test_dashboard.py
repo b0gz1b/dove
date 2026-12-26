@@ -25,6 +25,12 @@ GENERAL, HIDDEN = 100, 101
 SITE = web.Settings("http://localhost:8080")
 
 
+@pytest.fixture(autouse=True)
+def _own_locks(monkeypatch):
+    # A lock that was waited for belongs to one event loop, and each test runs its own.
+    monkeypatch.setattr(dashboard.counting, "_count_locks", {})
+
+
 def _error(kind, code):
     return kind(MagicMock(status=404, reason=""), {"code": code, "message": ""})
 
