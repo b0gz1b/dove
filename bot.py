@@ -4530,7 +4530,10 @@ class BallotBot(commands.Bot):
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self._shutdown_task: asyncio.Task | None = None
-        self.website = web.Website()
+        self.website = web.Website(web.BotFacts(
+            application_id=lambda: self.application_id,
+            server_ids=lambda: {guild.id for guild in self.guilds} if self.is_ready() else None,
+        ))
 
     def _on_sigterm(self):
         if self._shutdown_task is None:
@@ -6889,6 +6892,7 @@ async def privacy_erase(interaction: discord.Interaction):
         return text
 
     async def erase(click: discord.Interaction) -> str:
+        bot.website.forget(click.user.id)
         await _saves_settled()
         changed = services.erase_member(store, str(click.user.id))
         try:

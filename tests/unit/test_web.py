@@ -36,6 +36,7 @@ def test_settings():
     assert web.read_settings({"WEB_BASE_URL": f"{ADDRESS}/"}) == web.Settings(
         ADDRESS, "127.0.0.1", 8080
     )
+    assert web.read_settings({"WEB_BASE_URL": "HTTPS://Dove.Example.org:443"}).base_url == ADDRESS
     assert web.read_settings(
         {"WEB_BASE_URL": "http://localhost:9000", "WEB_HOST": "0.0.0.0", "WEB_PORT": "9000"}
     ) == web.Settings("http://localhost:9000", "0.0.0.0", 9000)

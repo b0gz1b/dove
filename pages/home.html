@@ -2,5 +2,9 @@
 {% block content %}
 <h1>{{ t("Polls for your Discord server") }}</h1>
 <p>{{ t("DOVE is a Discord bot for polls with many voting methods.") }}</p>
-<p>{{ t("This website is new: you can't sign in yet. For now, use DOVE in Discord.") }}</p>
+<p>{{ t("This website is new: it doesn't show your polls yet. For now, use DOVE in Discord.") }}</p>
+{% if not session %}
+<p><a class="button" href="/sign-in?lang={{ language }}">{{ t("Sign in with Discord") }}</a></p>
+<p>{{ t("DOVE will see your Discord name and your list of servers. It can't read your messages or post as you.") }}</p>
+{% endif %}
 {% endblock %}

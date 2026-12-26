@@ -19,6 +19,13 @@
 <a href="/?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}">{{ name }}</a>
 {% endif %}
 {% endfor %}
+{% if session %}
+<span>{{ t("Signed in as {name}", name=session.account.name) }}</span>
+<form method="post" action="/sign-out">
+<input type="hidden" name="token" value="{{ session.form_token }}">
+<button class="link">{{ t("Sign out") }}</button>
+</form>
+{% endif %}
 </footer>
 </body>
 </html>

@@ -6,10 +6,13 @@ who visits: no access log, no address.
 
 from __future__ import annotations
 
+import functools
+import hmac
 import logging
 import os
+import secrets
 import traceback
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -17,8 +20,10 @@ from urllib.parse import urlsplit
 
 import jinja2
 from aiohttp import web
+from yarl import URL
 
 import i18n
+import sign_in
 
 log = logging.getLogger("ballotbot")
 
@@ -26,6 +31,8 @@ PAGES = Path(__file__).parent / "pages"
 LANGUAGES = {"en": "English", "fr": "Français"}
 # Seconds left to answer the requests in progress when the bot stops. Docker allows 10 in all.
 STOP_TIMEOUT = 2
+# Seconds to accept DOVE on Discord's page.
+SIGN_IN_TIMEOUT = 600
 
 HEADERS = {
     "Content-Security-Policy": (
@@ -50,6 +57,23 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8080
 
+    @property
+    def callback(self) -> str:
+        """The address that must be listed in the OAuth2 redirects of the Discord application."""
+        return f"{self.base_url}/callback"
+
+    @property
+    def secure(self) -> bool:
+        return self.base_url.startswith("https:")
+
+
+@dataclass(frozen=True)
+class BotFacts:
+    """What the website asks the bot. Both return None while the bot isn't connected."""
+
+    application_id: Callable[[], int | None] = lambda: None
+    server_ids: Callable[[], Collection[int] | None] = lambda: None
+
 
 def read_settings(environ: Mapping[str, str]) -> Settings | None:
     """Read the settings of the website. None: it is off. Raises ValueError if one is wrong."""
@@ -73,17 +97,20 @@ def read_settings(environ: Mapping[str, str]) -> Settings | None:
     if not (port.isascii() and port.isdecimal() and 1 <= int(port) <= 65535):
         raise ValueError("WEB_PORT must be a number from 1 to 65535.")
     return Settings(
-        base_url=f"{parts.scheme}://{parts.netloc}",
+        base_url=str(URL(address).origin()),  # written as browsers do in the Origin header
         host=environ.get("WEB_HOST", "").strip() or "127.0.0.1",
         port=int(port),
     )
 
 
 def language_of(request: web.Request) -> str:
-    """Return the language chosen with a link, or else the first one the browser asks for."""
+    """Return the language chosen with a link, or else that of the session or of the browser."""
     chosen = request.query.get("lang")
     if chosen in LANGUAGES:
         return chosen
+    session = session_of(request)
+    if session:
+        return session.language
     for wanted in request.headers.get("Accept-Language", "").split(","):
         language = i18n.supported(wanted.partition(";")[0].strip().lower())
         if language:
@@ -107,16 +134,50 @@ def load_pages() -> jinja2.Environment:
 
 _PAGES = web.AppKey("pages", jinja2.Environment)
 _STYLE = web.AppKey("style", str)
+_SETTINGS = web.AppKey("settings", Settings)
+_FACTS = web.AppKey("facts", BotFacts)
+_SESSIONS = web.AppKey("sessions", sign_in.Sessions)
+_DISCORD = web.AppKey("discord", sign_in.Discord)
+
+
+def _cookie_name(request: web.Request, name: str) -> str:
+    # Browsers refuse a __Host- cookie set by another subdomain, but want HTTPS for it.
+    return f"__Host-{name}" if request.app[_SETTINGS].secure else name
+
+
+def _set_cookie(
+    request: web.Request, response: web.Response, name: str, value: str, max_age: int
+) -> None:
+    """Set a cookie, or delete it if `max_age` is 0."""
+    # Not Strict: the browser comes back from Discord, or from a link in a message.
+    response.set_cookie(
+        _cookie_name(request, name), value, max_age=max_age, path="/", httponly=True,
+        samesite="Lax", secure=request.app[_SETTINGS].secure,
+    )
+
+
+def _cookie(request: web.Request, name: str) -> str:
+    return request.cookies.get(_cookie_name(request, name), "")
+
+
+def session_of(request: web.Request) -> sign_in.Session | None:
+    return request.app[_SESSIONS].get(_cookie(request, "session"))
+
+
+def _same(one: str, other: str) -> bool:
+    return hmac.compare_digest(one.encode(errors="replace"), other.encode(errors="replace"))
 
 
 def render(request: web.Request, page: str, *, status: int = 200, **values) -> web.Response:
-    language = language_of(request)
+    language, session = language_of(request), session_of(request)
+    if session:
+        session.language = language  # keep the one just chosen with a link
 
     def t(text: str, **parts) -> str:
         return i18n.translate(language, text, **parts)
 
     html = request.app[_PAGES].get_template(page).render(
-        t=t, language=language, languages=LANGUAGES, **values
+        t=t, language=language, languages=LANGUAGES, session=session, **values
     )
     return web.Response(text=html, status=status, content_type="text/html")
 
@@ -125,8 +186,97 @@ async def home(request: web.Request) -> web.Response:
     return render(request, "home.html")
 
 
+def _redirect(address: str) -> web.Response:
+    return web.Response(status=HTTPStatus.SEE_OTHER, headers={"Location": address})
+
+
+async def start_sign_in(request: web.Request) -> web.Response:
+    """Send the browser to Discord. Its cookie proves later that it started this sign-in."""
+    client_id = request.app[_FACTS].application_id()
+    if client_id is None:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
+    state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
+    chosen = request.query.get("lang")
+    language = chosen if chosen in LANGUAGES else ""
+    response = _redirect(
+        sign_in.authorize_url(client_id, request.app[_SETTINGS].callback, state, verifier)
+    )
+    _set_cookie(request, response, "sign-in", f"{state}.{verifier}.{language}", SIGN_IN_TIMEOUT)
+    return response
+
+
+async def finish_sign_in(request: web.Request) -> web.Response:
+    """Discord sends the browser back here, with a code that works once."""
+    response = await _finish_sign_in(request)
+    _set_cookie(request, response, "sign-in", "", 0)
+    return response
+
+
+async def _finish_sign_in(request: web.Request) -> web.Response:
+    app = request.app
+    state, _, rest = _cookie(request, "sign-in").partition(".")
+    verifier, _, language = rest.partition(".")
+    if not (state and verifier and _same(state, request.query.get("state", ""))):
+        return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
+    if request.query.get("error") == "access_denied":  # they chose Cancel
+        return _redirect(f"/?lang={language}" if language in LANGUAGES else "/")
+    code = request.query.get("code")
+    if not code:
+        return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
+    client_id, shared = app[_FACTS].application_id(), app[_FACTS].server_ids()
+    if client_id is None or shared is None:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
+    try:
+        account = await app[_DISCORD].account(
+            client_id, app[_SETTINGS].callback, code, verifier, shared
+        )
+    except sign_in.Refused:
+        return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
+    except sign_in.Unavailable as error:
+        log.warning("A sign-in to the website failed: %s", error)
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
+    if language not in LANGUAGES:
+        language = account.language or "en"
+    app[_SESSIONS].close(_cookie(request, "session"))
+    response = _redirect("/")
+    _set_cookie(
+        request, response, "session", app[_SESSIONS].open(account, language), sign_in.MAX_AGE
+    )
+    return response
+
+
+def form(handler):
+    """Accept a form only if it comes from our own page. Every POST must go through this."""
+
+    @functools.wraps(handler)
+    async def checked(request: web.Request) -> web.StreamResponse:
+        if request.headers.get("Origin") != request.app[_SETTINGS].base_url:
+            raise web.HTTPForbidden
+        session = session_of(request)
+        if session is None:  # it expired while the page was open
+            return _redirect("/")
+        token = (await request.post()).get("token")
+        if not isinstance(token, str) or not _same(token, session.form_token):
+            raise web.HTTPForbidden
+        return await handler(request)
+
+    return checked
+
+
+@form
+async def sign_out(request: web.Request) -> web.Response:
+    response = _redirect(f"/?lang={language_of(request)}")
+    request.app[_SESSIONS].close(_cookie(request, "session"))
+    _set_cookie(request, response, "session", "", 0)
+    return response
+
+
 async def style(request: web.Request) -> web.Response:
     return web.Response(text=request.app[_STYLE], content_type="text/css")
+
+
+def _error(request: web.Request, status: int, problem: str = "") -> web.Response:
+    return render(request, "error.html", status=status, problem=problem)
 
 
 @web.middleware
@@ -146,7 +296,7 @@ async def _show_errors(request: web.Request, handler) -> web.StreamResponse:
             "".join(traceback.format_tb(error.__traceback__)),
         )
         status, allowed = HTTPStatus.INTERNAL_SERVER_ERROR, None
-    response = render(request, "error.html", status=status, missing=status == HTTPStatus.NOT_FOUND)
+    response = _error(request, status, "missing" if status == HTTPStatus.NOT_FOUND else "")
     if allowed:
         response.headers["Allow"] = allowed
     return response
@@ -156,20 +306,30 @@ async def _add_headers(request: web.Request, response: web.StreamResponse) -> No
     response.headers.update(HEADERS)
 
 
-def make_app() -> web.Application:
+def make_app(
+    settings: Settings = Settings("http://localhost:8080"), facts: BotFacts = BotFacts()
+) -> web.Application:
     app = web.Application(middlewares=[_show_errors])
+    app[_SETTINGS] = settings
+    app[_FACTS] = facts
+    app[_SESSIONS] = sign_in.Sessions()
+    app[_DISCORD] = sign_in.Discord()
     app[_PAGES] = load_pages()
     app[_STYLE] = (PAGES / "style.css").read_text(encoding="utf-8")
     app.on_response_prepare.append(_add_headers)
     app.router.add_get("/", home)
     app.router.add_get("/style.css", style)
+    app.router.add_get("/sign-in", start_sign_in, allow_head=False)
+    app.router.add_get("/callback", finish_sign_in, allow_head=False)
+    app.router.add_post("/sign-out", sign_out)
     return app
 
 
 class Website:
     """Starts and stops with the bot. Neither can raise an error."""
 
-    def __init__(self):
+    def __init__(self, facts: BotFacts = BotFacts()):
+        self._facts = facts
         self._runner: web.AppRunner | None = None
 
     async def start(self, environ: Mapping[str, str] = os.environ) -> None:
@@ -179,7 +339,7 @@ class Website:
             if settings is None:
                 return
             runner = web.AppRunner(
-                make_app(), access_log=None, logger=_silent, shutdown_timeout=STOP_TIMEOUT
+                make_app(settings, self._facts), access_log=None, logger=_silent, shutdown_timeout=STOP_TIMEOUT
             )
             await runner.setup()
             await web.TCPSite(runner, settings.host, settings.port).start()
@@ -190,6 +350,11 @@ class Website:
             return
         self._runner = runner
         log.info("The website is at %s (port %d)", settings.base_url, settings.port)
+
+    def forget(self, user_id: int) -> None:
+        """Sign someone out, when they erase their data."""
+        if self._runner is not None:
+            self._runner.app[_SESSIONS].forget(user_id)
 
     async def stop(self) -> None:
         runner, self._runner = self._runner, None

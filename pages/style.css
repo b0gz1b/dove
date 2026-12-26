@@ -34,13 +34,22 @@ body {
 header { background: #0b1a3a; }
 header, main, footer { padding: .5rem max(1rem, calc((100% - 65rem) / 2)); }
 main { flex: 1; padding-block: 2rem; }
-footer { display: flex; gap: 1.25rem; align-items: center; border-top: 1px solid var(--border); }
+footer { display: flex; flex-wrap: wrap; column-gap: 1.25rem; align-items: center; border-top: 1px solid var(--border); }
 
 a { color: var(--accent); }
-header a, footer a, footer strong { display: inline-flex; align-items: center; min-height: 2.75rem; }
+header a, footer a, footer strong, footer button { display: inline-flex; align-items: center; min-height: 2.75rem; }
 header a { color: #ffffff; font-size: 1.35rem; font-weight: 800; text-decoration: none; }
 
 h1 { margin: 0 0 1rem; font-size: 2rem; line-height: 1.15; }
+.button {
+  display: inline-flex; align-items: center; min-height: 3rem; padding: .5rem 1.25rem;
+  border-radius: .5rem; background: var(--text); color: var(--background);
+  font-weight: 600; text-decoration: none;
+}
+button.link {
+  padding: 0; border: 0; background: none; color: var(--accent);
+  font: inherit; text-decoration: underline; cursor: pointer;
+}
 p { max-width: 42rem; margin: 0 0 1rem; }
 
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
