@@ -1,6 +1,7 @@
 """What happens when the database can't be written, for instance because the disk is full."""
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -189,12 +190,20 @@ def test_erasure_says_so_each_time_it_cannot_be_saved(store, monkeypatch):
 def test_erasure_waits_for_a_change_that_may_be_undone(store, monkeypatch, change):
     election = _poll(store, ballots={"5": "Alpha"})
     _fail(monkeypatch, store, True)
+    fail, may_fail = store._write_snapshot, threading.Event()
+
+    def held(*args):  # or the save could already have failed when this test looks at the poll
+        may_fail.wait(5)
+        fail(*args)
+
+    monkeypatch.setattr(store, "_write_snapshot", held)
 
     async def run():
         action = getattr(bot, f"{change}_election")(MagicMock(), election)
         pending = asyncio.create_task(action)
         await asyncio.sleep(0)
         assert not election.is_open
+        may_fail.set()
         interaction = _interaction(5)
         await bot.privacy_erase.callback(interaction)
         view = interaction.response.send_message.await_args.kwargs["view"]
