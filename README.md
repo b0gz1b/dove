@@ -4,7 +4,7 @@ English | [Français](README.fr.md)
 
 [![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![License](https://img.shields.io/github/license/b0gz1b/dove?label=License)](LICENSE)
 
-**Discord Options & Voting Engine** is a Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Messages are available in English and French, per server.
+**Discord Options & Voting Engine** is a Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Polls are in English or French, as each server chooses, and private answers follow each member's Discord language.
 
 **[Add DOVE to your server](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, or [host it yourself](#running-the-bot).
 
@@ -84,6 +84,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 | Manage your data | `/privacy export`, `erase` |
 
 - **Editing:** once voting is open, only the closing time and the reminder can change.
+- **Languages:** `/settings language` sets the language of polls, results and direct messages. Private answers and forms are in the member's Discord language if it is English or French, and in the server's otherwise.
 - **Finding your ballot:** a closed poll keeps the **My ballot** button, which privately gives the number of your ballot in the published list and in the export. It lets you spot a mistake, but doesn't prove that the bot is honest.
 - **Blank ballots:** if the poll allows them, the voting screen also offers to cast a blank ballot, for people who want to take part without choosing. Blank ballots are included in the number of ballots, and the results say how many there are. They are published and exported like the others, but the method never counts them.
 - **Word grades:** in Majority Judgment, voters choose a word for each option: Excellent, Very good, Good, Fairly good, Poor or Reject. The results show the median word of each option and how many people gave each grade, however few ballots there are. The words are saved and exported as numbers, from 5 (Excellent) to 0 (Reject). Set `max_grade` to grade with numbers instead.

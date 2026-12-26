@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![Licence](https://img.shields.io/github/license/b0gz1b/dove?label=Licence)](LICENSE)
 
-**Discord Options & Voting Engine** est un bot Discord qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les messages sont disponibles en français et en anglais, au choix de chaque serveur.
+**Discord Options & Voting Engine** est un bot Discord qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les sondages sont en français ou en anglais, au choix de chaque serveur, et les réponses privées suivent la langue Discord de chaque membre.
 
 **[Ajouter DOVE à votre serveur](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, ou [l'héberger vous-même](#héberger-le-bot).
 
@@ -84,6 +84,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 | Gérer ses données | `/privacy export`, `erase` |
 
 - **Modification :** une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.
+- **Langues :** `/settings language` règle la langue des sondages, des résultats et des messages directs. Les réponses privées et les formulaires sont dans la langue Discord du membre si c'est le français ou l'anglais, et dans celle du serveur sinon.
 - **Retrouver son bulletin :** un sondage clos garde le bouton **Mon bulletin**, qui donne en privé le numéro de votre bulletin dans la liste publiée et dans l'export. Cela permet de repérer une erreur, mais ne prouve pas que le bot est honnête.
 - **Vote blanc :** si le sondage l'autorise, l'écran de vote propose aussi de voter blanc, pour participer sans choisir. Les bulletins blancs sont compris dans le nombre de bulletins, et les résultats indiquent combien il y en a. Ils sont publiés et exportés comme les autres, mais la méthode ne les compte jamais.
 - **Mentions :** au jugement majoritaire, on choisit une mention pour chaque option : Excellent, Très bien, Bien, Assez bien, Passable ou À rejeter. Les résultats montrent la mention médiane de chaque option et combien de personnes ont donné chaque mention, même s'il y a peu de bulletins. Les mentions sont enregistrées et exportées sous forme de nombres, de 5 (Excellent) à 0 (À rejeter). Définissez `max_grade` pour noter plutôt avec des nombres.

@@ -248,7 +248,7 @@ _FR = {
     "The poll couldn't be cancelled, so nothing changed. Please try again.": "Le sondage n'a pas pu être annulé, donc rien n'a changé. Veuillez réessayer.",
     "Finished polls no longer contain any of your data.": "Les sondages terminés ne contiennent plus aucune de vos données.",
     "Your data was erased, but this isn't saved yet. DOVE will keep trying. Use `/privacy erase` again in a few minutes to check.": "Vos données ont été effacées, mais ce n'est pas encore enregistré. DOVE va réessayer. Utilisez de nouveau `/privacy erase` dans quelques minutes pour vérifier.",
-    "DOVE now speaks **{language}** on this server.": "DOVE parle maintenant **{language}** sur ce serveur.",
+    "Polls and other public messages are now in **{language}**. Private answers are in each member's Discord language if it is English or French, and in this one otherwise.": "Les sondages et les autres messages publics sont maintenant en **{language}**. Les réponses privées sont dans la langue Discord de chaque membre si c'est le français ou l'anglais, et dans celle-ci sinon.",
     "English": "anglais",
     "French": "français",
     "How to vote": "Comment voter",
@@ -524,9 +524,19 @@ def language_for(store, guild_id: int | None) -> str:
     return store.guild_setting(guild_id, "language", "en")
 
 
-def tr(store, guild_id: int | None, text: str, **values) -> str:
-    translated = _FR.get(text, text) if language_for(store, guild_id) == "fr" else text
+def supported(locale) -> str | None:
+    """Return the language of a Discord locale, such as `en-US`, or None if there are no texts."""
+    language = str(locale).partition("-")[0]
+    return language if language in ("en", "fr") else None
+
+
+def translate(language: str, text: str, /, **values) -> str:
+    translated = _FR.get(text, text) if language == "fr" else text
     return translated.format(**values) if values else translated
+
+
+def tr(store, guild_id: int | None, text: str, **values) -> str:
+    return translate(language_for(store, guild_id), text, **values)
 
 
 def local_number(text: str, language: str) -> str:
