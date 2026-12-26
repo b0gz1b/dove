@@ -361,6 +361,32 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
     return settings, names, missing
 
 
+def poll_from_discord(question: str, answers: list[str]) -> tuple[dict, list[str]]:
+    """Read what a new poll takes from one of Discord's own polls (#220).
+
+    Return the settings for `create_election`, except the method, and the options to propose.
+    Votes are never read. Names are checked once the form is sent, so that people can correct
+    them there."""
+    def one_line(text: str) -> str:
+        return " ".join(text.split())
+
+    settings = {
+        "title": one_line(question)[:150].rstrip(),  # Discord allows 300 characters
+        "rule_key": None,
+        "open_submissions": False,
+        "k": None,
+        "points": None,
+        "max_grade": None,
+        "duration_minutes": None,
+        "start_at": None,
+        "manual_start": False,
+        "eligible_role_id": None,
+        "reminder_minutes": None,
+        "time_zone": None,
+    }
+    return settings, [name for name in map(one_line, answers) if name]
+
+
 def is_not_started(election: Election) -> bool:
     return election.status in ("submitting", "nominating", "draft", "scheduled")
 

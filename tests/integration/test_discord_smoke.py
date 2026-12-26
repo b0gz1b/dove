@@ -3,6 +3,7 @@ import importlib
 import os
 import sys
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -156,7 +157,8 @@ async def _run_smoke(token, guild_id, database_path):
         commands_by_name = {command.name: command for command in registered}
         assert "election" in commands_by_name
         assert "settings" in commands_by_name
-        assert commands_by_name["Copy this poll"].type is discord.AppCommandType.message
+        for menu in ("Copy this poll", "Turn into a DOVE poll"):
+            assert commands_by_name[menu].type is discord.AppCommandType.message
         election_commands = {option.name for option in commands_by_name["election"].options}
         assert election_commands == {
             command.name for command in ballot_bot.election.commands
@@ -475,6 +477,30 @@ async def _run_smoke(token, guild_id, database_path):
                 assert "Comparison of voting methods" in (
                     comparison.followup_messages[-1][1]["embed"].title
                 )
+
+        native = discord.Poll(question="Smoke native poll", duration=timedelta(hours=1))
+        native.add_answer(text="Tea: green, hot", emoji="\N{TEACUP WITHOUT HANDLE}")
+        native.add_answer(text="Coffee")
+        native_message = await channel.send(poll=native)
+        messages.append(native_message)
+        converter = _SmokeInteraction(client, channel, guild_id, 56001)
+        converter.permissions = discord.Permissions.all()
+        await ballot_bot.convert_poll.callback(
+            converter, await channel.fetch_message(native_message.id)
+        )
+        form = converter.response.modals[-1]
+        assert form.title_field.default == "Smoke native poll"
+        assert form.field.default == "Tea: green, hot\nCoffee"
+        form.title_field._value, form.field._value = form.title_field.default, form.field.default
+        form.method._values = ["approval"]
+        converted_id = ballot_bot.store.next_id
+        submitted = _SmokeInteraction(client, channel, guild_id, 56001)
+        submitted.permissions = discord.Permissions.all()
+        await form.on_submit(submitted)
+        converted = ballot_bot.store.get(converted_id, guild_id)
+        assert (converted.rule_key, converted.status) == ("approval", "open")
+        assert converted.candidates == ["Tea: green, hot", "Coffee"]
+        messages.append(await submitted.original_response())
 
         two_round_id = ballot_bot.store.next_id
         two_round_creator = _SmokeInteraction(client, channel, guild_id, 55001)

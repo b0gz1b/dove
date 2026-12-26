@@ -351,6 +351,9 @@ RULES: dict[str, RuleSpec] = {
     for s in _SPECS
 }
 
+# Rules that work without choosing `k` or `points`, for forms that don't ask for them
+RULES_WITHOUT_SETTINGS = [s.key for s in _SPECS if not {"k", "points"} & set(s.needs)]
+
 # Rules that can all be run on the same ranked ballots (used by "compare")
 COMPARABLE_ON_RANKINGS = [s.key for s in _SPECS
                           if s.ballot == "ranking" and not s.needs]

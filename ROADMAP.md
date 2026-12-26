@@ -16,7 +16,7 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Later, without a date
 
-#219 and #220 (after #183).
+#219.
 
 After 1.0: the other phases of #231, the web dashboard, in the order of the issue. Its groundwork comes after #164 and #166, and creating polls from the web after #165 and #189.
 
@@ -52,6 +52,7 @@ Defaults chosen while writing them, which the owner has not reviewed one by one:
 - **#210:** the setting `max_grade` turns numbers on. The files exported keep numbers.
 - **#212:** direct messages and dates used as option names stay in the server's language.
 
+- **#220:** a poll made from a Discord poll has no closing time, and k-Approval and custom points aren't offered, as they need a setting.
 - **#215:** an option suits a voter who approved it, ranked it first or second, or gave it their best grade. After two options tied for first, nothing is second.
 
 Defaults suggested by the audit, which the owner has not reviewed one by one:
