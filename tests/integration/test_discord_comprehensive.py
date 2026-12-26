@@ -3,123 +3,16 @@ Comprehensive Discord integration tests for uncovered voting rules and edge case
 """
 
 import asyncio
-import importlib
 import os
-import sys
 import uuid
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
 
-from store import Store
+from test_discord_smoke import _login_with_fresh_bot, _member, _ranking_form, _SmokeInteraction
 
 
 pytestmark = pytest.mark.integration
-
-
-class _SmokeResponse:
-    def __init__(self, client, channel):
-        self.client = client
-        self.channel = channel
-        self.messages = []
-        self.edits = []
-        self.modals = []
-        self.original_message = None
-
-    async def send_message(self, content=None, **kwargs):
-        self.messages.append((content, kwargs))
-        if not kwargs.get("ephemeral", False):
-            message = await self._send_to_channel(content, kwargs)
-            if kwargs.get("embed") is not None or kwargs.get("embeds"):
-                self.original_message = message
-
-    async def defer(self, **kwargs):
-        self.deferred = kwargs
-
-    async def edit_message(self, **kwargs):
-        self.edits.append(kwargs)
-
-    async def send_modal(self, modal):
-        self.modals.append(modal)
-
-    async def _send_to_channel(self, content, kwargs):
-        message = await self.channel.send(
-            content=content,
-            **{key: value for key, value in kwargs.items() if key != "ephemeral"},
-        )
-        self.client._smoke_messages.append(message)
-        return message
-
-
-class _SmokeInteraction:
-    def __init__(self, client, channel, guild_id, user_id, *, manage_guild=False):
-        self.client = client
-        self.channel_id = channel.id
-        self.guild_id = guild_id
-        self.user = SimpleNamespace(id=user_id, display_name=f"Test user {user_id}")
-        self.permissions = SimpleNamespace(manage_guild=manage_guild)
-        self.app_permissions = discord.Permissions.all()
-        self.channel = channel
-        self.response = _SmokeResponse(client, channel)
-        self.followup_messages = []
-        self.guild = SimpleNamespace(
-            id=guild_id,
-            get_member=lambda uid: SimpleNamespace(
-                id=uid, display_name=f"Test user {uid}", bot=False
-            ),
-            get_channel_or_thread=client.get_channel,
-        )
-
-        async def send_followup(content=None, **kwargs):
-            self.followup_messages.append((content, kwargs))
-            if not kwargs.get("ephemeral", False):
-                return await self.response._send_to_channel(content, kwargs)
-            return None
-
-        self.followup = SimpleNamespace(send=AsyncMock(side_effect=send_followup))
-
-    async def original_response(self):
-        assert self.response.original_message is not None
-        return self.response.original_message
-
-
-def _member(user_id):
-    member = MagicMock(spec=discord.Member)
-    member.id = user_id
-    member.display_name = f"Test user {user_id}"
-    member.bot = False
-    member._roles = []
-    member.is_timed_out.return_value = False
-    return member
-
-
-async def _login_with_fresh_bot(token, database_path):
-    """Create a new bot and login session for every retry attempt."""
-    for attempt in range(3):
-        if "bot" in sys.modules:
-            ballot_bot = importlib.reload(sys.modules["bot"])
-        else:
-            ballot_bot = importlib.import_module("bot")
-        ballot_bot.store = Store(database_path)
-        client = ballot_bot.bot
-        try:
-            await client.login(token=token)
-            return ballot_bot, client
-        except (
-            RuntimeError,
-            discord.HTTPException,
-            discord.ConnectionClosed,
-            asyncio.TimeoutError,
-        ) as exc:
-            await client.close()
-            if attempt < 2:
-                delay = 2.0 * (2**attempt)
-                print(f"Attempt {attempt + 1} failed: {exc}. Retrying in {delay}s...")
-                await asyncio.sleep(delay)
-            else:
-                raise
 
 
 async def _run_comprehensive(token, guild_id, database_path):
@@ -152,7 +45,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=2,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -171,7 +64,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(kapproval_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(kapproval_election.ballots) == 3
@@ -208,7 +101,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points="5,3,1",
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -225,7 +118,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(positional_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(positional_election.ballots) == 3
@@ -250,7 +143,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -269,7 +162,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(irv_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(irv_election.ballots) == 4
@@ -292,7 +185,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -333,7 +226,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=10,
             public_ballots=True,
             dummy=False,
@@ -382,7 +275,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=10,
             public_ballots=True,
             dummy=False,
@@ -425,7 +318,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=1,  # 1 minute
             public_ballots=True,
             dummy=False,
@@ -464,7 +357,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -531,7 +424,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -585,7 +478,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -648,7 +541,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=True,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=10,
             public_ballots=True,
             dummy=False,
@@ -702,7 +595,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -744,7 +637,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -767,7 +660,7 @@ async def _run_comprehensive(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -785,7 +678,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         ]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(schulze_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
         assert len(schulze_election.ballots) == 3

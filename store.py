@@ -388,6 +388,10 @@ class Store:
         """
         await self._save({e.id for e in elections} if elections else set(self.elections))
 
+    async def save_unsaved(self):
+        """Try again to save what the last saves couldn't."""
+        await self._save(set())
+
     async def _save(self, election_ids: set[int]):
         async with self._lock:
             # A poll deleted in the meantime must not come back.
@@ -425,6 +429,15 @@ class Store:
             guild_settings = json.dumps(
                 self.guild_settings, ensure_ascii=False, separators=(",", ":")
             )
+            if (
+                not changed_metadata
+                and not ballots
+                and next_id == self._next_id_cache
+                and guild_settings == self._guild_settings_cache
+            ):
+                # Another save already wrote the change: opening the database could only fail.
+                self._unsaved.clear()
+                return
             try:
                 await self._write(
                     self._write_snapshot,
@@ -486,7 +499,11 @@ class Store:
         e.dummy = dummy
         self.next_id += 1
         self.elections[e.id] = e
-        await self.save(e)
+        try:
+            await self.save(e)
+        except Exception:
+            self.elections.pop(e.id, None)  # nobody will see it
+            raise
         return e
 
     async def delete(self, *elections: Election):

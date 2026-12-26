@@ -15,6 +15,12 @@ from store import Store
 pytestmark = pytest.mark.integration
 
 
+async def _ranking_form(voter):
+    """Return the form behind "Type it instead" in the ranking menu that `voter` just opened."""
+    await voter.response.messages[-1][1]["view"].on_type(voter)
+    return voter.response.modals[-1]
+
+
 class _SmokeResponse:
     def __init__(self, client, channel):
         self.client = client
@@ -23,6 +29,10 @@ class _SmokeResponse:
         self.edits = []
         self.modals = []
         self.original_message = None
+        self.deferred = None
+
+    def is_done(self):
+        return bool(self.messages or self.edits or self.modals or self.deferred is not None)
 
     async def send_message(self, content=None, **kwargs):
         self.messages.append((content, kwargs))
@@ -30,6 +40,7 @@ class _SmokeResponse:
             message = await self._send_to_channel(content, kwargs)
             if kwargs.get("embed") is not None or kwargs.get("embeds"):
                 self.original_message = message
+            return SimpleNamespace(message_id=message.id)
 
     async def defer(self, **kwargs):
         self.deferred = kwargs
@@ -73,9 +84,14 @@ class _SmokeInteraction:
             self.followup_messages.append((content, kwargs))
             if not kwargs.get("ephemeral", False):
                 return await self.response._send_to_channel(content, kwargs)
-            return None
+            return SimpleNamespace(id=0, edit=AsyncMock())  # private: not sent to Discord
 
-        self.followup = SimpleNamespace(send=AsyncMock(side_effect=send_followup))
+        self.followup = SimpleNamespace(
+            send=AsyncMock(side_effect=send_followup), edit_message=AsyncMock()
+        )
+
+    async def edit_original_response(self, **kwargs):
+        self.response.edits.append(kwargs)
 
     async def original_response(self):
         assert self.response.original_message is not None
@@ -140,6 +156,7 @@ async def _run_smoke(token, guild_id, database_path):
         commands_by_name = {command.name: command for command in registered}
         assert "election" in commands_by_name
         assert "settings" in commands_by_name
+        assert commands_by_name["Copy this poll"].type is discord.AppCommandType.message
         election_commands = {option.name for option in commands_by_name["election"].options}
         assert election_commands == {
             command.name for command in ballot_bot.election.commands
@@ -149,6 +166,9 @@ async def _run_smoke(token, guild_id, database_path):
         }
         assert {option.name for option in commands_by_name["privacy"].options} == {
             command.name for command in ballot_bot.privacy.commands
+        }
+        assert {option.name for option in commands_by_name["method"].options} == {
+            command.name for command in ballot_bot.method.commands
         }
 
         local_election = ballot_bot.bot.tree.get_command("election")
@@ -333,7 +353,9 @@ async def _run_smoke(token, guild_id, database_path):
         assert close_interaction.followup_messages[-1][1]["ephemeral"] is True
         final_message = await channel.fetch_message(poll_message.id)
         assert len(final_message.embeds) == 1
-        assert not final_message.components
+        assert [b.custom_id for row in final_message.components for b in row.children] == [
+            f"ballot:mine:{election_id}"
+        ]
         assert Store(database_path).get(election_id, guild_id).ballots == election.ballots
 
         compared = _SmokeInteraction(client, channel, guild_id, 50003)
@@ -367,7 +389,7 @@ async def _run_smoke(token, guild_id, database_path):
                 open_submissions=False,
                 k=None,
                 points=None,
-                max_grade=10,
+                max_grade=None,
                 duration_minutes=None,
                 public_ballots=True,
                 dummy=False,
@@ -396,7 +418,11 @@ async def _run_smoke(token, guild_id, database_path):
                     _SmokeInteraction(client, channel, guild_id, mode_voter_id)
                 )
             else:
-                modal = mode_voter.response.modals[-1]
+                modal = (
+                    mode_voter.response.modals[-1]
+                    if ballot_kind == "grades"
+                    else await _ranking_form(mode_voter)
+                )
                 assert prompt.lower() in modal.field.label.lower()
                 modal.field._value = (
                     "Red: 8\nGreen: 5\nBlue: 2" if ballot_kind == "grades" else "1 > 2 > 3"
@@ -413,7 +439,9 @@ async def _run_smoke(token, guild_id, database_path):
             assert mode_election.status == "closed"
             mode_final = await channel.fetch_message(mode_poll.id)
             assert len(mode_final.embeds) == 1
-            assert mode_final.components == []
+            assert [b.custom_id for row in mode_final.components for b in row.children] == [
+                f"ballot:mine:{mode_election_id}"
+            ]
             result_messages = [
                 message
                 async for message in channel.history(limit=100)
@@ -445,7 +473,7 @@ async def _run_smoke(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=True,
             dummy=False,
@@ -470,7 +498,7 @@ async def _run_smoke(token, guild_id, database_path):
             voter_id = 55100 + index
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(two_round_id).callback(voter)
-            modal = voter.response.modals[-1]
+            modal = await _ranking_form(voter)
             modal.field._value = ranking
             await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
             refresh = ballot_bot._refresh_tasks.pop(two_round_id, None)
@@ -516,7 +544,7 @@ async def _run_smoke(token, guild_id, database_path):
             open_submissions=False,
             k=None,
             points=None,
-            max_grade=10,
+            max_grade=None,
             duration_minutes=None,
             public_ballots=False,
             dummy=True,

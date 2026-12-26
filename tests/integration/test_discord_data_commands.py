@@ -29,11 +29,6 @@ def _ids_in(data, *user_ids):
     return set(re.findall(rf"(?<![\w.])(?:{'|'.join(map(str, user_ids))})(?!\w)", json.dumps(data)))
 
 
-class _Interaction(_SmokeInteraction):
-    async def edit_original_response(self, **kwargs):
-        self.response.edits.append(kwargs)
-
-
 class _Live:
     """The bot connected to a temporary channel, with shortcuts to use it as any member."""
 
@@ -45,7 +40,7 @@ class _Live:
         self.database_path = database_path
 
     def by(self, user_id, *, manage_guild=False):
-        return _Interaction(
+        return _SmokeInteraction(
             self.client, self.channel, self.guild_id, user_id, manage_guild=manage_guild
         )
 
@@ -63,17 +58,20 @@ class _Live:
         return content
 
     async def file(self, command, user_id, *args, **kwargs):
-        """Run a command, check that Discord takes its file, and return the file's data."""
+        """Run a command, check that Discord takes its files, and return the data of the first."""
         interaction = await self.run(command, user_id, *args, **kwargs)
         _, options = (interaction.followup_messages or interaction.response.messages)[-1]
         assert options["ephemeral"] is True
-        file = options["file"]
-        content = file.fp.read()
-        file.reset()
-        message = await self.channel.send(file=file)
-        assert message.attachments[0].filename == file.filename
-        assert message.attachments[0].size == len(content)
-        return json.loads(content)
+        files = options["files"] if "files" in options else [options["file"]]
+        contents = []
+        for file in files:
+            contents.append(file.fp.read())
+            file.reset()
+        message = await self.channel.send(files=files)
+        assert [(a.filename, a.size) for a in message.attachments] == [
+            (file.filename, len(content)) for file, content in zip(files, contents)
+        ]
+        return json.loads(contents[0])
 
     async def confirm(self, interaction):
         """Press the button of a confirmation, as the same person, and return the new text."""

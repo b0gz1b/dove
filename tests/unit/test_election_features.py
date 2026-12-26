@@ -178,8 +178,8 @@ def test_ballot_publication_and_counts_use_effective_proxy_ballots(tmp_path, mon
     asyncio.run(bot.ballots.callback(identified, election.id, identified=True))
     identified_text = identified.response.send_message.await_args.args[0]
     assert "<@200>" in identified_text and "<@300>" in identified_text
-    assert "Beta" in identified_text.split("<@200>: ", 1)[1].splitlines()[0]
-    assert "Alpha" in identified_text.split("<@300>: ", 1)[1].splitlines()[0]
+    assert "Beta" in identified_text.split("<@200> (by proxy): ", 1)[1].splitlines()[0]
+    assert "Alpha" in identified_text.split("<@300> (by proxy): ", 1)[1].splitlines()[0]
 
 
 def test_raw_but_ineffective_ballots_are_not_published_or_counted(tmp_path, monkeypatch):
@@ -950,10 +950,12 @@ def test_concurrent_suggestions_keep_their_own_ids_and_review_actions(tmp_path, 
         assert [button.custom_id for button in first_view.children] == [
             f"option:accept:{election.id}:{proposals['First proposal'].id}",
             f"option:reject:{election.id}:{proposals['First proposal'].id}",
+            f"option:withdraw:{election.id}:{proposals['First proposal'].id}",
         ]
         assert [button.custom_id for button in second_view.children] == [
             f"option:accept:{election.id}:{proposals['Second proposal'].id}",
             f"option:reject:{election.id}:{proposals['Second proposal'].id}",
+            f"option:withdraw:{election.id}:{proposals['Second proposal'].id}",
         ]
 
         stale = _interaction(99, channel, manage_guild=True)
@@ -1164,6 +1166,10 @@ def test_setup_hook_registers_option_review_dynamic_items(monkeypatch):
         bot.CloseButton,
         bot.AcceptOptionButton,
         bot.RejectOptionButton,
+        bot.CountButton,
+        bot.WithdrawButton,
+        bot.WithdrawSuggestionButton,
+        bot.CorrectButton,
     )
 
 
@@ -1325,12 +1331,12 @@ def test_poll_footer_keeps_only_what_voters_need(
 @pytest.mark.parametrize(
     ("status", "buttons"),
     [
-        ("submitting", ["Suggest an option", "Give my proxy"]),
-        ("nominating", ["Suggest an option", "Give my proxy"]),
-        ("draft", ["Give my proxy"]),
-        ("scheduled", ["Give my proxy"]),
+        ("submitting", ["Suggest an option", "Give my proxy", "Correct options"]),
+        ("nominating", ["Suggest an option", "Give my proxy", "Correct options"]),
+        ("draft", ["Give my proxy", "Correct options"]),
+        ("scheduled", ["Give my proxy", "Correct options"]),
         ("open", ["Vote", "My ballot", "Give my proxy", "Close and count"]),
-        ("closed", None),
+        ("closed", ["My ballot"]),
         ("cancelled", None),
     ],
 )
@@ -2016,7 +2022,7 @@ def test_test_polls_are_labelled_on_the_poll_and_its_results(tmp_path, monkeypat
 def test_database_path_is_read_from_the_env_file(tmp_path):
     (tmp_path / ".env").write_text("BALLOTBOT_DB=custom.db\n")
     root = os.path.dirname(bot.__file__)
-    for name in ("bot.py", "i18n.py", "services.py", "store.py", "voting.py"):
+    for name in ("bot.py", "i18n.py", "services.py", "store.py", "tie_search.py", "voting.py"):
         shutil.copy(os.path.join(root, name), tmp_path)
     environment = {
         key: value for key, value in os.environ.items()
@@ -2082,7 +2088,7 @@ def test_colons_follow_the_server_language(tmp_path, monkeypatch, language, colo
     form = bot.GradesModal(election, grades).field.default
     assert form == f"Alpha{colon}8\nBeta{colon}5"
     assert bot.v.parse_grades(form, election.candidates, 10) == grades
-    assert reply(bot.candidates, election.id).args[0] == f"**Alpha**{colon}`201`"
+    assert reply(bot.candidates, election.id).args[0] == f"**Alpha**{colon}<@201>"
     published = reply(bot.ballots, election.id, identified=True).args[0]
     assert f"**{ballot} 1**{colon}<@100>{colon}{shown}" in published
     example = reply(bot.learn, SimpleNamespace(value="range")).kwargs["embed"]
@@ -2094,7 +2100,7 @@ def test_creator_is_told_which_permissions_the_bot_lacks(tmp_path, monkeypatch, 
     store = Store(str(tmp_path / "elections.json"))
     monkeypatch.setattr(bot, "store", store)
     interaction = _interaction(99)
-    interaction.original_response = AsyncMock(return_value=SimpleNamespace(id=5))
+    interaction.response.send_message.return_value = SimpleNamespace(message_id=5)
     interaction.app_permissions = discord.Permissions.all()
     interaction.app_permissions.read_message_history = granted
 
@@ -2285,7 +2291,7 @@ def test_commands_fit_discord_limits():
             + sum(size(child) for key in ("options", "choices") for child in node.get(key) or [])
         )
 
-    for group in (bot.election, bot.settings, bot.privacy):
+    for group in (bot.election, bot.settings, bot.privacy, bot.method):
         payload = group.to_dict(bot.bot.tree)
         assert len(payload["options"]) <= 25
         assert size(payload) <= 8000
@@ -2500,10 +2506,10 @@ def test_poll_numbers_are_suggested_only_when_usable_and_visible(tmp_path, monke
         choices = asyncio.run(command._params[parameter].autocomplete(interaction, current))
         return [(choice.name, choice.value) for choice in choices]
 
-    assert suggested(bot.close) == [("#1 Lunch", 1)]
-    assert suggested(bot.results) == [("#2 Dinner", 2)]
-    assert suggested(bot.proxy) == [("#4 Other creator", 4), ("#1 Lunch", 1)]
-    assert suggested(bot.option_info, "din") == [("#2 Dinner", 2)]
+    assert suggested(bot.close) == [("#1 · open · Lunch", 1)]
+    assert suggested(bot.results) == [("#2 · closed · Dinner", 2)]
+    assert suggested(bot.proxy) == [("#4 · open · Other creator", 4), ("#1 · open · Lunch", 1)]
+    assert suggested(bot.option_info, "din") == [("#2 · closed · Dinner", 2)]
     assert suggested(bot.option_info, "", "option_number", election_id=1) == [
         ("1. Alpha", 1), ("2. Beta", 2),
     ]
@@ -2563,7 +2569,7 @@ def test_export_allows_a_recount_and_follows_the_publication_rules(
     asyncio.run(bot.export.callback(creator, election.id, identified=identified))
     reply = creator.followup.send.await_args.kwargs
     assert reply["ephemeral"] is True
-    content = reply["file"].fp.read().decode()
+    content = reply["files"][0].fp.read().decode()
     data = json.loads(content)
 
     assert ("100001" in content) == identified

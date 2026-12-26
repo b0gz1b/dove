@@ -31,29 +31,37 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 | Grade every option | Range voting, Majority Judgment |
 | Rank the options | **Positional:** Borda, k-Approval, custom points, Bucklin (instant), Bucklin (by rounds)<br>**Elimination:** Instant-Runoff, Two-round, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet:** Condorcet, Copeland, Maximin, Schulze, Ranked Pairs, Black, Simplified Dodgson |
 
-`/election learn` explains each method in Discord.
+`/method choose` asks three questions and privately suggests a method and an alternative, each with a drawback and a command to copy. `/election learn` explains each method in Discord.
 
-**Ranking syntax.** `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
+**Ranking.** **Vote** opens a private menu where you pick the options one at a time, best first. **Tie with the previous one** ties your last choice with the one before, **Undo** and **Start over** take choices back, and nothing is saved until you press **Save**. Options you don't rank count as explained below. You can also press **Type it instead** and write the ranking.
 
-**Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when the poll closes and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable, and it is published with the ballots, so anyone can check the tie-break. The results say when such a tie-break decided the winner.
+**Ranking syntax.** In that form, `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
 
-**Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
+**Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when voting opens and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable. The poll shows its SHA-256 from the start and the seed itself once closed, so anyone can check the tie-break, and that the seed wasn't drawn again after the votes (`printf %s SEED | sha256sum`). Whoever runs the bot can read the seed during the vote. Polls opened by older versions draw theirs at closing. The results say when such a tie-break decided the winner. In Ranked Pairs, it is duels that are put in order: equally strong duels are taken in the order of their winner, the option favoured by the tie-break first. Duels with the same winner are taken in the reverse order of their loser. An exactly tied duel is included too, once in each direction.
+
+**Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. A ballot that ties every remaining option doesn't count in that round. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
+
+A web page in [`site/`](site/) asks the same three questions and writes the `/election create` command for you, with only the settings that apply to the method. It is in English and French, and nothing typed in it leaves your browser. To use it from a copy of this repository, run `python3 -m http.server -b 127.0.0.1 -d site` and open <http://127.0.0.1:8000>.
 
 ## Usage
 
-Create a poll with `/election create`: give a title, a method and 2 to 25 options separated by commas. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
+Create a poll with `/election create`: give a title and a method, then type 2 to 25 options, one per line, in the form that opens. You can also list them in `candidates`, separated by commas. In the form and in suggestions, names can contain commas, semicolons and colons, such as `Dune: Part Two`, but not `>`, `=` or `~`; `candidates` refuses all of these. When a name contains a comma or a semicolon, voters type one grade per line. With `open_submissions`, you can start with one option or none. Voting opens immediately unless you choose otherwise. Members use the buttons on the poll to vote, check their ballot or give a proxy, and can change their ballot until the poll closes.
+
+Before voting opens, the creator and members with **Manage Server** can correct the options with the **Correct options** button of the poll: choose an option, then rename it, remove it, or remove its description. A renamed option keeps its description and who suggested it; a removed suggestion stays in `option_recap` as rejected. Nothing can be corrected once voting opens or a ballot exists.
+
+To run a similar poll again, open the menu of a poll's message and choose **Apps > Copy this poll**. A form proposes its title and options, and submitting it creates a poll in the same channel with the same method and settings: `k`, `points`, `max_grade`, duration, reminder, who can vote, whether ballots can be published with names, test poll, collecting options and its limit of suggestions, and draft. Descriptions of options kept under the same name are copied. Ballots, proxies, suggestions, options suggested by members, names and the start time are not, and the new poll uses the current rules. Polls created by earlier versions may not have kept their duration: you are told when something couldn't be copied. It works on finished polls, for anyone who can see the poll and write in the channel. **If your server limits who can use `/election`** (Server Settings > Integrations), set the same limit on **Copy this poll**: Discord treats it as a separate command.
 
 Optional settings of `/election create`:
 
 | Setting | Effect |
 |---|---|
 | `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods |
-| `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens |
+| `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens. `/election edit` on an open poll counts from the moment you use it, so the poll can then last longer |
 | `reminder_minutes` | Posts a reminder this long before closing |
 | `start_at` | Opens voting at an ISO 8601 time with a timezone, such as `2030-01-31T18:00+00:00` |
 | `manual_start` | Keeps the poll as a draft until `/election start` |
 | `open_submissions`, `max_suggestions` | Lets members suggest options for approval before voting opens, with a limit on pending suggestions per member (5 by default) |
-| `eligible_role` | Only members with this role can vote or give a proxy. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
+| `eligible_role` | Only members with this role can vote or give a proxy. A proxy holder doesn't need the role to vote for someone who has it. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
 | `public_ballots` | Allows ballots to be published with names |
 | `dummy` | Test poll: one person can cast several ballots, up to 100 including those cast by proxy |
 
@@ -69,13 +77,17 @@ Commands marked with * are limited to the poll creator and members with **Manage
 | Delegate a vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
 | Read results | `/election results`, `ballots`\*, `export`\* |
 | Browse | `/election list`, `rules`, `learn` |
+| Choose a method | `/method choose` |
 | Configure the server | `/settings language`, `proxies`, `retention` |
 | Manage your data | `/privacy export`, `erase` |
 
 - **Editing:** once voting is open, only the closing time and the reminder can change.
+- **Finding your ballot:** a closed poll keeps the **My ballot** button, which privately gives the number of your ballot in the published list and in the export. It lets you spot a mistake, but doesn't prove that the bot is honest.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
-- **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
-- **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll, and a voter who revokes or changes theirs cannot give another. `/settings proxies` changes both limits.
+- **Rounds:** for Instant-Runoff, Coombs, Baldwin, Nanson and Kim-Roush, the **Show the count** button under the results shows each round privately: what was counted, who was eliminated, and whether the tie-break was needed. Anyone who can see the poll can use it, however few ballots it has.
+- **Withdrawn options:** if an option is no longer possible after the vote, the poll creator and people with **Manage Server** can use the **An option is no longer possible** button under the results. They choose one or more options, preview privately the count without them (same ballots, method, rules and tie-break draw), then can publish it in the poll's channel. The official result doesn't change. Not available for Plurality, Veto, k-Approval or custom points.
+- **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again, and a CSV file of the ballots for a spreadsheet: tied options share a rank, and an option left out has an empty cell. Ballots published with names say which were cast by proxy, without naming the holder. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
+- **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll. A voter can't change who holds theirs: they can only revoke it, and then can't give another. If the holder declines it, they can choose someone else. `/settings proxies` changes both limits.
 
 ## Running the bot
 
@@ -268,8 +280,9 @@ Polls, voter IDs, ballots, suggestions and proxies are stored unencrypted in one
 - **Erased data:** what is deleted is overwritten in the file. If you ran an older version from source, stop the bot and run `sqlite3 elections.json VACUUM` once to clean up what was left before.
 - **Backups:** copies contain ballots and identities, including those erased since. See [how to make and restore them](#backing-up-restoring-and-upgrading).
 - **Damaged polls:** a poll that can't be read when the bot starts is ignored, and its number is written in the log. Its data stays in the file, out of reach of the commands and of automatic deletion: `/privacy` and `/settings retention` don't cover it. Repair it or [restore a backup](#restore).
-- **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls are deleted after 30 days unless the bot is invited back.
-- **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results.
+- **Retention:** finished polls are kept unless `/settings retention` sets a number of days or someone deletes them. When a server removes the bot, its polls and settings are deleted after 30 days unless the bot is invited back.
+- **Personal data:** `/privacy export` sends you your data. `/privacy erase` removes your identity from finished polls without changing their results. It can also, as a separate choice, withdraw your ballots, proxies and waiting suggestions from polls that are taking votes or haven't started, which changes them.
+- **Withdrawing:** while a poll is open, **My ballot** offers **Withdraw my ballot** for the ballot you cast yourself (a proxy's ballot goes when you take back your proxy). The author of a suggestion waiting for approval can withdraw it with the button on its message.
 - **Anonymity:** publishing without names omits voter IDs, but choices may still be guessed from context. The operator can read the database.
 
 [PRIVACY.md](PRIVACY.md) and [TERMS.md](TERMS.md) are templates: complete them before offering the bot to others.
@@ -287,10 +300,12 @@ make build   # build the container image as dove:local
 | File | Role |
 |---|---|
 | `voting.py` | Voting method registry, ballot parsing and tallying |
+| `tie_search.py` | Looks for draws that would have changed a result |
 | `services.py` | Poll workflows, independent of Discord |
 | `store.py` | Data model and SQLite persistence |
 | `bot.py` | Discord commands, views and embeds |
 | `i18n.py` | English and French messages |
+| `site/` | Static guide and command builder. `site/data.js` is generated: run `python3 scripts/site_data.py` after changing methods, suggestions or their messages |
 
 Dependencies are pinned with hashes. To change one, edit the matching `.in` file and run `make lock`, which requires [uv](https://docs.astral.sh/uv/). See [README_TESTING.md](README_TESTING.md) for the live Discord tests and [ROADMAP.md](ROADMAP.md) for planned work.
 

@@ -8,3 +8,5 @@ elections.json
 test_bot.py
 fuzz.py
 backups
+site
+scripts

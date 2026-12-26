@@ -44,6 +44,15 @@ def last_text(i):
     return c.args[0] if c.args else c.kwargs.get("content", "")
 
 
+async def open_ranking_form(uid, election_id):
+    """Press Vote, then "Type it instead"."""
+    i = fake_interaction(uid)
+    await B.VoteButton(election_id).callback(i)
+    click = fake_interaction(uid)
+    await i.response.send_message.call_args.kwargs["view"].on_type(click)
+    return click.response.send_modal.call_args.args[0]
+
+
 def test_ranking_modal_prefills_numeric_rankings():
     long_candidates = [
         f"Option {i:02} " + "x" * (60 - len(f"Option {i:02} ")) for i in range(25)
@@ -85,7 +94,7 @@ async def main():
 
     # ---------- create a prepared election and start it later
     draft_creator = fake_interaction(99)
-    draft_creator.original_response = AsyncMock(return_value=SimpleNamespace(id=502))
+    draft_creator.response.send_message.return_value = SimpleNamespace(message_id=502)
     await B.create.callback(
         draft_creator,
         title="Manual start",
@@ -139,12 +148,12 @@ async def main():
     long_election.ballots.clear()
 
     async def vote_ranking(uid, text):
-        i = fake_interaction(uid)
-        await B.VoteButton(e.id).callback(i)
-        modal = i.response.send_modal.call_args.args[0]
+        modal = await open_ranking_form(uid, e.id)
         modal.field._value = text
         i2 = fake_interaction(uid)
         await modal.on_submit(i2)
+        if i2.response.edit_message.called:  # saved: the confirmation replaces the menu
+            return i2.response.edit_message.call_args.kwargs["content"]
         return last_text(i2)
 
     print(await vote_ranking(1, "1 > 2 > 3 > 4"))
@@ -157,12 +166,13 @@ async def main():
     first_choice_chart = next(
         field for field in ranking_results.fields if field.name.startswith("First choices")
     )
-    assert "Nashville" in first_choice_chart.value and "1.5 / 2 (75%)" in first_choice_chart.value
-    assert "Memphis" in first_choice_chart.value and "0.5 / 2 (25%)" in first_choice_chart.value
+    # This poll has rules version 0, in which a ballot with a tie for first counts for no option.
+    assert "Nashville" in first_choice_chart.value and "1 / 2 (50%)" in first_choice_chart.value
+    assert "Memphis" in first_choice_chart.value and "0 / 2 (0%)" in first_choice_chart.value
 
     # ---------- public option submissions with poller approval and private authorship
     creator = fake_interaction(99)
-    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=501))
+    creator.response.send_message.return_value = SimpleNamespace(message_id=501)
     submission_election_id = B.store.next_id
     await B.create.callback(
         creator,
@@ -172,7 +182,7 @@ async def main():
         True,
         2,
         None,
-        10,
+        None,
         10,
         False,
     )
@@ -289,7 +299,7 @@ async def main():
     await B.candidates.callback(i, options_election.id)
     private_submitters = last_text(i)
     assert (
-        "201" in private_submitters and "202" in private_submitters and "`99`" in private_submitters
+        "201" in private_submitters and "202" in private_submitters and "<@99>" in private_submitters
     )
 
     i = fake_interaction(205)
@@ -356,7 +366,7 @@ async def main():
     proposal_message_ids_before_success = options_election.proposal_message_ids.copy()
     await B.start.callback(i, options_election.id)
     assert options_election.status == "open"
-    assert options_election.options == {"k": 2}
+    assert options_election.options == {"k": 2, "planned_duration": 10}
     assert options_election.closes_at > time.time()
     assert order[0] == "defer"
     # The poll message gets its Vote button before the suggestion messages go.
@@ -413,9 +423,7 @@ async def main():
     assert all(str(10**19 + index) in "\n".join(submitter_messages) for index in range(25))
 
     # modal is prefilled with the previous ballot on re-vote
-    i = fake_interaction(1)
-    await B.VoteButton(e.id).callback(i)
-    print("prefill:", i.response.send_modal.call_args.args[0].field.default)
+    print("prefill:", (await open_ranking_form(1, e.id)).field.default)
 
     # "My ballot"
     i = fake_interaction(2)
@@ -506,18 +514,15 @@ async def main():
                 assert "Ballot saved" in last_text(i2), last_text(i2)
         else:
             for uid, r in [(1, "1>2>3"), (2, "2>3>1"), (3, "2>1>3")]:
-                i = fake_interaction(uid)
-                await B.VoteButton(x.id).callback(i)
-                m = i.response.send_modal.call_args.args[0]
+                m = await open_ranking_form(uid, x.id)
                 m.field._value = r
                 i2 = fake_interaction(uid)
                 await m.on_submit(i2)
-                assert "Ballot saved" in last_text(i2), last_text(i2)
+                saved = i2.response.edit_message.call_args.kwargs["content"]
+                assert "Ballot saved" in saved, saved
         # strict-only rules reject ties
         if kind == "ranking":
-            i = fake_interaction(9)
-            await B.VoteButton(x.id).callback(i)
-            m = i.response.send_modal.call_args.args[0]
+            m = await open_ranking_form(9, x.id)
             m.field._value = "1 = 2 > 3"
             i2 = fake_interaction(9)
             await m.on_submit(i2)
@@ -531,6 +536,7 @@ async def main():
             if "ballots)" in field.name
             or "better)" in field.name
             or "Average grade" in field.name
+            or "Median grade" in field.name
         ]
         assert len(chart_fields) == 1, [field.name for field in result_embed.fields]
         assert all(candidate in chart_fields[0].value for candidate in x.candidates)
@@ -576,7 +582,7 @@ async def main():
     ]
     assert "publiés sans les noms" in french_long_embed.footer.text
     french_poll = B.poll_embed(e)
-    assert "Classez les options de la meilleure à la moins bonne" in french_poll.description
+    assert french_poll.description == "Ce sondage est clôturé."
     assert "Wikipédia" in french_poll.fields[1].value
     french_results = B.results_embed(e, B.tally(e))
     assert any("Premiers choix" in field.name for field in french_results.fields)
@@ -598,7 +604,7 @@ async def main():
     assert "median Borda score" in v.RULES["bucklin_instant"].blurb
     assert "score de Borda médian" in v.RULES["bucklin_instant"].blurb_fr
     assert "exceeds 50%" in v.RULES["bucklin_rounds"].blurb
-    assert "dépasse 50 %" in v.RULES["bucklin_rounds"].blurb_fr
+    assert "dépasse 50\u00a0%" in v.RULES["bucklin_rounds"].blurb_fr
     assert v._fmt_score(5000.5) == "5000.5"
     assert v._fmt_score(Fraction(1, 3)) == "1/3"
     for key, spec in v.RULES.items():
@@ -642,6 +648,17 @@ async def main():
         )
     )
     assert B.bot.tree.get_command("settings").get_command("language") is not None
+    assert [c.name for c in B.bot.tree.get_command("method").commands] == ["choose"]
+    opened = fake_interaction(1)
+    await B.choose_method.callback(opened)
+    form = opened.response.send_modal.call_args.args[0]
+    for group, answer in zip(form.answers.values(), ("rank", "duels", "yes")):
+        group._value = answer
+    submitted = fake_interaction(1)
+    await form.on_submit(submitted)
+    sent = submitted.response.send_message.call_args.kwargs
+    assert sent["ephemeral"] and "Copeland" in sent["embed"].fields[0].name
+    assert B.bot.tree.get_command("Copy this poll", type=B.discord.AppCommandType.message)
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]
     assert "élimine" in learn_embed.description
@@ -736,12 +753,12 @@ async def main():
 
     # ---------- prefilled options and open submissions work together
     creator = fake_interaction(99)
-    creator.original_response = AsyncMock(return_value=SimpleNamespace(id=777))
+    creator.response.send_message.return_value = SimpleNamespace(message_id=777)
     combined_id = B.store.next_id
     await B.create.callback(
         creator, "Prefilled alternatives",
         B.app_commands.Choice(name="Plurality", value="plurality"),
-        "Keep current policy, Build a park", True, None, None, 10, None, False)
+        "Keep current policy, Build a park", True, None, None, None, None, False)
     combined = B.store.get(combined_id)
     assert combined.status == "submitting"
     assert combined.candidates == ["Keep current policy", "Build a park"]

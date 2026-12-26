@@ -31,29 +31,37 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 | Noter chaque option | Vote par notes, jugement majoritaire |
 | Classer les options | **Positionnelles :** Borda, k-approbation, barème personnalisé, Bucklin (instantanée), Bucklin (par tours)<br>**Élimination :** vote alternatif, deux tours, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet :** Condorcet, Copeland, Maximin, Schulze, Tideman (paires classées), Black, Dodgson simplifiée |
 
-`/election learn` explique chaque méthode dans Discord.
+`/method choose` pose trois questions et propose, à vous seul, une méthode et une autre possibilité, chacune avec un inconvénient et une commande à copier. `/election learn` explique chaque méthode dans Discord.
 
-**Syntaxe des classements.** `2 > 1 = 3` place l'option 2 en tête et les options 1 et 3 ex æquo. Les options s'écrivent par numéro ou par nom, et `~` indique aussi une égalité. Les options omises sont ex æquo à la dernière place, sauf avec Bucklin (par tours), où elles ne reçoivent aucun soutien de ce bulletin. La k-approbation et le barème personnalisé exigent un classement complet, sans égalité.
+**Classer.** **Voter** ouvre un menu privé dans lequel vous choisissez les options une par une, de la meilleure à la moins bonne. **Ex æquo avec la précédente** place votre dernier choix à égalité avec celui d'avant, **Annuler** et **Recommencer** reviennent sur vos choix, et rien n'est enregistré tant que vous n'avez pas cliqué sur **Enregistrer**. Les options non classées comptent comme expliqué ci-dessous. Vous pouvez aussi cliquer sur **Saisir au clavier** et écrire le classement.
 
-**Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à la clôture et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas, et elle est publiée avec les bulletins, donc chacun peut vérifier le départage. Les résultats signalent lorsqu'un tel départage a décidé du gagnant.
+**Syntaxe des classements.** Dans ce formulaire, `2 > 1 = 3` place l'option 2 en tête et les options 1 et 3 ex æquo. Les options s'écrivent par numéro ou par nom, et `~` indique aussi une égalité. Les options omises sont ex æquo à la dernière place, sauf avec Bucklin (par tours), où elles ne reçoivent aucun soutien de ce bulletin. La k-approbation et le barème personnalisé exigent un classement complet, sans égalité.
 
-**Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
+**Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à l'ouverture du vote et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas. Le sondage affiche son SHA-256 dès le début et la graine elle-même après la clôture : chacun peut vérifier le départage, et que la graine n'a pas été tirée de nouveau après les votes (`printf %s GRAINE | sha256sum`). La personne qui héberge le bot peut lire la graine pendant le vote. Les sondages ouverts par une version plus ancienne tirent la leur à la clôture. Les résultats signalent lorsqu'un tel départage a décidé du gagnant. Avec la méthode de Tideman, ce sont les duels qu'il faut ordonner : les duels de même force sont pris dans l'ordre de leur vainqueur, l'option favorisée par le départage en premier. Les duels qui ont le même vainqueur sont pris dans l'ordre inverse de leur perdant. Un duel à égalité parfaite est compté aussi, une fois dans chaque sens.
+
+**Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Un bulletin qui place à égalité toutes les options encore en lice ne compte pas dans ce tour. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
+
+Une page web dans [`site/`](site/) pose les mêmes trois questions et écrit pour vous la commande `/election create`, avec seulement les réglages utiles à la méthode. Elle existe en français et en anglais, et rien de ce que vous y écrivez ne quitte votre navigateur. Pour l'utiliser depuis une copie de ce dépôt, lancez `python3 -m http.server -b 127.0.0.1 -d site` puis ouvrez <http://127.0.0.1:8000>.
 
 ## Utilisation
 
-Créez un sondage avec `/election create` : indiquez un titre, une méthode et 2 à 25 options séparées par des virgules. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
+Créez un sondage avec `/election create` : indiquez un titre et une méthode, puis saisissez 2 à 25 options, une par ligne, dans le formulaire qui s'ouvre. Vous pouvez aussi les donner dans `candidates`, séparées par des virgules. Dans le formulaire et dans les propositions, les noms peuvent contenir des virgules, des points-virgules et des deux-points, par exemple `Dune : deuxième partie`, mais ni `>`, ni `=`, ni `~` ; `candidates` refuse tous ces caractères. Quand un nom contient une virgule ou un point-virgule, les votants saisissent une note par ligne. Avec `open_submissions`, vous pouvez commencer avec une seule option ou aucune. Le vote s'ouvre immédiatement, sauf réglage contraire. Les boutons du sondage permettent de voter, de consulter son bulletin ou de donner procuration. Chacun peut modifier son bulletin jusqu'à la clôture.
+
+Avant l'ouverture du vote, le créateur et les personnes ayant la permission **Gérer le serveur** peuvent corriger les options avec le bouton **Corriger les options** du sondage : choisissez une option, puis renommez-la, retirez-la ou retirez sa description. Une option renommée garde sa description et la personne qui l'a proposée ; une proposition retirée reste dans `option_recap` comme refusée. Plus rien ne peut être corrigé dès que le vote ouvre ou qu'un bulletin existe.
+
+Pour relancer un sondage semblable, ouvrez le menu du message d'un sondage et choisissez **Applications > Copy this poll**. Un formulaire propose son titre et ses options ; son envoi crée dans le même salon un sondage avec la même méthode et les mêmes réglages : `k`, `points`, `max_grade`, durée, rappel, rôle autorisé à voter, publication possible des bulletins avec les noms, sondage de test, collecte des options et sa limite de propositions, et brouillon. Les descriptions des options conservées sous le même nom sont copiées. Les bulletins, les procurations, les propositions, les options proposées par les membres, les noms et l'heure de début ne le sont pas, et le nouveau sondage suit les règles actuelles. Les sondages créés par d'anciennes versions n'ont pas toujours conservé leur durée : vous êtes prévenu quand un réglage n'a pas pu être copié. La commande fonctionne sur les sondages terminés, pour toute personne qui voit le sondage et peut écrire dans le salon. **Si votre serveur limite l'accès à `/election`** (Paramètres du serveur > Intégrations), appliquez la même limite à **Copy this poll** : Discord la traite comme une commande distincte.
 
 Réglages facultatifs de `/election create` :
 
 | Réglage | Effet |
 |---|---|
 | `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes |
-| `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote |
+| `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote. Sur un sondage ouvert, `/election edit` compte à partir du moment où la commande est utilisée : le sondage peut alors durer plus longtemps |
 | `reminder_minutes` | Publie un rappel ce nombre de minutes avant la clôture |
 | `start_at` | Ouvre le vote à une date ISO 8601 avec fuseau horaire, comme `2030-01-31T18:00+00:00` |
 | `manual_start` | Garde le sondage à l'état d'ébauche jusqu'à `/election start` |
 | `open_submissions`, `max_suggestions` | Laisse les membres proposer des options à valider avant l'ouverture du vote, avec une limite de propositions en attente par membre (5 par défaut) |
-| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
+| `eligible_role` | Seuls les membres ayant ce rôle peuvent voter ou donner procuration. Un mandataire n'a pas besoin du rôle pour voter à la place d'une personne qui l'a. Le rôle est vérifié au dépôt de chaque bulletin, y compris par procuration ; les bulletins déjà déposés restent valables |
 | `public_ballots` | Autorise la publication des bulletins avec les noms |
 | `dummy` | Sondage de test : une personne peut déposer plusieurs bulletins, au plus 100 en comptant ceux déposés par procuration |
 
@@ -69,13 +77,17 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 | Déléguer son vote | `/election proxy`, `revoke_proxy`, `decline_proxy`, `proxies`\* |
 | Lire les résultats | `/election results`, `ballots`\*, `export`\* |
 | Parcourir | `/election list`, `rules`, `learn` |
+| Choisir une méthode | `/method choose` |
 | Configurer le serveur | `/settings language`, `proxies`, `retention` |
 | Gérer ses données | `/privacy export`, `erase` |
 
 - **Modification :** une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.
+- **Retrouver son bulletin :** un sondage clos garde le bouton **Mon bulletin**, qui donne en privé le numéro de votre bulletin dans la liste publiée et dans l'export. Cela permet de repérer une erreur, mais ne prouve pas que le bot est honnête.
 - **Résultats :** ils n'apparaissent qu'après la clôture. Pour les classements, `compare` montre ce qu'auraient donné les autres méthodes applicables. Quand une méthode change, les sondages existants gardent les règles en vigueur à leur création ; `recompute` recompte un sondage avec les règles actuelles, sans changer son résultat officiel.
-- **Publication :** `ballots` publie les bulletins s'il est utilisé dans le salon du sondage ; ailleurs, vous seul les voyez. `results` suit la même règle, mais le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent publier les résultats partout. Enfin, `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
-- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente, et doit pouvoir voir le sondage. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage, et un votant qui révoque ou change la sienne ne peut plus en donner. `/settings proxies` modifie ces deux limites.
+- **Tours :** pour le vote alternatif et les méthodes de Coombs, Baldwin, Nanson et Kim-Roush, le bouton **Voir le dépouillement** sous les résultats montre chaque tour en privé : ce qui a été compté, les options éliminées et le recours éventuel au départage. Toute personne pouvant voir le sondage peut l'utiliser, même s'il compte très peu de bulletins.
+- **Options retirées :** si une option n'est plus possible après le vote, le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent utiliser le bouton **Une option n'est plus possible** sous les résultats. Ils choisissent une ou plusieurs options, voient en privé le dépouillement sans elles (mêmes bulletins, méthode, règles et tirage au sort), puis peuvent le publier dans le salon du sondage. Le résultat officiel ne change pas. Indisponible pour la pluralité, le veto, la k-approbation et le barème personnalisé.
+- **Publication :** `ballots` publie les bulletins s'il est utilisé dans le salon du sondage ; ailleurs, vous seul les voyez. `results` suit la même règle, mais le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent publier les résultats partout. Enfin, `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement, et un fichier CSV des bulletins pour un tableur : les options ex æquo ont le même rang, et une option non classée a une cellule vide. Les bulletins publiés avec les noms indiquent lesquels ont été déposés par procuration, sans nommer le mandataire. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
+- **Procurations :** le mandataire dépose un bulletin distinct pour chaque personne qu'il représente, et doit pouvoir voir le sondage. Par défaut, une personne ne peut détenir qu'une seule procuration par sondage. Un votant ne peut pas changer de mandataire : il peut seulement révoquer sa procuration, et ne peut alors plus en donner. Si le mandataire la refuse, il peut choisir quelqu'un d'autre. `/settings proxies` modifie ces deux limites.
 
 ## Héberger le bot
 
@@ -268,8 +280,9 @@ Les sondages, identifiants des votants, bulletins, propositions et procurations 
 - **Données effacées :** ce qui est supprimé est écrasé dans le fichier. Si vous utilisiez une version plus ancienne depuis les sources, arrêtez le bot et lancez une fois `sqlite3 elections.json VACUUM` pour nettoyer ce qui restait.
 - **Sauvegardes :** les copies contiennent des bulletins et des identités, y compris ceux effacés depuis. Voir [comment les faire et les restaurer](#sauvegarder-restaurer-et-mettre-à-jour).
 - **Sondages endommagés :** un sondage illisible au démarrage du bot est ignoré, et son numéro est inscrit dans le journal. Ses données restent dans le fichier, hors de portée des commandes et de la suppression automatique : `/privacy` et `/settings retention` ne les prennent pas en compte. Réparez-le ou [restaurez une sauvegarde](#restaurer).
-- **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages sont supprimés après 30 jours, sauf si le bot y est réinvité.
-- **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats.
+- **Conservation :** les sondages terminés sont conservés, sauf si `/settings retention` fixe un nombre de jours ou si quelqu'un les supprime. Lorsqu'un serveur retire le bot, ses sondages et ses réglages sont supprimés après 30 jours, sauf si le bot y est réinvité.
+- **Données personnelles :** `/privacy export` vous envoie vos données. `/privacy erase` retire votre identité des sondages terminés sans changer leurs résultats. Il peut aussi, par un choix distinct, retirer vos bulletins, procurations et propositions en attente des sondages ouverts au vote ou pas encore commencés, ce qui les modifie.
+- **Retrait :** tant qu'un sondage est ouvert, **Mon bulletin** propose **Retirer mon bulletin** pour le bulletin que vous avez déposé vous-même (celui d'un mandataire disparaît quand vous reprenez votre procuration). L'auteur d'une proposition en attente de validation peut la retirer avec le bouton de son message.
 - **Anonymat :** la publication sans les noms omet les identifiants des votants, mais le contexte peut permettre de deviner les choix. L'exploitant peut lire la base.
 
 [PRIVACY.md](PRIVACY.md) et [TERMS.md](TERMS.md) sont des modèles : complétez-les avant de proposer le bot à d'autres personnes.
@@ -287,10 +300,12 @@ make build   # construit l'image dove:local
 | Fichier | Rôle |
 |---|---|
 | `voting.py` | Registre des méthodes, lecture des bulletins et dépouillement |
+| `tie_search.py` | Cherche les tirages au sort qui auraient changé un résultat |
 | `services.py` | Déroulement des sondages, indépendant de Discord |
 | `store.py` | Modèle de données et persistance SQLite |
 | `bot.py` | Commandes, vues et embeds Discord |
 | `i18n.py` | Messages en anglais et en français |
+| `site/` | Guide statique et générateur de commande. `site/data.js` est généré : lancez `python3 scripts/site_data.py` après avoir changé les méthodes, les suggestions ou leurs messages |
 
 Les dépendances sont figées avec leurs empreintes. Pour en modifier une, éditez le fichier `.in` correspondant puis lancez `make lock`, qui nécessite [uv](https://docs.astral.sh/uv/). Voir [README_TESTING.md](README_TESTING.md) pour les tests sur Discord et [ROADMAP.md](ROADMAP.md) pour la suite prévue (tous deux en anglais).
 

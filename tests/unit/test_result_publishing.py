@@ -69,7 +69,7 @@ def test_close_publishes_large_results_separately_from_poll(tmp_path, monkeypatc
 
     edit = message.edit.await_args.kwargs
     assert "embed" in edit and "embeds" not in edit
-    assert edit["view"] is None
+    assert [item.item.label for item in edit["view"].children] == ["My ballot"]
     _assert_embeds_within_limits([edit["embed"]])
     assert len(channel.send.await_args_list) == 1
     results = [call.kwargs["embed"] for call in channel.send.await_args_list]
@@ -77,8 +77,9 @@ def test_close_publishes_large_results_separately_from_poll(tmp_path, monkeypatc
     assert all(candidate in str(results[0].to_dict()) for candidate in candidates)
 
 
-def test_large_result_is_paginated_without_losing_candidates(tmp_path):
+def test_large_result_is_paginated_without_losing_candidates(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.json"))
+    monkeypatch.setattr(bot, "store", store)
     candidates = _candidates(150)
     election = _election(store, candidates)
     outcome = voting.Outcome(
@@ -322,7 +323,8 @@ def test_results_are_published_after_a_restart_during_closing(tmp_path, monkeypa
     asyncio.run(bot.BallotBot.auto_close.coro(client))
 
     channel.send.assert_awaited_once()
-    assert message.edit.await_args.kwargs["view"] is None
+    view = message.edit.await_args.kwargs["view"]
+    assert [item.item.label for item in view.children] == ["My ballot"]
 
 
 def test_retry_resumes_after_the_pages_already_posted(tmp_path, monkeypatch):

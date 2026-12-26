@@ -153,5 +153,5 @@ def test_a_poll_already_above_the_limit_keeps_every_ballot(store, monkeypatch):
 
     interaction = _interaction(99)
     asyncio.run(bot.export.callback(interaction, election.id))
-    file = interaction.followup.send.await_args.kwargs["file"]
+    file = interaction.followup.send.await_args.kwargs["files"][0]
     assert len(json.load(file.fp)["ballots"]) == 152

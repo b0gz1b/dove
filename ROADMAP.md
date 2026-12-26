@@ -12,38 +12,14 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Tests that protect the later changes
 
-4. #178, #179 and #180: three pull requests. #179 comes before #172 and #181, and #180 before #190 and #201.
-5. #205, before #169 and #188.
-
-### Reliability
-
-6. #166, then #165 with #189: they share the undo and retry logic.
-7. #164, then #190: both change how a poll closes.
-8. #192, before #173 and #181, which add screens.
-9. #201.
-
-### What voters and readers see
-
-10. #167 with #196, then #168: the same results code.
-11. #169 with #206.
-12. #170 with #171: both change `_instructions`.
-13. #172 with #197, then #173.
-14. #174.
-15. #194, before #183: both change how names are read.
-16. #195.
-17. #175, then #176, so that the policy describes the final behaviour, including the backups of #163.
-18. Small ones, in any order: #188, #193, #198, #199 (after #167), #200, #204.
+5. #205.
 
 ### Features
 
-19. #183, then #181 (after #172, #173, #179 and #192). Both are needed for 1.0.
-20. #182, after #167. Then #187, which uses the same kind of button under the results.
-21. #209, with the new behaviour of `/privacy erase`. Then #216, which also changes **My ballot**.
-22. #208, #211 and #213, after #183: they reuse its form.
-23. #186 and #184, independent of the rest. Then the first phase of #231, a static guide that uses the table of #184.
+22. #213, after the next release: it adds an `Election` field.
+23. #186.
 24. #185 in two pull requests, blank ballots first. Then #218, which goes with the quorum.
 25. #210, after #168.
-26. #207, #214 and #217, independent of each other.
 27. #212, alone: it touches many messages.
 
 ### Later, without a date
@@ -86,7 +62,7 @@ Defaults suggested by the audit, which the owner has not reviewed one by one:
 
 ## 3. Decisions only the owner can make
 
-- **#184:** which method to suggest for each set of answers. Propose a table in the pull request. The web guide (#231) uses the same one.
+- **#184:** review the suggested methods, their reasons and drawbacks: `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`. The web guide in `site/` uses them too. Publishing it needs GitHub Pages to be enabled, then the `Publish the guide` workflow to be run by hand.
 - **#219:** which method to start with.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 

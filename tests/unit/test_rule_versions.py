@@ -194,6 +194,7 @@ def _interaction():
             defer=AsyncMock(), send_message=AsyncMock(), is_done=lambda: False
         ),
         followup=SimpleNamespace(send=AsyncMock()),
+        edit_original_response=AsyncMock(),
     )
 
 

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -153,7 +154,7 @@ def test_create_election_can_be_created_without_starting(tmp_path):
     services.start_election(election, now=1_000)
     assert election.status == "open"
     assert election.closes_at == 2_800
-    assert election.options == {}
+    assert election.options == {"planned_duration": 30}
 
 
 def test_create_election_can_schedule_start_and_start_manually(tmp_path):
@@ -181,7 +182,7 @@ def test_create_election_can_schedule_start_and_start_manually(tmp_path):
     assert election.status == "open"
     assert election.starts_at is None
     assert election.closes_at == 1893555245
-    assert election.options == {}
+    assert election.options == {"planned_duration": 30}
 
 
 @pytest.mark.parametrize(
@@ -239,7 +240,7 @@ def test_create_election_rejects_invalid_input_without_persisting(
     assert store.next_id == 1
 
 
-def test_close_election_draws_a_new_seed_only_when_the_poll_closes(tmp_path):
+def test_seed_is_drawn_when_voting_opens_and_kept_at_closing(tmp_path):
     store = Store(str(tmp_path / "elections.db"))
 
     async def create():
@@ -249,13 +250,17 @@ def test_close_election_draws_a_new_seed_only_when_the_poll_closes(tmp_path):
         )
 
     first, second = asyncio.run(create()), asyncio.run(create())
-    assert first.tie_break_seed is None
+    seed, fingerprint = first.tie_break_seed, services.seed_fingerprint(first)
+    assert fingerprint == hashlib.sha256(seed.encode()).hexdigest()
 
     services.close_election(first)
-    services.close_election(second)
+    assert first.tie_break_seed == seed
+    services.undo_close(first)
+    services.close_election(first)
 
-    assert first.status == "closed"
-    assert len(first.tie_break_seed) == 32
+    assert first.status == "closed" and first.tie_break_seed == seed
+    assert services.seed_fingerprint(first) == fingerprint
+    assert len(first.tie_break_seed) == len("opening-") + 32
     assert first.tie_break_seed != second.tie_break_seed
 
 
@@ -520,11 +525,15 @@ def test_polls_of_a_server_that_removed_the_bot_expire_after_a_grace_period(tmp_
     services.note_present_guilds(store, {1}, 1000.0)
     services.note_guild(store, 2, 5000.0)  # keeps the first date
 
-    assert services.expired_elections(store, 1000 + 30 * DAY) == []
+    def expired(at, present=frozenset({1})):
+        left = services.guilds_left_for_good(store, at, present)
+        return [poll.id for poll in services.expired_elections(store, at, left_guilds=left)]
+
+    assert expired(1000 + 30 * DAY) == []
     late = 1001 + 30 * DAY
-    assert [poll.id for poll in services.expired_elections(store, late)] == [2]
-    services.note_present_guilds(store, {1, 2}, late)
-    assert services.expired_elections(store, late) == []
+    assert expired(late) == [2]
+    assert services.expired_elections(store, late) == []  # the caller must say who left
+    assert expired(late, {1, 2}) == expired(late) == []  # it was there after all
 
 
 def _poll_involving(user_id, **kwargs):
