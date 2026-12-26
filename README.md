@@ -51,6 +51,8 @@ Before voting opens, the creator and members with **Manage Server** can correct 
 
 To run a similar poll again, open the menu of a poll's message and choose **Apps > Copy this poll**. A form proposes its title and options, and submitting it creates a poll in the same channel with the same method and settings: `k`, `points`, `max_grade`, duration, reminder, who can vote, mention of the role (if you could mention it yourself), whether ballots can be published with names, test poll, quorum, blank ballots, collecting options and its limit of suggestions, and draft. Descriptions of options kept under the same name are copied. Ballots, proxies, suggestions, options suggested by members, names and the start time are not, and the new poll uses the current rules. Polls created by earlier versions may not have kept their duration: you are told when something couldn't be copied. It works on finished polls, for anyone who can see the poll and write in the channel. **If your server limits who can use `/election`** (Server Settings > Integrations), set the same limit on **Copy this poll**: Discord treats it as a separate command.
 
+To turn one of Discord's own polls into a DOVE poll, open the menu of its message and choose **Apps > Turn into a DOVE poll**. A form proposes its question and answers, and you choose the voting method. The new poll is open at once, with no closing time: set one with `/election edit`. Votes already cast are not copied, and the Discord poll doesn't change. k-Approval and custom points need a setting, so use `/election create` for them. This menu needs the same limit as **Copy this poll**.
+
 Optional settings of `/election create`:
 
 | Setting | Effect |

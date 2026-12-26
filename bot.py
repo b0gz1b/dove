@@ -4744,20 +4744,28 @@ def _offered_extras(interaction: discord.Interaction, poll: dict) -> dict:
     return extras
 
 
+def _shortened(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 class OptionsForm(_Form):
     """Options typed one per line. `submit` receives the interaction and the text.
 
     With a `title`, the form also asks for one, and `submit` receives it as `title`. With
-    `extras`, it shows those settings, and `submit` receives them as `extras`.
+    `extras`, it shows those settings, and `submit` receives them as `extras`. If `converted`, the
+    form comes from one of Discord's polls: it also asks for a method, given as `rule_key`.
     """
 
     def __init__(
         self, guild_id: int | None, submit, text: str = "", *, title: str | None = None,
         required: bool = True, dates: bool = False, extras: dict | None = None,
+        converted: bool = False, rule_key: str | None = None,
     ):
-        super().__init__(
-            title=_t(guild_id, "New poll" if title is None else "Copy this poll")[:45]
+        heading = (
+            "Turn into a DOVE poll" if converted else "New poll" if title is None
+            else "Copy this poll"
         )
+        super().__init__(title=_t(guild_id, heading)[:45])
         self.submit = submit
         self.title_field = None
         if title is not None:
@@ -4774,6 +4782,26 @@ class OptionsForm(_Form):
             max_length=4000,
         )
         self.add_item(self.field)
+        self.method = None
+        if converted:
+            self.method = discord.ui.Select(
+                placeholder=_t(guild_id, "Choose a voting method"),
+                options=[
+                    discord.SelectOption(
+                        label=_rule_label(v.RULES[key], guild_id)[:100], value=key,
+                        description=_shortened(_rule_blurb(v.RULES[key], guild_id), 100),
+                        default=key == rule_key,
+                    )
+                    for key in v.RULES_WITHOUT_SETTINGS
+                ],
+            )
+            self.add_item(discord.ui.Label(
+                text=_t(guild_id, "Voting method"), component=self.method
+            ))
+            self.add_item(discord.ui.TextDisplay(_t(
+                guild_id, "Votes already cast in the Discord poll are not copied, and that poll "
+                          "doesn't change.",
+            )))
         self.extras = extras
         self.quorum = None
         if "quorum" in (extras or {}):
@@ -4805,6 +4833,8 @@ class OptionsForm(_Form):
         values = {}
         if self.title_field is not None:
             values["title"] = self.title_field.value
+        if self.method is not None:
+            values["rule_key"] = self.method.values[0]
         if self.extras is not None:
             values["extras"] = dict(self.extras)
             if self.quorum is not None:
@@ -4883,12 +4913,16 @@ async def _submit_options(
     title: str | None = None,
     missing: list[str] | None = None,
     extras: dict | None = None,
+    rule_key: str | None = None,
 ):
     """Create the poll described by `poll` with the options typed in a form.
 
-    A copy of a poll has a `title` field, and `missing` lists what couldn't be copied.
+    A copy of a poll has a `title` field, and `missing` lists what couldn't be copied. So does a
+    poll made from one of Discord's, whose `rule_key` was chosen in the form.
     """
     copy = missing is not None
+    if rule_key is not None:
+        poll = poll | {"rule_key": rule_key}
     if title is not None:
         poll = poll | {"title": title.strip() or poll["title"]}
     if extras is not None:
@@ -4915,6 +4949,8 @@ async def _submit_options(
         }
         if copy:
             form["title"] = poll["title"]
+        if rule_key is not None:
+            form |= {"converted": True, "rule_key": rule_key}
         if extras is not None:
             form["extras"] = _offered_extras(interaction, poll)
         view = RetryOptionsView(
@@ -5065,6 +5101,37 @@ async def copy_poll(interaction: discord.Interaction, message: discord.Message):
             title=poll["title"],
             required=not poll["open_submissions"],
             dates=poll["time_zone"] is not None,
+        )
+    )
+
+
+@bot.tree.context_menu(name="Turn into a DOVE poll")
+@app_commands.guild_only()
+async def convert_poll(interaction: discord.Interaction, message: discord.Message):
+    """Discord gives the content of a message to the menu used on it, without any intent."""
+    guild_id = interaction.guild_id
+    if message.poll is None:
+        return await interaction.response.send_message(
+            _t(guild_id, "There is no Discord poll in this message. Use this on a poll made with "
+                         "Discord's own **Create Poll**."),
+            ephemeral=True,
+        )
+    refusal = _create_refusal(interaction)
+    if refusal:
+        return await interaction.response.send_message(refusal, ephemeral=True)
+    poll, names = services.poll_from_discord(
+        message.poll.question,
+        # An answer may only have an emoji.
+        [answer.text or (answer.emoji.name if answer.emoji else "")
+         for answer in message.poll.answers],
+    )
+    await interaction.response.send_modal(
+        OptionsForm(
+            guild_id,
+            functools.partial(_submit_options, poll=poll, missing=[]),
+            "\n".join(names),
+            title=poll["title"],
+            converted=True,
         )
     )
 

@@ -14,9 +14,28 @@ Each numbered line is one pull request unless it says otherwise.
 
 5. #205.
 
+### Database and large servers
+
+The aim is several servers with up to 100,000 members each, while staying easy to host. The times below were measured on 26 December 2026 with made-up polls on a desktop PC, not on the production host. SQLite isn't the limit: saving a vote took about 5 ms in a poll of 100,000 ballots. So keep it.
+
+6. **Speed.** None of these changes how data is stored:
+   - `_ensure_ballot_order` looks up each ballot in a list, so its time grows with the square of their number: 8 s at 40,000 ballots, during which the bot doesn't answer anyone. Use a set, with a test on a large poll.
+   - When a server adds or removes the bot, save only the settings.
+   - Don't fetch a poll's message before each edit, and keep a count of ballots for that message instead of counting them all again.
+   - `/privacy erase` rewrites every ballot of a poll (1.2 s at 100,000). Rename only that voter's row.
+7. **Version of the database.** Store it in `PRAGMA user_version`, with migrations applied in order. Needed before step 8.
+8. **Finished polls out of memory**, before the web dashboard (#231). All polls are loaded at startup and stay in memory: 10,000 polls of 100 ballots took 9 s and 1.1 GB. Load finished polls when they are needed, with `guild_id`, `status` and `closed_at` as indexed columns, and use SQL for lists, retention, export and erasure. This is the riskiest step: test which polls retention deletes, and how to go back to the version before.
+
+Only when the bot reaches these sizes:
+
+- **About 2,000 servers:** switch `BallotBot` to `AutoShardedBot`. Discord requires sharding from 2,500 servers.
+- **About 10,000 proxies in one poll:** move proxies to their own table.
+- **Saves slower than 50 ms on the host:** keep one connection open. Erased data must then also be cleared from the `-wal` file.
+- **More than one bot process:** only then consider PostgreSQL. It fixes none of the steps above and makes DOVE harder to host.
+
 ### Later, without a date
 
-#219 and #220 (after #183).
+#219.
 
 After 1.0: the other phases of #231, the web dashboard, in the order of the issue. Its groundwork comes after #164 and #166, and creating polls from the web after #165 and #189.
 
@@ -52,6 +71,7 @@ Defaults chosen while writing them, which the owner has not reviewed one by one:
 - **#210:** the setting `max_grade` turns numbers on. The files exported keep numbers.
 - **#212:** direct messages and dates used as option names stay in the server's language.
 
+- **#220:** a poll made from a Discord poll has no closing time, and k-Approval and custom points aren't offered, as they need a setting.
 - **#215:** an option suits a voter who approved it, ranked it first or second, or gave it their best grade. After two options tied for first, nothing is second.
 
 Defaults suggested by the audit, which the owner has not reviewed one by one:

@@ -658,7 +658,8 @@ async def main():
     await form.on_submit(submitted)
     sent = submitted.response.send_message.call_args.kwargs
     assert sent["ephemeral"] and "Copeland" in sent["embed"].fields[0].name
-    assert B.bot.tree.get_command("Copy this poll", type=B.discord.AppCommandType.message)
+    for menu in ("Copy this poll", "Turn into a DOVE poll"):
+        assert B.bot.tree.get_command(menu, type=B.discord.AppCommandType.message)
     await B.learn.callback(i, B.app_commands.Choice(name="Vote alternatif", value="irv"))
     learn_embed = i.response.send_message.call_args.kwargs["embed"]
     assert "élimine" in learn_embed.description
