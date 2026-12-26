@@ -6,7 +6,6 @@ It returns facts. The pages put them into words.
 from __future__ import annotations
 
 import asyncio
-import functools
 import logging
 import re
 import time
@@ -157,10 +156,6 @@ class FinishedPoll:
     voted: str  # "voted", "proxy voted" or ""
 
 
-# The website counts one poll at a time, so that a poll that closes never waits for many of them.
-_running: asyncio.Task | None = None
-
-
 def _summary(e: Election, outcome: v.Outcome) -> Result:
     if e.quorum:
         ballots = counting.count_effective_ballots(e)
@@ -178,46 +173,22 @@ def _summary(e: Election, outcome: v.Outcome) -> Result:
     return Result("winner" if len(outcome.winners) == 1 else "tie", outcome.winners)
 
 
-def _summary_key(e: Election) -> tuple:
-    # A closure that couldn't be saved is undone, and the next one has another time and seed.
-    return "summary", e.closed_at, e.tie_break_seed
-
-
-async def _count(store: Store, e: Election) -> None:
-    await store.load_ballots(e)
-    e._counts[_summary_key(e)] = _summary(e, await counting.count_closed(e))
-
-
 def is_published(e: Election) -> bool:
     """Tell whether a closed poll's results were posted. Before that, its closure can be undone."""
     return e.pending_results_page is None
 
 
-def _log_failure(number: int, task: asyncio.Task) -> None:
-    # Even if the page is gone: asyncio would log the message, which could quote a ballot.
-    if not task.cancelled() and task.exception():
-        log.error("Couldn't count election %d for the website: %s",
-                  number, type(task.exception()).__name__)
-
-
 async def _result(store: Store, e: Election, deadline: float) -> Result:
     """Return how a poll ended, or "counting" if that isn't known at the `deadline`."""
-    global _running
-    mine = None
-    while _summary_key(e) not in e._counts:
-        if mine and mine.done():
-            return Result("failed")
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return Result("counting")
-        if _running and not _running.done():
-            await asyncio.wait({_running}, timeout=left)  # this doesn't cancel it
-        elif counting.is_busy():
-            await asyncio.sleep(min(left, 0.05))
-        else:
-            mine = _running = asyncio.create_task(_count(store, e))
-            mine.add_done_callback(functools.partial(_log_failure, e.id))
-    return e._counts[_summary_key(e)]
+    async def count() -> Result:
+        await store.load_ballots(e)
+        return _summary(e, await counting.count_closed(e))
+
+    try:
+        found = await counting.count_for_website(e, "summary", count, deadline)
+    except counting.CountFailed:
+        return Result("failed")
+    return found or Result("counting")
 
 
 async def _results(store: Store, polls: list[Election]) -> dict[int, Result]:

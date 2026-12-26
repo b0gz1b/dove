@@ -4,6 +4,7 @@
 {% if problem == "missing" %}
 <h1>{{ t("This page doesn't exist") }}</h1>
 <p>{{ t("It may have been removed, or you may not have access to it.") }}</p>
+<p>{{ t("DOVE may also have been unable to check your access. If this page should exist, please try again in a minute.") }}</p>
 {% elif problem == "sign-in" %}
 <h1>{{ t("You aren't signed in") }}</h1>
 <p>{{ t("This sign-in was too old, already used or incomplete. Please try again.") }}</p>

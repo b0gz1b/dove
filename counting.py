@@ -6,13 +6,17 @@ import asyncio
 import dataclasses
 import functools
 import json
+import logging
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import i18n
 import services
 import voting as v
 from store import Election
+
+log = logging.getLogger("ballotbot")
 
 # Counting can take seconds. Each server gets one thread at most, so it can't hold up the others.
 _count_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="count")
@@ -186,6 +190,52 @@ async def _count_once(e: Election, key: str, prepare, still_wanted=lambda: True)
 def is_busy() -> bool:
     """Tell whether a count is running or waiting. The website lets the bot's own counts go first."""
     return any(lock.locked() for lock in _count_locks.values())
+
+
+class CountFailed(Exception):
+    """A count of the website failed. Its error is logged, without its message."""
+
+
+# The website counts one poll at a time, so that a poll that closes never waits for many of them.
+_running: asyncio.Task | None = None
+
+
+def _log_failure(number: int, task: asyncio.Task) -> None:
+    # Even if the page is gone: asyncio would log the message, which could quote a ballot.
+    if not task.cancelled() and task.exception():
+        log.error("Couldn't count election %d for the website: %s",
+                  number, type(task.exception()).__name__)
+
+
+async def count_for_website(e: Election, name: str, count, deadline: float):
+    """Return what the coroutine function `count` gives for a closed poll, or None if it isn't known
+    at the `deadline`, in `time.monotonic()`. Raises CountFailed.
+
+    The result is kept under `name`. A count already started goes on after the deadline, for the
+    next visit.
+    """
+    global _running
+    # A closure that couldn't be saved is undone, and the next one has another time and seed.
+    key = (e.closed_at, e.tie_break_seed, f"website:{name}")
+
+    async def keep():
+        e._counts[key] = await count()
+
+    mine = None
+    while key not in e._counts:
+        if mine and mine.done():
+            raise CountFailed
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        if _running and not _running.done():
+            await asyncio.wait({_running}, timeout=left)  # this doesn't cancel it
+        elif is_busy():
+            await asyncio.sleep(min(left, 0.05))
+        else:
+            mine = _running = asyncio.create_task(keep())
+            mine.add_done_callback(functools.partial(_log_failure, e.id))
+    return e._counts[key]
 
 
 async def count_closed(e: Election, *, recompute: bool = False) -> v.Outcome:

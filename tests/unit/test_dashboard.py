@@ -30,7 +30,7 @@ SITE = web.Settings("http://localhost:8080")
 def _own_locks(monkeypatch):
     # A lock that was waited for belongs to one event loop, and each test runs its own.
     monkeypatch.setattr(dashboard.counting, "_count_locks", {})
-    monkeypatch.setattr(dashboard, "_running", None)
+    monkeypatch.setattr(dashboard.counting, "_running", None)
 
 
 def _error(kind, code):
@@ -527,7 +527,7 @@ def test_a_count_that_fails_after_the_page_is_gone_logs_no_message(tmp_path, mon
         await _poll(site.store, "Damaged", status="closed", ballots={"8": "Dune"})
         assert "The result isn't ready yet" in await site.page()
         await asyncio.sleep(0.15)
-        dashboard._running = None
+        dashboard.counting._running = None
         gc.collect()
 
     _run(tmp_path, scenario, _guild())

@@ -145,10 +145,14 @@
 
 {% macro duels_won() %}
 {% set closest = result.duels[0] %}
-{% if result.duels | length == 1 and result.wins_all_duels %}
+{% if result.duels | length == 1 and result.wins_all_duels and not show_duels %}
+{{ t("More ballots prefer it to {option}.", option=closest.other) }}
+{% elif result.duels | length == 1 and result.wins_all_duels %}
 {{ t("More ballots prefer it to {option}: {n} to {m}.", option=closest.other, n=closest.ahead, m=closest.behind) }}
 {% elif result.wins_all_duels %}
 {{ t("Against each of the other options, more ballots prefer it.") }}
+{% elif not show_duels %}
+{{ t("No option wins all its duels.") }}
 {% else %}
 {% set won = result.duels | selectattr("won") | list | length %}
 {{ t("No option wins all its duels. This one wins {count} of {total}.", count=won, total=result.duels | length) }}
@@ -303,7 +307,7 @@
 {% endfor %}
 </ol>
 </section>
-{% elif result.duels %}
+{% elif show_duels %}
 <section>
 <h2>{{ t("{option} against each option", option=winner) }}</h2>
 {% for duel in result.duels %}
@@ -329,6 +333,9 @@
 <p>{{ counted(shown) }}</p>
 {{ chart(shown) }}
 </section>
+{% endif %}
+{% if result.duels and not show_duels %}
+<p>{{ t("Few people voted. The votes of each duel aren't shown, because they could reveal how someone voted.") }}</p>
 {% endif %}
 {% if seats %}
 <details>
@@ -379,7 +386,7 @@
 {% endif %}
 
 {# ---- ranking ---- #}
-{% if facts.ranking and (result.final or result.duels or not result.scores) %}
+{% if facts.ranking and (result.final or show_duels or not result.scores) %}
 <section>
 <h2>{{ t("Full ranking (indicative)") if missed else t("Full ranking") }}</h2>
 <ol class="ranking">

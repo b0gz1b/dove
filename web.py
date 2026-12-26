@@ -331,9 +331,7 @@ async def _find_poll(
     e = request.app[_FACTS].store().get(number, server)
     if e is None:
         raise web.HTTPNotFound
-    if not await visit.can_see(e):
-        if visit.incomplete:
-            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
+    if not await visit.can_see(e):  # or Discord didn't say: the page mentions it
         raise web.HTTPNotFound
     return visit, e
 
@@ -348,7 +346,7 @@ async def _count(e: Election, count, store: Store) -> tuple[object | None, str]:
         return None, "not posted"
     try:
         found = await count(store, e)
-    except poll_page.CountFailed:
+    except counting.CountFailed:
         return None, "failed"
     return found, "" if found else "counting"
 
@@ -363,6 +361,10 @@ async def poll(request: web.Request) -> web.Response:
     result, problem = None, ""
     if e.status == "closed":
         result, problem = await _count(e, poll_page.result_of, store)
+    manages = _manages(visit, e)
+    show_duels = bool(result and result.duels) and (
+        manages or await poll_page.duels_are_public(store, e)
+    )
     language = language_of(request)
     decimals = v.score_decimals(result.outcome.scores.values()) if (
         result and result.outcome.scores) else 2
@@ -384,7 +386,7 @@ async def poll(request: web.Request) -> web.Response:
         state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
         ballots=counting.count_effective_ballots(e) if e.is_open else 0,
         address=str(_address(e)), own=await poll_page.own_ballots(store, e, str(visit.member.id))
-        if result else None, manages=_manages(visit, e), can_compare=poll_page.can_compare(e), left_out=v.left_out,
+        if result else None, manages=manages, show_duels=show_duels, can_compare=poll_page.can_compare(e), left_out=v.left_out,
         is_blank=v.is_blank, result=result, score=score, grade_words=v.GRADE_WORDS[language],
         old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
         # A poll that collects options keeps the settings as typed until voting opens.

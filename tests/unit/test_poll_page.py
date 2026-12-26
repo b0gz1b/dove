@@ -11,6 +11,7 @@ import pytest
 from test_dashboard import CREATOR, HIDDEN, ME, ROLE, _error, _guild, _own_locks, _poll, _run
 from yarl import URL
 
+import access
 import bot
 import counting
 import dashboard
@@ -91,15 +92,33 @@ def test_a_hidden_poll_looks_like_a_missing_one(tmp_path, status):
     _run(tmp_path, scenario, _guild(manager=True), _guild(2), _guild(3), member_of={1, 2})
 
 
-@pytest.mark.parametrize("silent", ["fetch_member", "fetch_channel"])
-def test_nothing_shows_when_discord_does_not_answer(tmp_path, silent):
+def test_nothing_shows_when_discord_does_not_answer(tmp_path):
     guild = _guild()
-    getattr(guild, silent).side_effect = OSError
+    guild.fetch_member.side_effect = OSError
 
     async def scenario(site):
-        await _poll(site.store, "Next book", channel=200)
+        await _poll(site.store, "Next book")
         page = await site.page(PAGE, 503)
         assert "Discord isn't answering" in page and "Next book" not in page
+        assert await site.page("/servers/1/polls/999", 503) == page
+
+    _run(tmp_path, scenario, guild)
+
+
+@pytest.mark.parametrize("problem", ["no answer", "too many requests"])
+def test_a_poll_that_could_not_be_checked_looks_missing_too(tmp_path, monkeypatch, problem):
+    guild = _guild()
+    guild.fetch_channel.side_effect = OSError
+
+    async def scenario(site):
+        await _poll(site.store, "Next book", channel=200, creator_id=ME, **_closed("irv"))
+        missing = await site.page("/servers/1/polls/999", 404)
+        assert "try again in a minute" in missing
+        if problem == "too many requests":
+            monkeypatch.setattr(access.Answers, "MAX_PER_PERSON", 1)
+        for path in ("", "/methods", "/ballots", "/files/csv"):
+            assert await site.page(PAGE + path, 404) == missing
+        assert guild.fetch_channel.await_count == (4 if problem == "no answer" else 0)
 
     _run(tmp_path, scenario, guild)
 
@@ -207,6 +226,43 @@ def test_a_slow_count_goes_on_for_the_next_visit(tmp_path, monkeypatch):
     _run(tmp_path, scenario, _guild())
 
 
+def test_the_website_makes_one_count_at_a_time_after_those_of_the_bot(tmp_path, monkeypatch):
+    monkeypatch.setattr(poll_page, "COUNT_TIMEOUT", 0.05)
+    monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 0.05)
+    release, started = asyncio.Event(), []
+
+    def slow(count):
+        async def counted(e, *args, **options):
+            started.append(e.id)
+            await release.wait()
+            return await count(e, *args, **options)
+        return counted
+
+    for name in ("count_closed", "compare_methods"):
+        monkeypatch.setattr(counting, name, slow(getattr(counting, name)))
+
+    async def scenario(site):
+        for number in range(1, 5):
+            await _poll(site.store, f"Poll {number}", **_closed("schulze"))
+        paths = [
+            "/servers/1",
+            *(f"/servers/1/polls/{number}{page}" for number in range(1, 5) for page in ("", "/methods")),
+        ]
+        waiting = "The result isn't ready yet"
+        # A poll of another server closes: its count comes first.
+        async with counting._count_locks.setdefault(9, asyncio.Lock()):
+            assert all(waiting in page for page in await asyncio.gather(*map(site.page, paths)))
+        assert started == []
+        assert all(waiting in page for page in await asyncio.gather(*map(site.page, paths)))
+        assert len(started) == 1
+        release.set()
+        monkeypatch.setattr(poll_page, "COUNT_TIMEOUT", 5)
+        monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 5)
+        assert not any(waiting in page for page in await asyncio.gather(*map(site.page, paths)))
+
+    _run(tmp_path, scenario, _guild())
+
+
 def test_a_failed_count_is_logged_without_its_message(tmp_path, monkeypatch, caplog):
     async def fail(e):
         raise ValueError("secret ballot")
@@ -287,7 +343,9 @@ MOVES = [RANK] * 4 + [[["Emma"], ["Dune"], ["Ulysses"], ["Kim"]]] * 3 + [
     (_closed("baldwin", [RANK] * 3), "Dune won It is the last option left."),
     (_closed("schulze", [RANK] * 3), "Against each of the other options, more ballots prefer it."),
     (_closed("schulze", [[["Dune"], ["Kim"]]] * 2 + [[["Kim"], ["Dune"]]], candidates=["Dune", "Kim"]),
-     "More ballots prefer it to Kim: 2 to 1."),
+     "Dune won More ballots prefer it to Kim. "),
+    (_closed("schulze", [[["Dune"], ["Kim"]]] * 4 + [[["Kim"], ["Dune"]]], candidates=["Dune", "Kim"]),
+     "More ballots prefer it to Kim: 4 to 1."),
     (_closed("schulze", [*CYCLE, CYCLE[0], CYCLE[0], CYCLE[1]]),
      "No option wins all its duels. This one wins 2 of 3."),
     (_closed("condorcet", CYCLE), "A tie Tied for first: Dune, Emma, Kim, Ulysses"),
@@ -365,6 +423,37 @@ def test_duels_count_equal_options_and_those_left_out():
     rankings = [[["Dune"], ["Emma"]], [["Emma", "Dune"], ["Kim"]], [["Kim"]], [["Ulysses"], ["Dune"]]]
 
     assert v.duels("Dune", rankings, OPTIONS) == {"Emma": (2, 0), "Ulysses": (2, 1), "Kim": (3, 1)}
+
+
+DUELS = ("Dune against each option", "Against Kim", "4 to 0", "3 to 0", "wins 2 of 3")
+FEW = "Few people voted. The votes of each duel aren't shown"
+
+
+@pytest.mark.parametrize("rule_key", filter(v.compares_pairs, v.RULES))
+@pytest.mark.parametrize("ballots", [[RANK] * 4, [*CYCLE, CYCLE[0]], [RANK] * 4 + [v.blank_ballot()] * 3])
+def test_duels_of_few_people_are_for_organisers(tmp_path, rule_key, ballots):
+    fields = _closed(rule_key, ballots)
+    shown = _text(_see(tmp_path / "member", **fields))
+    assert not [said for said in DUELS if said in shown]
+    if " won " not in shown:  # a tie has no duels to show
+        return
+    assert FEW in shown
+    shown = _text(_see(tmp_path / "organiser", _guild(manager=True), **fields))
+    assert "Dune against each option Against" in shown and FEW not in shown
+
+
+def test_duels_of_enough_people_are_for_everyone(tmp_path):
+    shown = _text(_see(tmp_path, **_closed("schulze", [RANK] * 5)))
+    assert "Dune against each option Against" in shown and FEW not in shown
+
+
+def test_the_votes_of_one_person_for_others_do_not_make_duels_public(tmp_path):
+    ballots = {str(number): RANK for number in range(100, 104)}
+    shown = _text(_see(tmp_path, **_closed("schulze", []) | {
+        "ballots": ballots, "procurations": {"200": "100", "201": "100"},
+        "proxy_ballots": {"100": {"200": RANK, "201": RANK}},
+    }))
+    assert "Dune won" in shown and FEW in shown
 
 
 def test_a_winner_that_loses_a_duel_means_that_no_option_wins_them_all():
