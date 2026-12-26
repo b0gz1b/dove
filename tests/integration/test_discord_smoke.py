@@ -533,6 +533,15 @@ async def _run_smoke(token, guild_id, database_path):
         result_embed = result_interaction.followup_messages[-1][1]["embed"]
         assert any(field.name.startswith("Round 2") for field in result_embed.fields)
         assert "Beta" in result_embed.description
+        posted_buttons = [
+            button.custom_id for row in two_round_results[0].components for button in row.children
+        ]
+        assert f"results:pair:{two_round_id}" in posted_buttons
+        pair_interaction = _SmokeInteraction(client, channel, guild_id, 55003)
+        await ballot_bot.PairButton(two_round_id).callback(pair_interaction)
+        _, pair_answer = pair_interaction.followup_messages[-1]
+        assert pair_answer["ephemeral"] is True
+        assert "**9 of 9**" in pair_answer["embed"].description
 
         dummy_id = ballot_bot.store.next_id
         dummy_creator = _SmokeInteraction(client, channel, guild_id, 54001)
