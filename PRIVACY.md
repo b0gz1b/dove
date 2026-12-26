@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.9 — **Date d'entrée en vigueur :** 25 décembre 2026
+**Version :** 1.10 — **Date d'entrée en vigueur :** 26 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -16,7 +16,7 @@ Pour faire fonctionner les élections, DOVE enregistre les données dans une bas
 
 - les identifiants Discord du serveur, du salon, de l'élection, de son créateur, des votants et des auteurs ou réviseurs de propositions ;
 - le titre de l'élection, les options, les descriptions facultatives, la règle et ses paramètres, les dates, l'état et les identifiants des messages du sondage et des propositions ;
-- les bulletins (choix, classement, approbations ou notes), les procurations, le nombre de fois où chaque votant a révoqué la sienne, les procurations refusées et les bulletins déposés par un mandataire pour chaque votant ;
+- les bulletins (choix, classement, approbations, notes ou vote blanc), les procurations, le nombre de fois où chaque votant a révoqué la sienne, les procurations refusées et les bulletins déposés par un mandataire pour chaque votant ;
 - le rôle autorisé à voter, le réglage du rappel et l'heure de clôture pour laquelle il a été publié, la graine aléatoire de départage (tirée à l'ouverture du vote) et l'ordre dans lequel les bulletins sont publiés, qui contient les identifiants des votants ;
 - les réglages du serveur : la langue, les limites de procuration, la durée de conservation et la date de son activation, ainsi que la date à laquelle le serveur a retiré le bot (effacée s'il est réinvité).
 
@@ -68,7 +68,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.9 — **Effective date:** 25 December 2026
+**Version:** 1.10 — **Effective date:** 26 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -82,7 +82,7 @@ To operate elections, DOVE stores data in a SQLite database at the path configur
 
 - Discord server, channel, election, creator, voter, and option submitter or reviewer identifiers;
 - election title, choices, optional descriptions, rule and parameters, timestamps, status, and identifiers of the poll and suggestion messages;
-- ballots (choices, rankings, approvals, or grades), proxy assignments, how many times each voter revoked theirs, which proxies were declined, and ballots cast by a proxy holder for each voter;
+- ballots (choices, rankings, approvals, grades, or a blank ballot), proxy assignments, how many times each voter revoked theirs, which proxies were declined, and ballots cast by a proxy holder for each voter;
 - the role allowed to vote, the reminder setting and the closing time it was last posted for, the random tie-break seed (drawn when voting opens), and the order in which ballots are published, which contains voter identifiers;
 - server settings: language, proxy limits, the retention period and the date it was turned on, and the date when the server removed the bot (cleared if it is invited back).
 

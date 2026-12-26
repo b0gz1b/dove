@@ -536,11 +536,25 @@ def _resolve(token: str, candidates: list[str]) -> str:
     raise BallotError(f"There is no option “{_quote(token)}”.")
 
 
+def blank_ballot() -> dict:
+    """Return the ballot of someone who takes part without choosing, whatever the poll's kind.
+
+    It is never counted. No other ballot looks like it: grades name at least two options.
+    """
+    return {"blank": True}
+
+
+def is_blank(ballot) -> bool:
+    return isinstance(ballot, dict) and ballot == blank_ballot()
+
+
 def in_poll_order(kind: str, ballot, candidates: list[str]):
     """Write a ballot without the order in which its options were typed.
 
     That order means nothing for the count, but it could tell whose ballot it is.
     """
+    if is_blank(ballot):
+        return ballot
     position = {c: i for i, c in enumerate(candidates)}
 
     def ordered(names):

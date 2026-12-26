@@ -184,6 +184,21 @@ def test_store_loads_elections_saved_before_proxy_limits(tmp_path):
     assert reopened.procurations == {"100": "300", "200": "300"}
 
 
+def test_store_loads_elections_saved_before_the_further_settings(tmp_path):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    election = _create_election(store)
+    defaults = {"mention_role": False, "blank_ballots": False}
+    with sqlite3.connect(path) as connection:
+        metadata = json.loads(connection.execute("SELECT metadata FROM elections").fetchone()[0])
+        for name in defaults:
+            del metadata[name]
+        connection.execute("UPDATE elections SET metadata = ?", (json.dumps(metadata),))
+
+    reopened = Store(path).get(election.id)
+    assert {name: getattr(reopened, name) for name in defaults} == defaults
+
+
 def test_polls_closed_before_retries_existed_are_not_published_again(tmp_path):
     path = str(tmp_path / "elections.db")
     store = Store(path)

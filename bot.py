@@ -222,6 +222,12 @@ def poll_embed(e: Election) -> discord.Embed:
     em = discord.Embed(
         title=_fit_title(e.title), color=color, description=_test_poll_notice(e) + _instructions(e)
     )
+    if e.blank_ballots and e.is_open:
+        em.description += "\n" + _t(
+            e.guild_id,
+            "You can also cast a blank ballot: it shows that you took part, without counting for "
+            "or against any option.",
+        )
     candidate_fields: list[list[str]] = []
     current_field: list[str] = []
     for i, candidate in enumerate(e.candidates, 1):
@@ -553,12 +559,24 @@ def _lower_places_notice(e: Election, outcome: v.Outcome) -> list[str]:
     return [_t(e.guild_id, "Some places below the winner were settled by random draw.")]
 
 
+def _ballot_total(e: Election) -> str:
+    ballots = effective_ballots(e)
+    blank = sum(v.is_blank(ballot) for _, ballot in ballots)
+    if not blank:
+        return str(len(ballots))
+    return _tn(e.guild_id, blank, "{count}, including {blank} blank",
+               "{count}, including {blank} blank ones", count=len(ballots), blank=blank)
+
+
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
     if outcome.error:
+        voted = len(effective_ballots(e))
         return discord.Embed(
             title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
-            description=_t(e.guild_id, "Nobody voted.")
+            description=_t(e.guild_id, "Every ballot is blank. Ballots: {count}.", count=voted)
+            if outcome.error == v.NO_BALLOTS and voted
+            else _t(e.guild_id, "Nobody voted.")
             if outcome.error == v.NO_BALLOTS
             else _t(e.guild_id, "The count failed: {error}", error=outcome.error),
         )
@@ -622,7 +640,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
     )
     em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_line(e), inline=True)
-    em.add_field(name=_t(e.guild_id, "Ballots"), value=str(len(effective_ballots(e))), inline=True)
+    em.add_field(name=_t(e.guild_id, "Ballots"), value=_ballot_total(e), inline=True)
     em.add_field(
         name=_t(e.guild_id, "Publishing ballots"),
         value=_t(
@@ -1078,6 +1096,8 @@ async def _store_ballot(
 
 
 def describe_ballot(e: Election, data, name=_md) -> str:
+    if v.is_blank(data):
+        return _t(e.guild_id, "**Blank ballot**")
     k = e.ballot_kind
     data = v.in_poll_order(k, data, e.candidates)  # older ballots kept the order as typed
     if k in ("single", "veto"):
@@ -1218,7 +1238,32 @@ def _form_title(e: Election, own_title: str, name: str | None) -> str:
     return title if len(title) <= 45 else title[:44] + "…"
 
 
-class PickOneView(_Menu):
+def _abstain_button(e: Election, callback, row: int | None = None) -> discord.ui.Button:
+    button = discord.ui.Button(
+        label=_t(e.guild_id, "Cast a blank ballot"), style=discord.ButtonStyle.secondary, row=row
+    )
+    button.callback = callback
+    return button
+
+
+class _ChoiceMenu(_Menu):
+    """A menu that saves a ballot as soon as options are picked."""
+
+    async def on_abstain(self, interaction: discord.Interaction):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        ballot = v.blank_ballot()
+        if await _save_ballot(interaction, e, ballot, self.ballot_owner):
+            name = _represented(self.ballot_owner, self.menu)
+            await interaction.response.edit_message(
+                content=_menu_saved_text(e, ballot, name), view=None
+            )
+            self.stop()
+            await _update_proxy_menu(self.ballot_owner, self.menu)
+
+
+class PickOneView(_ChoiceMenu):
     def __init__(self, e: Election, ballot_owner: str | None = None, menu=None):
         super().__init__(e.guild_id)
         self.election_id = e.id
@@ -1239,6 +1284,8 @@ class PickOneView(_Menu):
         )
         self.select.callback = self.on_select
         self.add_item(self.select)
+        if e.blank_ballots:
+            self.add_item(_abstain_button(e, self.on_abstain))
 
     async def on_select(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
@@ -1269,7 +1316,7 @@ class PickOneView(_Menu):
             await _update_proxy_menu(self.ballot_owner, self.menu)
 
 
-class ApprovalView(_Menu):
+class ApprovalView(_ChoiceMenu):
     def __init__(
         self,
         e: Election,
@@ -1281,7 +1328,7 @@ class ApprovalView(_Menu):
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         self.menu = menu
-        current = current or []
+        current = [] if v.is_blank(current) else current or []
         self.select = discord.ui.Select(
             placeholder=_t(e.guild_id, "Pick every option you approve of…"),
             min_values=0,
@@ -1293,6 +1340,8 @@ class ApprovalView(_Menu):
         )
         self.select.callback = self.on_select
         self.add_item(self.select)
+        if e.blank_ballots:
+            self.add_item(_abstain_button(e, self.on_abstain))
 
     async def on_select(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
@@ -1546,7 +1595,7 @@ class RankingView(_Menu):
         spec = v.RULES[e.rule_key]
         self.draft = v.RankingDraft(
             e.candidates,
-            current,
+            None if v.is_blank(current) else current,
             strict_only=spec.strict_only,
             listed_only=e.rules_version >= 1,
         )
@@ -1570,6 +1619,8 @@ class RankingView(_Menu):
             _t(e.guild_id, "Save"), self.on_save, 2, discord.ButtonStyle.success
         )
         self.type_button = button(_t(e.guild_id, "Type it instead"), self.on_type, 2)
+        if e.blank_ballots:
+            self.add_item(_abstain_button(e, self.on_abstain, 2))
         self._refresh(e)
 
     def content(self, e: Election) -> str:
@@ -1687,10 +1738,18 @@ class RankingView(_Menu):
     async def on_save(self, interaction: discord.Interaction):
         if self.busy or not self.draft.can_save:
             return await self._change(interaction)
+        await self._save(interaction, self.draft.ballot)
+
+    async def on_abstain(self, interaction: discord.Interaction):
+        if self.busy:
+            return await self._change(interaction)
+        await self._save(interaction, v.blank_ballot)
+
+    async def _save(self, interaction: discord.Interaction, read_ballot):
         e = await _poll_or_reply(interaction, self.election_id)
         if e is None:
             return
-        ballot = self.draft.ballot()
+        ballot = read_ballot()
         self.busy = True
         saved = False
         try:
@@ -1762,6 +1821,9 @@ class GradesModal(_Form):
         self.correcting = correcting
         self.add_item(_numbered_options(e))
         colon = _t(e.guild_id, ": ")
+        blank = v.is_blank(current)
+        if blank:
+            current = None
         lines = [f"{c}{colon}{current[c] if current and c in current else ''}" for c in e.candidates]
         self.field = discord.ui.TextInput(
             label=_t(
@@ -1773,10 +1835,18 @@ class GradesModal(_Form):
             ),
             style=discord.TextStyle.paragraph,
             default="\n".join(lines) if text is None else text,
-            required=True,
+            required=not e.blank_ballots,
             max_length=4000,
         )
         self.add_item(self.field)
+        self.abstain = None
+        if e.blank_ballots:
+            self.abstain = discord.ui.Checkbox(default=blank)
+            self.add_item(discord.ui.Label(
+                text=_t(e.guild_id, "Cast a blank ballot"),
+                description=_t(e.guild_id, "If you tick this, your grades aren't used."),
+                component=self.abstain,
+            ))
 
     async def on_submit(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
@@ -1786,7 +1856,10 @@ class GradesModal(_Form):
         if self.correcting is not None:
             self.correcting.text = typed  # keep the latest text, in case the save fails
         try:
-            grades = v.parse_grades(typed, e.candidates, e.options.get("max_grade", 10))
+            if self.abstain is not None and self.abstain.value:
+                grades = v.blank_ballot()
+            else:
+                grades = v.parse_grades(typed, e.candidates, e.options.get("max_grade", 10))
         except v.BallotError as err:
             error = i18n.ballot_error(err, i18n.language_for(store, e.guild_id))
             view = CorrectView(e, type(self), typed, self.ballot_owner, self.menu)
@@ -2957,7 +3030,7 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
             view = PickOneView(e).sent_by(interaction)
             msg = (
                 _t(e.guild_id, "Pick one:")
-                if current is None
+                if current is None or v.is_blank(current)
                 else _t(
                     e.guild_id,
                     "Your current choice: **{choice}**. Pick again to change it:",
@@ -3754,8 +3827,8 @@ def _expand_dummy_ballots(e: Election, data: object) -> list:
 
 
 def _get_proxy_effective_ballots(e: Election) -> list:
-    """Return ballot data for each voter represented in the effective ballot set."""
-    return [data for _, data in effective_ballots(e)]
+    """Return the ballots to count: those of `effective_ballots`, without the blank ones."""
+    return [data for _, data in effective_ballots(e) if not v.is_blank(data)]
 
 
 def _ballots_to_count(e: Election, recompute: bool) -> tuple[list, int]:
@@ -4074,7 +4147,7 @@ RULE_CHOICES = _localized_rule_choices()
     reminder_minutes="Post a reminder this long before voting closes / Rappel, en minutes avant la clôture",
     manual_start="Open voting later with /election start / Ouvrir le vote plus tard avec /election start",
     time_zone="For dates, e.g. Europe/Paris / Pour des dates",
-    more_settings="Also offer to mention the role / Proposer de mentionner le rôle",
+    more_settings="More: blank ballots, role mention / Plus : vote blanc, mention du rôle",
 )
 @app_commands.choices(rule=RULE_CHOICES)
 async def create(
@@ -4194,7 +4267,7 @@ def _may_mention_role(interaction: discord.Interaction, poll: dict) -> bool:
 
 def _offered_extras(interaction: discord.Interaction, poll: dict) -> dict:
     """Return the extra settings that the form offers, with their current values."""
-    extras = {}
+    extras = {"blank_ballots": poll.get("blank_ballots", False)}
     if _may_mention_role(interaction, poll):
         extras["mention_role"] = poll.get("mention_role", False)
     return extras
@@ -4233,6 +4306,7 @@ class OptionsForm(_Form):
         self.extras = extras
         self.switches = None
         labels = {
+            "blank_ballots": "Allow blank ballots, to take part without choosing",
             "mention_role": "Mention the role when voting opens and with the reminder",
         }
         offered = [name for name in labels if name in (extras or {})]
@@ -5862,6 +5936,7 @@ def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
             "options": e.candidates,
             "settings": e.options,
             "test_poll": e.dummy,
+            "blank_ballots": e.blank_ballots,
             "created_at": e.created_at,
             "closed_at": e.closed_at,
             "tie_break_seed": e.tie_break_seed,

@@ -157,6 +157,7 @@ async def create_election(
     max_suggestions: int | None = None,
     eligible_role_id: int | None = None,
     mention_role: bool = False,
+    blank_ballots: bool = False,
     reminder_minutes: int | None = None,
     option_descriptions: dict[str, str] | None = None,
     time_zone: str | None = None,
@@ -245,6 +246,7 @@ async def create_election(
         max_suggestions=max_suggestions,
         eligible_role_id=eligible_role_id,
         mention_role=mention_role and eligible_role_id is not None,
+        blank_ballots=blank_ballots,
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
         date_options=date_options,
@@ -326,6 +328,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
         "max_suggestions": election.max_suggestions,
         "eligible_role_id": election.eligible_role_id,
         "mention_role": election.mention_role,
+        "blank_ballots": election.blank_ballots,
         "time_zone": election.date_options.get("zone"),
         "reminder_minutes": reminder,
         "option_descriptions": {
@@ -1048,7 +1051,7 @@ def ballots_csv(data: dict, *, labels: tuple[str, str, str], delimiter: str = ",
     """Write the ballots of `bot.export_data` for a spreadsheet, one row per ballot.
 
     Each option has a column: its rank (tied options share it), its grade, or 1 and 0. It is
-    empty if the ballot leaves the option out. `labels` name the first columns.
+    empty if the ballot leaves the option out, so a blank ballot has empty cells only. `labels` name the first columns.
     """
     poll, ballots = data["poll"], data["ballots"]
     named = any("voter_id" in entry for entry in ballots)
@@ -1075,6 +1078,8 @@ def _not_a_formula(name: str) -> str:
 
 
 def _ballot_cells(kind: str, ballot, options: list[str]) -> list:
+    if v.is_blank(ballot):
+        return [""] * len(options)
     if kind == "ranking":
         ranks = {name: rank for rank, level in enumerate(ballot, 1) for name in level}
         return [ranks.get(name, "") for name in options]

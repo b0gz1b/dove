@@ -53,10 +53,13 @@ def _open_form(interaction, role=ROLE, **settings):
     return interaction.response.send_modal.await_args.args[0]
 
 
+def _switches(form):
+    return {option.value: option.default for option in form.switches.options}
+
+
 def _submit(form, interaction, text="A\nB", *, mention=True):
     form.field._value = text
-    if form.switches is not None:
-        form.switches._values = ["mention_role"] if mention else []
+    form.switches._values = ["mention_role"] if mention else []
     asyncio.run(form.on_submit(interaction))
 
 
@@ -103,7 +106,7 @@ def test_a_poll_that_opens_at_once(store, mention):
     ],
 )
 def test_offered_only_to_those_who_can_mention_the_role(store, caller, role, offered):
-    assert (_open_form(_caller(**caller), role).switches is not None) is offered
+    assert ("mention_role" in _switches(_open_form(_caller(**caller), role))) is offered
 
 
 def test_a_permission_lost_while_typing(store):
@@ -136,7 +139,7 @@ def test_a_refused_form_keeps_the_options_and_the_choice(store):
     again = _caller()
     asyncio.run(view.on_edit(again))
     form = again.response.send_modal.await_args.args[0]
-    assert form.field.default == "A\nA" and form.switches.options[0].default
+    assert form.field.default == "A\nA" and _switches(form)["mention_role"]
     _submit(form, again)
     assert store.elections[1].mention_role
 
