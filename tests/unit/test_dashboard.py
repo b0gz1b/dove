@@ -359,7 +359,7 @@ def test_open_polls_say_where_the_vote_stands(tmp_path):
         assert re.search(r"Closes in 3 days: .* \(UTC\)", page)
         assert re.search(r"Closes in 5 hours: .* \(UTC\)", page)
         assert _titles(await site.page("/servers/1?show=waiting")) == ["Soon", "Later", "No end"]
-        assert 'href="https://discord.com/channels/1/100/900"' in page
+        assert re.search(r'href="/servers/1/polls/[0-9]+"', page)
 
     _run(tmp_path, scenario, _guild(roles=[ROLE]))
 

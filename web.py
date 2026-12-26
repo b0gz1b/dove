@@ -10,6 +10,7 @@ import functools
 import hmac
 import logging
 import os
+import re
 import secrets
 import time
 import traceback
@@ -25,11 +26,14 @@ from aiohttp import web
 from yarl import URL
 
 import access
+import counting
 import dashboard
 import dates
 import i18n
+import poll_page
 import sign_in
 import voting as v
+from store import FINISHED
 
 if TYPE_CHECKING:
     import discord
@@ -216,13 +220,18 @@ def render(
         # Discord doesn't tell a website the person's time zone.
         moment=lambda timestamp: dates.label(timestamp, "UTC", language),
         day=lambda timestamp: dates.day_label(timestamp, "UTC", language),
-        time_left=_time_left, **values,
+        time_left=_time_left,
+        number=lambda value, decimals=2, trim=True: i18n.local_number(
+            v.format_number(value, decimals=decimals, trim=trim), language
+        ),
+        percent=lambda share: i18n.local_number(f"{share:.0%}", language),
+        **values,
     )
     return web.Response(text=html, status=status, content_type="text/html")
 
 
-def _server_number(text: str) -> int | None:
-    """Read the number of a server in an address."""
+def _number(text: str) -> int | None:
+    """Read the number of a server or of a poll in an address."""
     return int(text) if text.isascii() and text.isdecimal() and len(text) <= 20 else None
 
 
@@ -230,7 +239,7 @@ async def home(request: web.Request) -> web.Response:
     """Show the person's servers, or how to sign in."""
     session, facts = session_of(request), request.app[_FACTS]
     if session is None:
-        return render(request, "home.html", server=None)
+        return render(request, "home.html", server=None, poll=None)
     shared = facts.server_ids()
     if shared is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
@@ -245,26 +254,39 @@ async def home(request: web.Request) -> web.Response:
     return render(request, "servers.html", servers=servers)
 
 
-async def server_polls(request: web.Request) -> web.Response:
-    """Show the polls of a server. A server that the person isn't in looks like a missing one."""
-    number = _server_number(request.match_info["server"])
-    if number is None:
-        raise web.HTTPNotFound
+async def _start_visit(
+    request: web.Request, server: int, poll: int | None = None
+) -> dashboard.Visit | web.Response:
+    """Start a visit to a page about a server, or return the page to show instead.
+
+    A server that the person isn't in looks like a missing one."""
     session, facts = session_of(request), request.app[_FACTS]
     if session is None:
-        return render(request, "home.html", server=number, here=URL(f"/servers/{number}"))
-    if number not in session.account.server_ids:
+        return render(request, "home.html", server=server, poll=poll, here=URL(request.path))
+    if server not in session.account.server_ids:
         raise web.HTTPNotFound
     if facts.server_ids() is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
     try:
         visit = await dashboard.start_visit(
-            facts.server(number), session.account.user_id, request.app[_ANSWERS]
+            facts.server(server), session.account.user_id, request.app[_ANSWERS]
         )
     except dashboard.Unavailable:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
     if visit is None:
         raise web.HTTPNotFound
+    return visit
+
+
+async def server_polls(request: web.Request) -> web.Response:
+    """Show the polls of a server."""
+    number = _number(request.match_info["server"])
+    if number is None:
+        raise web.HTTPNotFound
+    visit = await _start_visit(request, number)
+    if isinstance(visit, web.Response):
+        return visit
+    session, facts = session_of(request), request.app[_FACTS]
     shown = request.query.get("show", "all")
     if shown not in dashboard.SHOWN:
         shown = "all"
@@ -286,6 +308,59 @@ async def server_polls(request: web.Request) -> web.Response:
     )
 
 
+async def poll(request: web.Request) -> web.Response:
+    """Show a poll, with its result once it is posted. A hidden poll looks like a missing one."""
+    server, number = (_number(request.match_info[name]) for name in ("server", "poll"))
+    if server is None or number is None:
+        raise web.HTTPNotFound
+    visit = await _start_visit(request, server, number)
+    if isinstance(visit, web.Response):
+        return visit
+    session, store = session_of(request), request.app[_FACTS].store()
+    e = store.get(number, server)
+    if e is None:
+        raise web.HTTPNotFound
+    if not await visit.can_see(e):
+        if visit.incomplete:
+            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
+        raise web.HTTPNotFound
+    result, problem = None, ""
+    if e.status == "closed":
+        problem = "not posted"
+        if dashboard.is_published(e):
+            try:
+                result = await poll_page.result_of(store, e)
+                problem = "" if result else "counting"
+            except poll_page.CountFailed:
+                problem = "failed"
+    language = language_of(request)
+    decimals = v.score_decimals(result.outcome.scores.values()) if (
+        result and result.outcome.scores) else 2
+
+    def score(exact: str) -> str:
+        """Write a score of the ranking, such as "3 votes"."""
+        text, values = v.score_message(
+            result.outcome.score_unit, exact, language, decimals=decimals
+        )
+        return i18n.translate(language, text, **{
+            name: i18n.local_number(value, language) for name, value in values.items()
+        })
+
+    role = visit.guild.get_role(e.eligible_role_id) if e.eligible_role_id else None
+    return render(
+        request, "poll.html", here=URL(f"/servers/{server}/polls/{number}"),
+        server=visit.guild, only_server=len(session.account.server_ids) == 1,
+        e=e, method=v.RULES[e.rule_key], role=role.name if role else "", problem=problem,
+        state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
+        ballots=counting.count_effective_ballots(e) if e.is_open else 0,
+        result=result, score=score, grade_words=v.GRADE_WORDS[language],
+        old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
+        # A poll that collects options keeps the settings as typed until voting opens.
+        k=e.options.get("k") or e.options.get("pending_k"),
+        points=e.options.get("points") or re.findall(r"\d+", e.options.get("pending_points") or ""),
+    )
+
+
 def _redirect(address: str) -> web.Response:
     return web.Response(status=HTTPStatus.SEE_OTHER, headers={"Location": address})
 
@@ -297,13 +372,13 @@ async def start_sign_in(request: web.Request) -> web.Response:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
     language = _chosen_language(request)
-    server = _server_number(request.query.get("server", ""))
+    server, poll = (_number(request.query.get(name, "")) for name in ("server", "poll"))
     response = _redirect(
         sign_in.authorize_url(client_id, request.app[_SETTINGS].callback, state, verifier)
     )
     _set_cookie(
-        request, response, "sign-in", f"{state}.{verifier}.{language}.{server or ''}",
-        SIGN_IN_TIMEOUT,
+        request, response, "sign-in",
+        f"{state}.{verifier}.{language}.{server or ''}.{poll or ''}", SIGN_IN_TIMEOUT,
     )
     return response
 
@@ -319,7 +394,8 @@ async def _finish_sign_in(request: web.Request) -> web.Response:
     app = request.app
     state, _, rest = _cookie(request, "sign-in").partition(".")
     verifier, _, rest = rest.partition(".")
-    language, _, server = rest.partition(".")
+    language, _, rest = rest.partition(".")
+    server, _, poll = rest.partition(".")
     if not (state and verifier and _same(state, request.query.get("state", ""))):
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
     if request.query.get("error") == "access_denied":  # they chose Cancel
@@ -342,9 +418,12 @@ async def _finish_sign_in(request: web.Request) -> web.Response:
     if language not in LANGUAGES:
         language = account.language or "en"
     app[_SESSIONS].close(_cookie(request, "session"))
-    server = _server_number(server)
-    # The server whose page they opened before signing in.
-    response = _redirect(f"/servers/{server}" if server in account.server_ids else "/")
+    server, poll = _number(server), _number(poll)
+    # The page they opened before signing in. Only numbers, so that it can't lead elsewhere.
+    page = f"/servers/{server}" if server in account.server_ids else "/"
+    if page != "/" and poll is not None:
+        page += f"/polls/{poll}"
+    response = _redirect(page)
     _set_cookie(
         request, response, "session", app[_SESSIONS].open(account, language), sign_in.MAX_AGE
     )
@@ -426,6 +505,7 @@ def make_app(
     app.on_response_prepare.append(_add_headers)
     app.router.add_get("/", home)
     app.router.add_get("/servers/{server}", server_polls)
+    app.router.add_get("/servers/{server}/polls/{poll}", poll)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)

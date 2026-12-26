@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && mkdir -p /data \
     && chown 10001:10001 /data
 
-COPY --chown=10001:10001 access.py backup.py bot.py counting.py dashboard.py dates.py i18n.py phragmen.py result_facts.py services.py sign_in.py store.py tie_search.py voting.py web.py ./
+COPY --chown=10001:10001 access.py backup.py bot.py counting.py dashboard.py dates.py i18n.py phragmen.py poll_page.py result_facts.py services.py sign_in.py store.py tie_search.py voting.py web.py ./
 COPY --chown=10001:10001 pages/ ./pages/
 USER 10001:10001
 

@@ -107,13 +107,13 @@ async def start_visit(
 class OpenPoll:
     election: Election
     # "waiting" for their vote, "voted", "proxy given", "proxy voted", "not allowed" to vote,
-    # "closing" (time is up), "scheduled" or "collecting" options
+    # "closing" (time is up), "scheduled", "draft" (someone will open it) or "collecting" options
     state: str
 
 
-def _state(e: Election, member: discord.Member) -> str:
+def state_of(e: Election, member: discord.Member) -> str:
     if services.is_not_started(e):
-        return "scheduled" if e.status == "scheduled" else "collecting"
+        return e.status if e.status in ("scheduled", "draft") else "collecting"
     if not services.accepts_votes(e):
         return "closing"
     user_id = str(member.id)
@@ -128,7 +128,7 @@ def _state(e: Election, member: discord.Member) -> str:
 
 def _urgency(poll: OpenPoll) -> tuple:
     e = poll.election
-    not_started = poll.state in ("scheduled", "collecting")
+    not_started = poll.state in ("scheduled", "draft", "collecting")
     when = e.starts_at if not_started else e.closes_at
     return poll.state != "waiting", not_started, when or float("inf"), -e.id
 
@@ -136,7 +136,7 @@ def _urgency(poll: OpenPoll) -> tuple:
 async def open_polls(visit: Visit, polls: list[Election]) -> list[OpenPoll]:
     """Return those of `polls` that aren't finished, those waiting for this person's vote first."""
     seen = await visit.visible([e for e in polls if e.status not in FINISHED])
-    return sorted((OpenPoll(e, _state(e, visit.member)) for e in seen), key=_urgency)
+    return sorted((OpenPoll(e, state_of(e, visit.member)) for e in seen), key=_urgency)
 
 
 # ---- finished polls ---------------------------------------------------------
@@ -186,7 +186,7 @@ async def _count(store: Store, e: Election) -> Result:
     return e._counts[key]
 
 
-def _is_published(e: Election) -> bool:
+def is_published(e: Election) -> bool:
     """Tell whether a closed poll's results were posted. Before that, its closure can be undone."""
     return e.pending_results_page is None
 
@@ -195,7 +195,7 @@ async def _results(store: Store, polls: list[Election]) -> dict[int, Result]:
     """Return the results that are ready soon enough. The other counts go on for the next visit."""
     tasks = {}
     for e in polls:
-        if e.status == "closed" and _is_published(e):
+        if e.status == "closed" and is_published(e):
             if e.id not in _counting:
                 _counting[e.id] = asyncio.create_task(_count(store, e))
                 _counting[e.id].add_done_callback(lambda _, number=e.id: _counting.pop(number))

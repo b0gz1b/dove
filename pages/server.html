@@ -1,27 +1,12 @@
 {% extends "base.html" %}
+{% import "states.html" as states with context %}
 {% block title %}{{ server.name }} · DOVE{% endblock %}
 
 {% macro row(e) %}
-<li><a href="https://discord.com/channels/{{ e.guild_id }}/{{ e.channel_id }}{% if e.message_id %}/{{ e.message_id }}{% endif %}">
+<li><a href="{{ address }}/polls/{{ e.id }}">
 <strong>{{ e.title }}</strong>
 {{ caller() }}
 </a></li>
-{% endmacro %}
-
-{% macro closing(e) %}
-{% if e.closes_at %}
-{% set unit, count = time_left(e.closes_at) %}
-{% set when = moment(e.closes_at) %}
-{% if unit == "days" %}
-{{ t("Closes in {count} days: {when}", count=count, when=when) }}
-{% elif unit == "hours" %}
-{{ t("Closes in {count} hours: {when}", count=count, when=when) }}
-{% else %}
-{{ tn(count, "Closes in {count} minute: {when}", "Closes in {count} minutes: {when}", when=when) }}
-{% endif %}
-{% else %}
-{{ t("No closing time") }}
-{% endif %}
 {% endmacro %}
 
 {% macro result(e, result) %}
@@ -67,9 +52,7 @@
 <p role="status"><b>{{ t("Polls may be missing from this page, because Discord didn't say in time whether you can see them. Try again in a minute.") }}</b></p>
 {% endif %}
 
-{% if polls.open or (polls.finished and polls.finished.polls) %}
-<p class="muted">{{ t("Choose a poll to open it in Discord.") }}</p>
-{% elif not polls.incomplete %}
+{% if not (polls.open or (polls.finished and polls.finished.polls) or polls.incomplete) %}
 <p>{{ t("No poll to show.") }}</p>
 {% endif %}
 
@@ -79,27 +62,11 @@
 {% for poll in polls.open %}
 {% set e = poll.election %}
 {% call row(e) %}
-{% if poll.state == "collecting" %}
-<b>{{ t("Collecting options") }}</b>
-{% elif poll.state == "scheduled" %}
-<b>{{ t("Voting isn't open yet") }}</b>
-{% elif poll.state == "closing" %}
-<b>{{ t("Closed, the result is on its way") }}</b>
-{% elif poll.state == "waiting" %}
-<b>{{ t("You haven't voted yet") }}</b>
-{% elif poll.state == "voted" %}
-<b>{{ t("You voted") }}</b>
-{% elif poll.state == "proxy voted" %}
-<b>{{ t("Your proxy voted for you") }}</b>
-{% elif poll.state == "proxy given" %}
-<b>{{ t("You gave your proxy, and it hasn't been used yet") }}</b>
-{% else %}
-<b>{{ t("Only members with a certain role can vote") }}</b>
-{% endif %}
+<b>{{ states.state(poll.state) | trim }}</b>
 <span class="muted">
 {{ [
   t("Test poll") if e.dummy else "",
-  closing(e) | trim if poll.state not in ("collecting", "scheduled", "closing")
+  states.closing(e) | trim if poll.state not in ("collecting", "scheduled", "draft", "closing")
   else t("Voting opens: {when}", when=moment(e.starts_at)) if e.starts_at and poll.state != "closing"
   else "",
 ] | select | join(" · ") }}
