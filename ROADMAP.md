@@ -10,10 +10,6 @@ The issues come from an audit of `25a54af`, and the owner settled the order on 2
 
 Each numbered line is one pull request unless it says otherwise.
 
-### Tests that protect the later changes
-
-5. #205.
-
 ### Database and large servers
 
 The aim is several servers with up to 100,000 members each, while staying easy to host. The times below were measured on 26 December 2026 with made-up polls on a desktop PC, not on the production host. SQLite isn't the limit: saving a vote took about 5 ms in a poll of 100,000 ballots. So keep it.

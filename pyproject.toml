@@ -8,3 +8,7 @@ select = ["E4", "E7", "E9", "F"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["integration: requires a dedicated Discord test bot and guild"]
+# From discord.py 2.7.1 itself: remove this once an update of discord.py fixes it
+filterwarnings = [
+    "ignore:'count' is passed as positional argument:DeprecationWarning:discord.utils",
+]

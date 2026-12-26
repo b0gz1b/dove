@@ -625,9 +625,6 @@ async def _run_comprehensive(token, guild_id, database_path):
         # ============================================================
         # Test 15: Cross-guild isolation
         # ============================================================
-        # Create election in guild 1 (already using guild_id)
-        # Try to access from different guild
-        _SmokeInteraction(client, channel, guild_id + 1, 72001)
         # Create election in new guild
         cross_id = ballot_bot.store.next_id
         cross_creator = _SmokeInteraction(client, channel, guild_id + 1, 72001)
@@ -646,8 +643,19 @@ async def _run_comprehensive(token, guild_id, database_path):
         )
         cross_election = ballot_bot.store.get(cross_id, guild_id + 1)
         assert cross_election is not None
-        # Original election not visible in new guild
-        assert ballot_bot.store.get(kapproval_id, guild_id + 1) is None
+        # Each server's commands refuse the other's polls, even to someone who manages both.
+        for poll_id, other_guild_id in ((kapproval_id, guild_id + 1), (cross_id, guild_id)):
+            poll = ballot_bot.store.elections[poll_id]
+            status = poll.status
+            for command in (ballot_bot.results, ballot_bot.close):
+                outsider = _SmokeInteraction(
+                    client, channel, other_guild_id, poll.creator_id, manage_guild=True
+                )
+                await command.callback(outsider, poll_id)
+                ((text, options),) = outsider.response.messages
+                assert "There is no poll" in text and options["ephemeral"]
+                assert not outsider.followup_messages
+            assert poll.status == status
 
         # ============================================================
         # Test 16: Condorcet method (Schulze)
