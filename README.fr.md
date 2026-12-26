@@ -316,6 +316,7 @@ make build   # construit l'image dove:local
 | `phragmen.py` | Dépouille la méthode de Phragmén, avec plusieurs élus |
 | `tie_search.py` | Cherche les tirages au sort qui auraient changé un résultat |
 | `counting.py` | Bulletins qui comptent, leur ordre de publication, dépouillement dans un thread et export |
+| `result_facts.py` | Ce qu'il faut dire d'un résultat : avertissements, classement, graphique et participation |
 | `services.py` | Déroulement des sondages, indépendant de Discord |
 | `store.py` | Modèle de données et persistance SQLite |
 | `access.py` | Qui peut voir un sondage, le gérer et y voter |
