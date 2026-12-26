@@ -116,6 +116,8 @@ class Election:
     reminded_for: float | None = None
     # Only members with this role can vote. None: everyone.
     eligible_role_id: int | None = None
+    # Mention that role when voting opens and with the reminder.
+    mention_role: bool = False
     # Version of the voting rules that counts this poll (voting.CURRENT_RULES when it was created).
     rules_version: int = 0
     # Ballots cast by proxy holders: {holder: {voter: ballot}}. Saved with the poll's metadata.

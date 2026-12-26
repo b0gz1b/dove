@@ -38,7 +38,7 @@ def test_the_committed_data_is_up_to_date():
 def test_the_data_matches_the_command():
     limits = DATA["limits"]
 
-    assert set(DATA["settings"]) | {"eligible_role", "time_zone"} == set(PARAMETERS)
+    assert set(DATA["settings"]) | {"eligible_role", "time_zone", "more_settings"} == set(PARAMETERS)
     for name in ("k", "max_grade", "duration_minutes", "reminder_minutes", "max_suggestions"):
         assert limits[name] == [PARAMETERS[name].min_value, PARAMETERS[name].max_value], name
     assert limits["title_length"] == PARAMETERS["title"].max_value

@@ -3995,6 +3995,7 @@ class BallotBot(commands.Bot):
                             raise
                         _schedule_proxy_notices(self, e)
                         await _refresh_poll_message(self, e)
+                        await _announce_opening(self, e)
                 except Exception:
                     log.exception("scheduled start failed for %s", e.id)
             elif services.reminder_is_due(e, now):
@@ -4073,6 +4074,7 @@ RULE_CHOICES = _localized_rule_choices()
     reminder_minutes="Post a reminder this long before voting closes / Rappel, en minutes avant la clôture",
     manual_start="Open voting later with /election start / Ouvrir le vote plus tard avec /election start",
     time_zone="For dates, e.g. Europe/Paris / Pour des dates",
+    more_settings="Also offer to mention the role / Proposer de mentionner le rôle",
 )
 @app_commands.choices(rule=RULE_CHOICES)
 async def create(
@@ -4093,6 +4095,7 @@ async def create(
     eligible_role: discord.Role | None = None,
     reminder_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
     time_zone: app_commands.Range[str, 1, 50] | None = None,
+    more_settings: bool = False,
 ):
     poll = {
         "title": title,
@@ -4111,7 +4114,7 @@ async def create(
         "reminder_minutes": reminder_minutes,
         "time_zone": time_zone,
     }
-    if candidates or open_submissions:
+    if (candidates or open_submissions) and not more_settings:
         refusal = await _create_poll(interaction, candidates=candidates, **poll)
     else:
         # A form can only be the first answer: refuse now rather than after the typing.
@@ -4119,8 +4122,12 @@ async def create(
         if not refusal:
             return await interaction.response.send_modal(
                 OptionsForm(
-                    interaction.guild_id, functools.partial(_submit_options, poll=poll),
+                    interaction.guild_id,
+                    functools.partial(_submit_options, poll=poll),
+                    "\n".join(name.strip() for name in (candidates or "").split(",")),
                     dates=time_zone is not None,
+                    required=not open_submissions,
+                    extras=_offered_extras(interaction, poll) if more_settings else None,
                 )
             )
     if refusal:
@@ -4162,22 +4169,47 @@ def _settings_refusal(
         services.check_settings_before_options(**{
             name: poll[name]
             for name in ("rule_key", "k", "points", "max_grade", "duration_minutes", "start_at",
-                         "manual_start", "reminder_minutes")
+                         "manual_start", "reminder_minutes", "open_submissions")
         }, time_zone=poll.get("time_zone"))
     except v.BallotError as err:
         return _refusal_text(interaction.guild_id, err)
     return None
 
 
+def _can_mention(role: discord.Role | None, permissions: discord.Permissions) -> bool:
+    """Say if someone with these permissions could mention this role. @everyone never counts."""
+    return (
+        role is not None
+        and not role.is_default()
+        and (role.mentionable or permissions.mention_everyone)
+    )
+
+
+def _may_mention_role(interaction: discord.Interaction, poll: dict) -> bool:
+    role_id = poll["eligible_role_id"]
+    return role_id is not None and _can_mention(
+        interaction.guild.get_role(role_id), interaction.permissions
+    )
+
+
+def _offered_extras(interaction: discord.Interaction, poll: dict) -> dict:
+    """Return the extra settings that the form offers, with their current values."""
+    extras = {}
+    if _may_mention_role(interaction, poll):
+        extras["mention_role"] = poll.get("mention_role", False)
+    return extras
+
+
 class OptionsForm(_Form):
     """Options typed one per line. `submit` receives the interaction and the text.
 
-    With a `title`, the form also asks for one, and `submit` receives it as `title`.
+    With a `title`, the form also asks for one, and `submit` receives it as `title`. With
+    `extras`, it shows those settings, and `submit` receives them as `extras`.
     """
 
     def __init__(
         self, guild_id: int | None, submit, text: str = "", *, title: str | None = None,
-        required: bool = True, dates: bool = False,
+        required: bool = True, dates: bool = False, extras: dict | None = None,
     ):
         super().__init__(
             title=_t(guild_id, "New poll" if title is None else "Copy this poll")[:45]
@@ -4198,12 +4230,33 @@ class OptionsForm(_Form):
             max_length=4000,
         )
         self.add_item(self.field)
+        self.extras = extras
+        self.switches = None
+        labels = {
+            "mention_role": "Mention the role when voting opens and with the reminder",
+        }
+        offered = [name for name in labels if name in (extras or {})]
+        if offered:
+            self.switches = discord.ui.CheckboxGroup(required=False, min_values=0, options=[
+                discord.CheckboxGroupOption(
+                    label=_t(guild_id, labels[name])[:100], value=name, default=extras[name]
+                )
+                for name in offered
+            ])
+            self.add_item(discord.ui.Label(
+                text=_t(guild_id, "More settings"), component=self.switches
+            ))
 
     async def on_submit(self, interaction: discord.Interaction):
-        if self.title_field is None:
-            await self.submit(interaction, self.field.value)
-        else:
-            await self.submit(interaction, self.field.value, title=self.title_field.value)
+        values = {}
+        if self.title_field is not None:
+            values["title"] = self.title_field.value
+        if self.extras is not None:
+            values["extras"] = dict(self.extras)
+            if self.switches is not None:
+                for option in self.switches.options:
+                    values["extras"][option.value] = option.value in self.switches.values
+        await self.submit(interaction, self.field.value, **values)
 
 
 class RetryOptionsView(_Menu):
@@ -4273,6 +4326,7 @@ async def _submit_options(
     poll: dict,
     title: str | None = None,
     missing: list[str] | None = None,
+    extras: dict | None = None,
 ):
     """Create the poll described by `poll` with the options typed in a form.
 
@@ -4281,6 +4335,8 @@ async def _submit_options(
     copy = missing is not None
     if title is not None:
         poll = poll | {"title": title.strip() or poll["title"]}
+    if extras is not None:
+        poll = poll | extras
     # The person's permissions can have changed since the form was opened.
     refusal = (copy and _create_refusal(interaction)) or _settings_refusal(
         interaction, poll, copy=copy
@@ -4290,11 +4346,21 @@ async def _submit_options(
         return await interaction.response.send_message(
             **_with_options(refusal, text), ephemeral=True
         )
-    refusal = await _create_poll(interaction, option_lines=text, **poll)
+    notes = list(missing or [])
+    allowed = poll
+    if poll.get("mention_role") and not _may_mention_role(interaction, poll):
+        allowed = poll | {"mention_role": False}
+        notes.append("mention")
+    refusal = await _create_poll(interaction, option_lines=text, **allowed)
     if refusal:
-        form = {"dates": poll.get("time_zone") is not None}
+        form = {
+            "dates": poll.get("time_zone") is not None,
+            "required": not poll["open_submissions"],
+        }
         if copy:
-            form |= {"title": poll["title"], "required": not poll["open_submissions"]}
+            form["title"] = poll["title"]
+        if extras is not None:
+            form["extras"] = _offered_extras(interaction, poll)
         view = RetryOptionsView(
             interaction.guild_id,
             functools.partial(_submit_options, poll=poll, missing=missing),
@@ -4304,9 +4370,9 @@ async def _submit_options(
         await interaction.response.send_message(
             refusal, view=view.sent_by(interaction), ephemeral=True
         )
-    elif missing:
+    elif notes:
         await interaction.followup.send(
-            "\n".join(_not_copied_text(interaction.guild_id, what) for what in missing),
+            "\n".join(_not_copied_text(interaction.guild_id, what) for what in notes),
             ephemeral=True,
         )
 
@@ -4320,6 +4386,8 @@ def _not_copied_text(guild_id: int | None, what: str) -> str:
             "Not copied: the duration, which the old poll didn't keep. Set it with "
             "`/election edit` if needed.",
         )
+    if what == "mention":
+        return _t(guild_id, "The role won't be mentioned, because you can't mention it yourself.")
     if what == "reminder":
         return _t(guild_id, "Not copied: the reminder, which needs a longer duration.")
     return _t(guild_id, "Not copied: the start time, so voting is already open.")
@@ -4399,6 +4467,22 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
             ),
             ephemeral=True,
         )
+    if e.mention_role:
+        role = interaction.guild.get_role(e.eligible_role_id)
+        if not _can_mention(role, interaction.app_permissions):
+            await interaction.followup.send(
+                _t(
+                    e.guild_id,
+                    "DOVE can't notify <@&{role}> yet. Allow anyone to mention this role, or give "
+                    "DOVE the permission **Mention @everyone, @here, and All Roles** in this "
+                    "channel.",
+                    role=e.eligible_role_id,
+                ),
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        if e.is_open:
+            await _announce_opening(interaction.client, e)
 
 
 @bot.tree.context_menu(name="Copy this poll")
@@ -4937,6 +5021,7 @@ async def start(interaction: discord.Interaction, election_id: int):
             )
         _schedule_proxy_notices(interaction.client, e)
         await _refresh_poll_message(interaction.client, e)
+        await _announce_opening(interaction.client, e)
         if e.proposal_message_ids:
             await _delete_proposal_messages(interaction.client, e)
             await store.save(e)
@@ -5090,21 +5175,50 @@ async def edit(
     await interaction.followup.send(_t(e.guild_id, "Poll updated."), ephemeral=True)
 
 
+async def _post_notice(bot: commands.Bot, e: Election, text: str, nonce: str):
+    """Post a text about a poll in its channel, mentioning the poll's role if this was asked.
+
+    Discord ignores the same `nonce` sent twice, so a lost answer doesn't mention the role again.
+    """
+    mentions = discord.AllowedMentions.none()
+    if e.mention_role and e.eligible_role_id is not None:
+        text = f"<@&{e.eligible_role_id}> {text}"
+        # Only this role: the title is typed by a member.
+        mentions.roles = [discord.Object(e.eligible_role_id)]
+    channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
+    await channel.send(f"{text}\n{_poll_link(e)}", allowed_mentions=mentions, nonce=nonce)
+
+
+async def _announce_opening(bot: commands.Bot, e: Election):
+    """Tell the poll's role that voting is open. Call it once, after the opening is saved."""
+    if not e.mention_role:
+        return
+    try:
+        await _post_notice(
+            bot, e, _t(e.guild_id, "Voting is open in **{title}**.", title=_md(e.title)),
+            f"o{e.message_id or e.id}",
+        )
+    except Exception:
+        # Voting is open all the same, and trying again could mention the role twice.
+        log.warning("Couldn't announce that election %s opened", e.id, exc_info=True)
+
+
 async def _send_reminder(bot: commands.Bot, e: Election):
     # Recorded first: after a failure, no reminder is better than one every 20 seconds.
     e.reminded_for = e.closes_at
     await store.save(e)
     try:
-        channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
-        await channel.send(
+        await _post_notice(
+            bot,
+            e,
             _t(
                 e.guild_id,
                 "Voting in **{title}** closes {time}.",
                 title=_md(e.title),
                 time=f"<t:{int(e.closes_at)}:R>",
-            )
-            + f"\n{_poll_link(e)}",
-            allowed_mentions=discord.AllowedMentions.none(),
+            ),
+            # The end of the closing time: a nonce has 25 characters at most.
+            f"m{e.message_id or e.id}-{int(e.closes_at) % 1000}",
         )
     except DISCORD_ERRORS as exc:
         log.warning("Couldn't send the reminder of election %s: %s", e.id, exc)

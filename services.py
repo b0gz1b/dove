@@ -113,6 +113,7 @@ def check_settings(
 def check_settings_before_options(
     *,
     rule_key: str,
+    open_submissions: bool = False,
     k: int | None = None,
     points: str | None = None,
     max_grade: int | None = None,
@@ -127,7 +128,7 @@ def check_settings_before_options(
     `create_election` checks everything again, with the number of options.
     """
     check_settings(
-        rule_key=rule_key, k=k, points=points, max_grade=max_grade,
+        rule_key=rule_key, open_submissions=open_submissions, k=k, points=points, max_grade=max_grade,
         duration_minutes=duration_minutes, start_at=start_at, manual_start=manual_start,
         reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
@@ -155,6 +156,7 @@ async def create_election(
     manual_start: bool = False,
     max_suggestions: int | None = None,
     eligible_role_id: int | None = None,
+    mention_role: bool = False,
     reminder_minutes: int | None = None,
     option_descriptions: dict[str, str] | None = None,
     time_zone: str | None = None,
@@ -242,6 +244,7 @@ async def create_election(
         starts_at=scheduled_start,
         max_suggestions=max_suggestions,
         eligible_role_id=eligible_role_id,
+        mention_role=mention_role and eligible_role_id is not None,
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
         date_options=date_options,
@@ -322,6 +325,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
         "manual_start": draft and not collecting,
         "max_suggestions": election.max_suggestions,
         "eligible_role_id": election.eligible_role_id,
+        "mention_role": election.mention_role,
         "time_zone": election.date_options.get("zone"),
         "reminder_minutes": reminder,
         "option_descriptions": {
