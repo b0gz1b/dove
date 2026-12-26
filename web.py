@@ -103,10 +103,16 @@ def read_settings(environ: Mapping[str, str]) -> Settings | None:
     )
 
 
+def _chosen_language(request: web.Request) -> str:
+    """Return the language chosen with a link, or "". It is one of our texts, never the visitor's."""
+    chosen = request.query.get("lang")
+    return next((language for language in LANGUAGES if language == chosen), "")
+
+
 def language_of(request: web.Request) -> str:
     """Return the language chosen with a link, or else that of the session or of the browser."""
-    chosen = request.query.get("lang")
-    if chosen in LANGUAGES:
+    chosen = _chosen_language(request)
+    if chosen:
         return chosen
     session = session_of(request)
     if session:
@@ -196,8 +202,7 @@ async def start_sign_in(request: web.Request) -> web.Response:
     if client_id is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
-    chosen = request.query.get("lang")
-    language = chosen if chosen in LANGUAGES else ""
+    language = _chosen_language(request)
     response = _redirect(
         sign_in.authorize_url(client_id, request.app[_SETTINGS].callback, state, verifier)
     )
