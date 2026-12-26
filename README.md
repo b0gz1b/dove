@@ -251,7 +251,7 @@ This follows `main`. The bot is ready when it shows `Logged in as`.
 
 #### Go back to an earlier version
 
-This is possible, but only to versions released after 0.1.0. If the new version damaged the data, don't make a new copy: [restore](#restore) the one made before the upgrade. Otherwise, back up first. The earlier version keeps the saved information it doesn't know, but ignores it: newer settings of a poll have no effect, `/privacy` doesn't cover them, and a poll that uses a newer voting method or newer counting rules may not work or may be counted differently. Version 0.1.0 may not start with a database used by a later version: restore a backup made before you left 0.1.0 instead.
+This is possible, but only to versions released after 0.1.0. If the new version damaged the data, don't make a new copy: [restore](#restore) the one made before the upgrade. Otherwise, back up first. The earlier version keeps the saved information it doesn't know, but ignores it: newer settings of a poll have no effect, `/privacy` doesn't cover them, and a poll that uses a newer voting method or newer counting rules may not work or may be counted differently. Version 0.1.0 may not start with a database used by a later version: restore a backup made before you left 0.1.0 instead. If an upgrade changed the format of the database, earlier versions refuse to open it and say so in the log: restore the copy made before that upgrade.
 
 With Docker, set `DOVE_IMAGE` in `.env` to a release or to any build of `main`, for example `ghcr.io/b0gz1b/dove:sha-<full commit>`, then run `docker compose up -d --wait`. The timer keeps to this version until you remove the line. Builds of `main` up to 0.1.1 have no `sha-` tag.
 

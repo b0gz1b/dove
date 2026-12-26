@@ -188,6 +188,44 @@ def _to_save(item) -> dict:
     return item._unknown | {f.name: getattr(item, f.name) for f in fields(item) if f.init}
 
 
+def _create_tables(connection):
+    # Databases made before formats had a number already have them.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS elections (
+            id INTEGER PRIMARY KEY,
+            metadata TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ballots (
+            election_id INTEGER NOT NULL REFERENCES elections(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            ballot TEXT NOT NULL,
+            PRIMARY KEY (election_id, user_id)
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
+
+
+# Each one changes the tables from the format before to its own: the first makes format 1, saved
+# in `PRAGMA user_version`. Only add to the end, never change one that was released, and don't
+# use `executescript`, which commits halfway. An older DOVE refuses a newer format, so going back
+# then needs a backup: add one only if older versions would misread the data. New fields of
+# `Election` don't need one, nor does an index made with IF NOT EXISTS.
+_MIGRATIONS = [_create_tables]
+
+
 class Store:
     def __init__(self, path: str):
         self.path = path
@@ -204,7 +242,7 @@ class Store:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self._migrate_json_file()
         with closing(self._connect()) as connection:
-            self._create_schema(connection)
+            self._migrate(connection)
             self._load(connection)
 
     def _connect(self):
@@ -217,25 +255,20 @@ class Store:
         return connection
 
     @staticmethod
-    def _create_schema(connection):
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS elections (
-                id INTEGER PRIMARY KEY,
-                metadata TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS ballots (
-                election_id INTEGER NOT NULL REFERENCES elections(id) ON DELETE CASCADE,
-                user_id TEXT NOT NULL,
-                ballot TEXT NOT NULL,
-                PRIMARY KEY (election_id, user_id)
-            );
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            """
-        )
+    def _migrate(connection):
+        """Bring the tables up to date, one version at a time."""
+        ((version,),) = connection.execute("PRAGMA user_version")
+        if version > len(_MIGRATIONS):
+            raise RuntimeError(
+                f"This database was made by a newer version of DOVE (format {version}, and this "
+                f"one reads up to {len(_MIGRATIONS)}). Nothing was changed. Use the newer "
+                "version, or restore the backup made before the upgrade."
+            )
+        for number, migration in enumerate(_MIGRATIONS[version:], version + 1):
+            with connection:  # all of this version or nothing
+                connection.execute("BEGIN IMMEDIATE")
+                migration(connection)
+                connection.execute(f"PRAGMA user_version = {number}")
 
     def _migrate_json_file(self):
         if not os.path.exists(self.path) or os.path.getsize(self.path) == 0:
@@ -251,7 +284,7 @@ class Store:
         os.close(fd)
         try:
             with closing(sqlite3.connect(temporary_path)) as connection, connection:
-                self._create_schema(connection)
+                self._migrate(connection)
                 self._write_legacy_data(connection, raw)
             os.replace(temporary_path, self.path)
         finally:
