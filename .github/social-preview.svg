@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
-  <title>DOVE, Discord Options &amp; Voting Engine: a Discord bot for voting with 23 methods</title>
+  <title>DOVE, Discord Options &amp; Voting Engine: a Discord bot for voting with 24 methods</title>
   <!-- Social preview source. Export (needs the Montserrat and Inter fonts):
        rsvg-convert .github/social-preview.svg -o .github/social-preview.png
        One column per family of methods, as in _SPECS in voting.py.
@@ -17,36 +17,38 @@
   </g>
   <g font-family="Inter" font-size="32" fill="#cdd8f0">
     <text x="60" y="326">A Discord bot for</text>
-    <text x="60" y="368">voting with 23 methods</text>
+    <text x="60" y="368">voting with 24 methods</text>
   </g>
-  <g font-family="Inter" font-size="21" font-weight="600" fill="#0b1a3a" text-anchor="middle">
+  <g font-family="Inter" font-size="18" font-weight="600" fill="#0b1a3a" text-anchor="middle">
+    <!-- Several winners -->
+    <rect x="60" y="526" width="185" height="54" rx="10" fill="#ff9ecf"/><text x="152.5" y="559.5">Phragmén</text>
     <!-- Graded -->
-    <rect x="60" y="526" width="224" height="54" rx="10" fill="#2bc3a0"/><text x="172" y="560.5">Majority Judgment</text>
-    <rect x="60" y="465" width="224" height="54" rx="10" fill="#2bc3a0"/><text x="172" y="499.5">Range voting</text>
+    <rect x="255" y="526" width="185" height="54" rx="10" fill="#2bc3a0"/><text x="347.5" y="559.5">Majority Judgment</text>
+    <rect x="255" y="465" width="185" height="54" rx="10" fill="#2bc3a0"/><text x="347.5" y="498.5">Range voting</text>
     <!-- Simple -->
-    <rect x="294" y="526" width="224" height="54" rx="10" fill="#4ea8f0"/><text x="406" y="560.5">Approval</text>
-    <rect x="294" y="465" width="224" height="54" rx="10" fill="#4ea8f0"/><text x="406" y="499.5">Veto</text>
-    <rect x="294" y="404" width="224" height="54" rx="10" fill="#4ea8f0"/><text x="406" y="438.5">Plurality</text>
+    <rect x="450" y="526" width="185" height="54" rx="10" fill="#4ea8f0"/><text x="542.5" y="559.5">Approval</text>
+    <rect x="450" y="465" width="185" height="54" rx="10" fill="#4ea8f0"/><text x="542.5" y="498.5">Veto</text>
+    <rect x="450" y="404" width="185" height="54" rx="10" fill="#4ea8f0"/><text x="542.5" y="437.5">Plurality</text>
     <!-- Positional -->
-    <rect x="528" y="526" width="224" height="54" rx="10" fill="#a98bff"/><text x="640" y="560.5">Custom points</text>
-    <rect x="528" y="465" width="224" height="54" rx="10" fill="#a98bff"/><text x="640" y="499.5">Bucklin (by rounds)</text>
-    <rect x="528" y="404" width="224" height="54" rx="10" fill="#a98bff"/><text x="640" y="438.5">Bucklin (instant)</text>
-    <rect x="528" y="343" width="224" height="54" rx="10" fill="#a98bff"/><text x="640" y="377.5">k-Approval</text>
-    <rect x="528" y="282" width="224" height="54" rx="10" fill="#a98bff"/><text x="640" y="316.5">Borda</text>
+    <rect x="645" y="526" width="185" height="54" rx="10" fill="#a98bff"/><text x="737.5" y="559.5">Custom points</text>
+    <rect x="645" y="465" width="185" height="54" rx="10" fill="#a98bff"/><text x="737.5" y="498.5">Bucklin (by rounds)</text>
+    <rect x="645" y="404" width="185" height="54" rx="10" fill="#a98bff"/><text x="737.5" y="437.5">Bucklin (instant)</text>
+    <rect x="645" y="343" width="185" height="54" rx="10" fill="#a98bff"/><text x="737.5" y="376.5">k-Approval</text>
+    <rect x="645" y="282" width="185" height="54" rx="10" fill="#a98bff"/><text x="737.5" y="315.5">Borda</text>
     <!-- Elimination -->
-    <rect x="762" y="526" width="224" height="54" rx="10" fill="#f7b733"/><text x="874" y="560.5">Kim-Roush</text>
-    <rect x="762" y="465" width="224" height="54" rx="10" fill="#f7b733"/><text x="874" y="499.5">Nanson</text>
-    <rect x="762" y="404" width="224" height="54" rx="10" fill="#f7b733"/><text x="874" y="438.5">Baldwin</text>
-    <rect x="762" y="343" width="224" height="54" rx="10" fill="#f7b733"/><text x="874" y="377.5">Coombs</text>
-    <rect x="762" y="282" width="224" height="54" rx="10" fill="#f7b733"/><text x="874" y="316.5">Two-round</text>
-    <rect x="762" y="221" width="224" height="54" rx="10" fill="#f7b733"/><text x="874" y="255.5">Instant-Runoff</text>
+    <rect x="840" y="526" width="185" height="54" rx="10" fill="#f7b733"/><text x="932.5" y="559.5">Kim-Roush</text>
+    <rect x="840" y="465" width="185" height="54" rx="10" fill="#f7b733"/><text x="932.5" y="498.5">Nanson</text>
+    <rect x="840" y="404" width="185" height="54" rx="10" fill="#f7b733"/><text x="932.5" y="437.5">Baldwin</text>
+    <rect x="840" y="343" width="185" height="54" rx="10" fill="#f7b733"/><text x="932.5" y="376.5">Coombs</text>
+    <rect x="840" y="282" width="185" height="54" rx="10" fill="#f7b733"/><text x="932.5" y="315.5">Two-round</text>
+    <rect x="840" y="221" width="185" height="54" rx="10" fill="#f7b733"/><text x="932.5" y="254.5">Instant-Runoff</text>
     <!-- Condorcet -->
-    <rect x="996" y="526" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="560.5">Simplified Dodgson</text>
-    <rect x="996" y="465" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="499.5">Black</text>
-    <rect x="996" y="404" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="438.5">Ranked Pairs</text>
-    <rect x="996" y="343" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="377.5">Schulze</text>
-    <rect x="996" y="282" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="316.5">Maximin</text>
-    <rect x="996" y="221" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="255.5">Copeland</text>
-    <rect x="996" y="160" width="224" height="54" rx="10" fill="#f2667a"/><text x="1108" y="194.5">Condorcet</text>
+    <rect x="1035" y="526" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="559.5">Simplified Dodgson</text>
+    <rect x="1035" y="465" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="498.5">Black</text>
+    <rect x="1035" y="404" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="437.5">Ranked Pairs</text>
+    <rect x="1035" y="343" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="376.5">Schulze</text>
+    <rect x="1035" y="282" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="315.5">Maximin</text>
+    <rect x="1035" y="221" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="254.5">Copeland</text>
+    <rect x="1035" y="160" width="185" height="54" rx="10" fill="#f2667a"/><text x="1127.5" y="193.5">Condorcet</text>
   </g>
 </svg>
