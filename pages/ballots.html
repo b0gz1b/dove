@@ -11,9 +11,6 @@
 {% else %}
 <p>{{ t("Their order was drawn at random, and is the same in Discord. On the page of the poll, voters see the number of their own ballot.") }}</p>
 <p>{{ t("Only the person who created the poll and people with Manage Server see this page.") }}</p>
-{% if e.tie_break_seed %}
-<p>{{ t("Seed of the random draw") }}{{ t(": ") }}{{ e.tie_break_seed }}</p>
-{% endif %}
 <ol class="ballots" start="{{ first }}">
 {% for data in ballots %}
 <li>{{ written.ballot(e, data) }}</li>

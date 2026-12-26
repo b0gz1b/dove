@@ -429,7 +429,7 @@ DUELS = ("Dune against each option", "Against Kim", "4 to 0", "3 to 0", "wins 2 
 FEW = "Few people voted. The votes of each duel aren't shown"
 
 
-@pytest.mark.parametrize("rule_key", filter(v.compares_pairs, v.RULES))
+@pytest.mark.parametrize("rule_key", [key for key in v.RULES if v.compares_pairs(key)])
 @pytest.mark.parametrize("ballots", [[RANK] * 4, [*CYCLE, CYCLE[0]], [RANK] * 4 + [v.blank_ballot()] * 3])
 def test_duels_of_few_people_are_for_organisers(tmp_path, rule_key, ballots):
     fields = _closed(rule_key, ballots)
