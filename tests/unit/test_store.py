@@ -188,7 +188,8 @@ def test_store_loads_elections_saved_before_the_further_settings(tmp_path):
     path = str(tmp_path / "elections.db")
     store = Store(path)
     election = _create_election(store)
-    defaults = {"mention_role": False, "blank_ballots": False, "quorum": None}
+    defaults = {"mention_role": False, "blank_ballots": False, "quorum": None,
+                "role_members": None}
     with sqlite3.connect(path) as connection:
         metadata = json.loads(connection.execute("SELECT metadata FROM elections").fetchone()[0])
         for name in defaults:

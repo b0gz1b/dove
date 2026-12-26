@@ -122,6 +122,8 @@ class Election:
     blank_ballots: bool = False
     # Ballots needed for the result to be valid, blank ones included. None: no minimum.
     quorum: int | None = None
+    # Members who had the poll's role when it closed. None: no role, or Discord didn't say.
+    role_members: int | None = None
     # Version of the voting rules that counts this poll (voting.CURRENT_RULES when it was created).
     rules_version: int = 0
     # Ballots cast by proxy holders: {holder: {voter: ballot}}. Saved with the poll's metadata.

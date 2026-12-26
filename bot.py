@@ -68,6 +68,8 @@ sys.setswitchinterval(0.0002)
 # When to try posting a closed poll's results again. Lost on restart: retried at once.
 _publish_retry_at: dict[int, float] = {}
 PUBLISH_RETRY_PERIOD = 24 * 3600
+# Seconds to wait for the number of members with a role before posting the results without it.
+ROLE_COUNT_TIMEOUT = 3
 
 # What a Discord request can raise, including when the network is down.
 DISCORD_ERRORS = (discord.DiscordException, aiohttp.ClientError, OSError, TimeoutError)
@@ -580,6 +582,22 @@ def _missed_quorum(e: Election) -> str:
     ) + "\n"
 
 
+def _turnout(e: Election) -> str | None:
+    """Compare the ballots with the members who had the poll's role when it closed."""
+    if not e.role_members or e.dummy or e.eligible_role_id is None:
+        return None
+    cast = len(effective_ballots(e))
+    share = cast / e.role_members
+    text = _tn(
+        e.guild_id, cast, "{count} ballot for {members} members with <@&{role}>",
+        "{count} ballots for {members} members with <@&{role}>",
+        count=cast, members=e.role_members, role=e.eligible_role_id,
+    )
+    if share <= 1:  # some may have lost the role after voting
+        text += f" ({_num(e.guild_id, f'{share:.0%}')})"
+    return text
+
+
 def _ballot_total(e: Election) -> str:
     ballots = effective_ballots(e)
     blank = sum(v.is_blank(ballot) for _, ballot in ballots)
@@ -669,6 +687,9 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     )
     em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_line(e), inline=True)
     em.add_field(name=_t(e.guild_id, "Ballots"), value=_ballot_total(e), inline=True)
+    turnout = _turnout(e)
+    if turnout:
+        em.add_field(name=_t(e.guild_id, "Turnout"), value=turnout, inline=True)
     em.add_field(
         name=_t(e.guild_id, "Publishing ballots"),
         value=_t(
@@ -3930,7 +3951,26 @@ async def close_election(bot: commands.Bot, e: Election):
                 e.ballot_order = previous_order
                 schedule_refresh(bot, e)
                 raise
+        await _count_role_members(bot, e)
         await _announce_results(bot, e)
+
+
+async def _count_role_members(bot: commands.Bot, e: Election):
+    """Note how many members could vote in a poll that just closed, if Discord says so quickly.
+
+    Never raises: the results are posted without the turnout. That also saves the number.
+    """
+    if e.eligible_role_id is None or e.dummy:
+        return
+    try:
+        guild = bot.get_guild(e.guild_id)
+        if guild is None:
+            return
+        counts = await asyncio.wait_for(guild.role_member_counts(), ROLE_COUNT_TIMEOUT)
+        members = {role.id: count for role, count in counts.items()}.get(e.eligible_role_id)
+        e.role_members = members or None
+    except Exception as exc:
+        log.warning("Couldn't count the members who could vote in election %s: %r", e.id, exc)
 
 
 async def _announce_results(bot: commands.Bot, e: Election):
@@ -5994,6 +6034,7 @@ def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
             "test_poll": e.dummy,
             "blank_ballots": e.blank_ballots,
             "quorum": e.quorum,
+            "role_members_at_closing": e.role_members,
             "created_at": e.created_at,
             "closed_at": e.closed_at,
             "tie_break_seed": e.tie_break_seed,
