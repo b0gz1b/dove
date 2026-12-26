@@ -137,6 +137,45 @@ def test_visits_are_not_logged(caplog):
     ]
 
 
+def test_connections_are_limited_in_number_and_time(monkeypatch):
+    monkeypatch.setattr(web, "MAX_CONNECTIONS", 3)
+    monkeypatch.setattr(web, "CONNECTION_TIMEOUT", 0.5)
+    port = _free_port()
+
+    async def closed(reader):
+        try:
+            return await asyncio.wait_for(reader.read(), 5) == b""
+        except ConnectionResetError:
+            return True
+
+    async def scenario():
+        site = web.Website()
+        await site.start({"WEB_BASE_URL": ADDRESS, "WEB_PORT": str(port)})
+        try:
+            slow = []
+            for _ in range(3):
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                writer.write(b"GET / HTTP/1.1\r\nHost: a\r\n")  # the headers never end
+                slow.append((reader, writer))
+            await asyncio.sleep(0.05)
+            reader, extra = await asyncio.open_connection("127.0.0.1", port)
+            assert await closed(reader)
+            assert not any(reader.at_eof() for reader, _ in slow)  # refused, not timed out
+            assert all([await closed(reader) for reader, _ in slow])
+
+            # There is room again, and each connection serves one request.
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+            answer = await asyncio.wait_for(reader.read(), 5)
+            assert answer.startswith(b"HTTP/1.1 200") and b"Connection: close" in answer
+            for writer in (extra, writer, *(writer for _, writer in slow)):
+                writer.close()
+        finally:
+            await site.stop()
+
+    asyncio.run(scenario())
+
+
 def _bot(monkeypatch):
     monkeypatch.delenv("DEV_GUILD_ID", raising=False)
     client = bot.BallotBot()
