@@ -12,7 +12,7 @@ English | [Français](README.fr.md)
 
 *Drawn from the bot's real messages, with made-up ballots. Discord's display may differ slightly.*
 
-DOVE is in use but still young: until version 1.0, an update may change how it works.
+DOVE is ready for everyday use. Updates don't change how existing polls are counted, and [version numbers](#upgrade) tell people who host it when an update may need action from them.
 
 - [Voting methods](#voting-methods)
 - [Usage](#usage)
@@ -225,7 +225,7 @@ The log shows `Logged in as` with the number of active polls. After a restore:
 
 #### Upgrade
 
-The [releases](https://github.com/b0gz1b/dove/releases) list what changed. Until 1.0, a new middle number (0.**2**.0) may need action from you, and a new last number (0.1.**1**) only brings fixes.
+The [releases](https://github.com/b0gz1b/dove/releases) list what changed. From 1.0, a new first number (**2**.0.0) may need action from you, a new middle number (1.**1**.0) adds features without needing any, and a new last number (1.0.**1**) only brings fixes.
 
 With Docker, the [timer](#continuous-deployment) does all this by itself. Without it, change `DOVE_IMAGE` first if you set it, then run these commands. The copy is made before the new version opens the database:
 

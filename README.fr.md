@@ -12,7 +12,7 @@
 
 *Image créée à partir des vrais messages du bot, avec des bulletins fictifs. L'affichage dans Discord peut légèrement différer.*
 
-DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise à jour peut modifier son fonctionnement.
+DOVE est prêt pour un usage courant. Les mises à jour ne changent pas la façon dont les sondages existants sont comptés, et les [numéros de version](#mettre-à-jour) indiquent aux personnes qui l'hébergent quand une mise à jour peut leur demander une action.
 
 - [Méthodes de vote](#méthodes-de-vote)
 - [Utilisation](#utilisation)
@@ -225,7 +225,7 @@ Le journal affiche `Logged in as` avec le nombre de sondages en cours. Après un
 
 #### Mettre à jour
 
-Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
+Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. À partir de la version 1.0, un nouveau premier numéro (**2**.0.0) peut demander une action de votre part, un nouveau numéro central (1.**1**.0) ajoute des fonctions sans rien vous demander, et un nouveau dernier numéro (1.0.**1**) n'apporte que des corrections.
 
 Avec Docker, le [timer](#déploiement-continu) fait tout cela de lui-même. Sans lui, modifiez d'abord `DOVE_IMAGE` si vous l'avez défini, puis lancez ces commandes. La copie est faite avant que la nouvelle version n'ouvre la base :
 

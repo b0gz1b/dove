@@ -11,12 +11,9 @@ Written by Claude Code, an AI agent, at the owner's request. Updated on 26 Decem
 All the issues required for 1.0 are closed, and 0.3.0 contains them. The owner chose not to set a waiting period between 0.3.0 and 1.0. What remains, with one pull request for each step that changes the repository:
 
 1. **Discord screens:** the owner tries the new ones by hand. Fix what they find.
-2. **README links:** correct the links to the hosted bot's privacy policy and terms, in both languages.
-3. **Web guide (#231, phase 1):** say on the page that an AI agent wrote it, then publish it. See section 3 for what the owner does first.
-4. **Default choices:** the owner reviews the ones listed in section 2, which are harder to change after 1.0.
-5. **README wording, last:** in both languages, replace "still young" and "until version 1.0", and say what version numbers mean from 1.0.
+2. **Web guide (#231, phase 1):** say on the page that an AI agent wrote it, then publish it. See section 3 for what the owner does first.
 
-Steps 1 to 4 can be prepared in any order. Then release 1.0, once the owner agrees.
+Then release 1.0, once the owner agrees.
 
 ### After 1.0: the web dashboard (#231)
 
@@ -52,11 +49,7 @@ The owner chose these on 24, 25 and 26 December 2026. Follow them instead of the
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
 - **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
 
-### Defaults the owner has not reviewed one by one
-
-Follow them until the owner reviews them (step 4 of the plan). Then move those they keep to the list above.
-
-Chosen while writing the features:
+On 26 December 2026, the owner also reviewed these choices, made while writing the features or suggested by the audit, and kept them all:
 
 - **#186:** opening a poll and its reminder mention the role only if the creator could mention it. Changing the reminder after it was posted turns the mention off if that person couldn't.
 - **#185:** the quorum counts ballots, blank and proxy ones included. A blank ballot is called "vote blanc" in French, not an abstention.
@@ -64,19 +57,16 @@ Chosen while writing the features:
 - **#212:** direct messages and dates used as option names stay in the server's language.
 - **#220:** a poll made from a Discord poll has no closing time, and k-Approval and custom points aren't offered, as they need a setting.
 - **#215:** an option suits a voter who approved it, ranked it first or second, or gave it their best grade. After two options tied for first, nothing is second.
-
-Suggested by the audit that the issues came from:
-
 - **#164:** a poll counts as closed as soon as its closing time passes, for ballots, proxies and edits.
 - **#167:** totals for points and votes, two decimals for averages, exact fractions in the export.
 - **#175:** `/privacy export` names the proxy holder the person chose, but not the people who gave them a proxy.
 - **#187:** only for people who can already publish the ballots.
 - **Command names** keep "election" and "candidates".
+- **Suggested methods (#184):** the methods, reasons and drawbacks in `_ADVICE` and `_SUGGESTIONS`, at the end of `voting.py`, stay as they are. The web guide in `site/` uses them too.
 
 ## 3. Decisions only the owner can make
 
-- **#184:** review the suggested methods, their reasons and drawbacks: `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`. The web guide in `site/` uses them too.
-- **Web guide:** publishing it needs GitHub Pages to be enabled, with GitHub Actions as its source, then the `Publish the guide` workflow to be run by hand.
+- **Web guide:** when to put it online. Publishing it needs GitHub Pages to be enabled, with GitHub Actions as its source, then the `Publish the guide` workflow to be run by hand.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 
 ## 4. Voting rules (#116, #117)
