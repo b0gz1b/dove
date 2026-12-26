@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import services
+import store as store_module
 from store import Election, OptionSubmission, Store
 
 
@@ -486,3 +487,81 @@ def test_a_new_database_starts_at_one_without_a_warning(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         assert Store(str(tmp_path / "elections.db")).next_id == 1
     assert caplog.text == ""
+
+
+def _format(path):
+    with closing(sqlite3.connect(path)) as connection:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _set_format(path, version):
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute(f"PRAGMA user_version = {version}")
+
+
+def test_new_databases_have_the_current_format(tmp_path):
+    path = str(tmp_path / "db")
+    Store(path)
+    assert _format(path) == len(store_module._MIGRATIONS)
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text('{"next_id": 5, "elections": {}}', encoding="utf-8")
+    assert Store(str(legacy)).next_id == 5
+    assert _format(legacy) == len(store_module._MIGRATIONS)
+
+
+def test_a_database_without_a_format_number_keeps_its_polls(tmp_path):
+    path = str(tmp_path / "db")
+    store = Store(path)
+    election = _create_election(store)
+    election.ballots["7"] = "Alpha"
+    asyncio.run(store.save(election))
+    _set_format(path, 0)  # as saved by versions up to 0.2.0
+
+    assert Store(path).get(election.id).ballots == {"7": "Alpha"}
+    assert _format(path) == len(store_module._MIGRATIONS)
+
+
+def test_only_the_missing_migrations_run_and_in_order(tmp_path, monkeypatch):
+    path = str(tmp_path / "db")
+    Store(path)
+    _set_format(path, 1)
+    ran = []
+
+    def migration(number):
+        return lambda connection: ran.append((number, _format(path)))
+
+    monkeypatch.setattr(store_module, "_MIGRATIONS", [migration(n) for n in (1, 2, 3)])
+    Store(path)
+    Store(path)
+    assert ran == [(2, 1), (3, 2)] and _format(path) == 3
+
+
+def test_a_migration_that_fails_changes_nothing(tmp_path, monkeypatch):
+    path = str(tmp_path / "db")
+    election = _create_election(Store(path))
+    before = _format(path)
+
+    def fails(connection):
+        connection.execute("CREATE TABLE half_done (id INTEGER)")
+        connection.execute("DELETE FROM elections")
+        raise ValueError("stopped halfway")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_module, "_MIGRATIONS", [*store_module._MIGRATIONS, fails])
+        with pytest.raises(ValueError, match="halfway"):
+            Store(path)
+    assert _format(path) == before
+    with closing(sqlite3.connect(path)) as connection:
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'half_done'"
+        ).fetchall()
+    assert Store(path).get(election.id).title == "Choose"
+
+
+def test_a_newer_format_is_refused_without_changing_anything(tmp_path):
+    path = str(tmp_path / "db")
+    election = _create_election(Store(path))
+    _set_format(path, 99)
+    with pytest.raises(RuntimeError, match="newer version of DOVE"):
+        Store(path)
+    assert _format(path) == 99 and _saved_metadata(path, election.id)["title"] == "Choose"
