@@ -4214,7 +4214,7 @@ def count_effective_ballots(e: Election) -> int:
     """Return the number of `effective_ballots` without reading them all, as each vote needs it."""
     if e.dummy:  # one person can cast several ballots
         return len(effective_ballots(e))
-    count = len(e.ballots)
+    count = e.ballot_count
     for giver, holder in e.procurations.items():
         own = giver in e.ballots
         cast = giver in e.proxy_ballots.get(holder, {}) or e.ballots.get(giver) is not None
@@ -4571,6 +4571,10 @@ class BallotBot(commands.Bot):
                 log.info("Deleted the settings of %d servers that removed the bot", len(left))
         except Exception:
             log.exception("deleting expired polls failed")
+        try:
+            await store.forget_ballots(now)
+        except Exception:
+            log.exception("Couldn't take the ballots of finished polls out of memory")
         if _closing_tasks:
             # The slow ones go on by themselves, so that they don't delay the other polls.
             await asyncio.wait(_closing_tasks, timeout=10)
@@ -5735,6 +5739,7 @@ async def _get(interaction: discord.Interaction, election_id: int) -> Election |
             ephemeral=True,
         )
         return None
+    await store.load_ballots(e)
     return e
 
 

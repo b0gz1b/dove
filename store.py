@@ -16,6 +16,11 @@ from typing import get_args, get_origin, get_type_hints
 
 log = logging.getLogger("ballotbot")
 
+FINISHED = ("closed", "cancelled")
+# How long the ballots of a finished poll stay in memory after it ended or they were last read
+# from the database.
+KEEP_BALLOTS = 300
+
 
 class _TrackedBallots(dict):
     def __init__(self, values, changed):
@@ -135,10 +140,14 @@ class Election:
     _counts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     # Saved fields that only newer versions know. Kept for the next save.
     _unknown: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    # Where the ballots are saved. None: they only exist in memory yet.
+    _store: Store | None = field(default=None, init=False, repr=False, compare=False)
+    _ballots_read_at: float = field(default=0.0, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "_dirty_ballots", set())
         object.__setattr__(self, "ballots", _TrackedBallots(self.ballots, self._dirty_ballots.add))
+        self._dirty_ballots.update(self.ballots)
 
     def __setattr__(self, name, value):
         if name == "ballots" and hasattr(self, "_dirty_ballots"):
@@ -148,6 +157,34 @@ class Election:
                 self._dirty_ballots.add(key)
             value = tracked
         object.__setattr__(self, name, value)
+
+    def __getattr__(self, name):
+        """Read the ballots again after `forget_ballots`. Python only calls this for a name that
+        isn't there."""
+        store = self.__dict__.get("_store")
+        if name != "ballots" or store is None:
+            raise AttributeError(name)
+        self.put_back_ballots(store.read_ballots(self.id))
+        return self.__dict__["ballots"]
+
+    def put_back_ballots(self, saved: dict):
+        object.__setattr__(self, "ballots", _TrackedBallots(saved, self._dirty_ballots.add))
+        self._ballots_read_at = time.time()
+
+    @property
+    def has_ballots_in_memory(self) -> bool:
+        return "ballots" in self.__dict__
+
+    @property
+    def ballot_count(self) -> int:
+        """How many people have a ballot of their own, without reading these ballots."""
+        if self.has_ballots_in_memory:
+            return len(self.ballots)
+        return self._store.count_ballots(self.id)
+
+    def forget_ballots(self):
+        """Take the ballots out of memory. They must all be saved."""
+        self.__dict__.pop("ballots", None)
 
     @property
     def is_open(self) -> bool:
@@ -180,12 +217,17 @@ def _from_saved(kind, data: dict):
     return result
 
 
-_FIELD_TYPES = {kind: get_type_hints(kind) for kind in (Election, OptionSubmission)}
-
-
 def _to_save(item) -> dict:
-    """Return the fields of a poll or a suggestion, with those that only newer versions know."""
-    return item._unknown | {f.name: getattr(item, f.name) for f in fields(item) if f.init}
+    """Return the fields of a poll or a suggestion, with those that only newer versions know.
+
+    Ballots are left out: they have their own table, and may not be in memory."""
+    return item._unknown | {
+        f.name: getattr(item, f.name) for f in fields(item) if f.init and f.name != "ballots"
+    }
+
+
+def _decode_ballots(rows) -> dict:
+    return {str(user_id, "utf-8"): json.loads(ballot) for user_id, ballot in rows}
 
 
 def _create_tables(connection):
@@ -224,6 +266,9 @@ def _create_tables(connection):
 # then needs a backup: add one only if older versions would misread the data. New fields of
 # `Election` don't need one, nor does an index made with IF NOT EXISTS.
 _MIGRATIONS = [_create_tables]
+
+
+_SELECT_BALLOTS = "SELECT user_id, ballot FROM ballots WHERE election_id = ? ORDER BY rowid"
 
 
 class Store:
@@ -294,7 +339,6 @@ class Store:
     @staticmethod
     def _metadata(election: Election) -> str:
         data = _to_save(election)
-        del data["ballots"]
         for name in ("pending_options", "option_submissions"):
             data[name] = [_to_save(submission) for submission in data[name]]
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -356,7 +400,7 @@ class Store:
         data = json.loads(metadata)
         if data["id"] != election_id:
             raise ValueError("wrong number")
-        data["ballots"] = {str(user_id, "utf-8"): json.loads(ballot) for user_id, ballot in ballots}
+        data["ballots"] = _decode_ballots(ballots)
         # Older versions saved the holder's ID as typed, so "010" never matched user 10.
         data["procurations"] = {
             giver: str(int(holder)) if holder.isdecimal() else holder
@@ -377,7 +421,9 @@ class Store:
             pending.append(item)
         data["pending_options"] = pending
         data["option_submissions"] = submissions
-        return _from_saved(Election, data)
+        election = _from_saved(Election, data)
+        election._dirty_ballots.clear()  # they come from the database
+        return election
 
     def _load(self, connection):
         # Text is decoded below, so that a damaged one only affects its own poll.
@@ -392,10 +438,7 @@ class Store:
         )
         self._load_next_id(connection, settings.get("next_id"))
         for election_id, metadata in connection.execute("SELECT id, metadata FROM elections"):
-            ballots = connection.execute(
-                "SELECT user_id, ballot FROM ballots WHERE election_id = ? ORDER BY rowid",
-                (election_id,),
-            ).fetchall()
+            ballots = connection.execute(_SELECT_BALLOTS, (election_id,)).fetchall()
             try:
                 metadata = str(metadata, "utf-8")
                 election = self._read_election(election_id, metadata, ballots)
@@ -408,6 +451,9 @@ class Store:
                     type(exc).__name__,
                 )
                 continue
+            election._store = self
+            if election.status in FINISHED:
+                election.forget_ballots()  # reading them above only showed that they aren't damaged
             self.elections[election_id] = election
             self._metadata_cache[election_id] = metadata
         unknown = {
@@ -420,6 +466,60 @@ class Store:
             log.warning(
                 "Saved polls have fields that this version ignores but keeps: %s", sorted(unknown)
             )
+
+    def read_ballots(self, election_id: int) -> dict:
+        with closing(self._connect()) as connection:
+            connection.text_factory = bytes
+            return _decode_ballots(connection.execute(_SELECT_BALLOTS, (election_id,)))
+
+    def count_ballots(self, election_id: int) -> int:
+        with closing(self._connect()) as connection:
+            ((count,),) = connection.execute(
+                "SELECT COUNT(*) FROM ballots WHERE election_id = ?", (election_id,)
+            )
+        return count
+
+    async def load_ballots(self, election: Election):
+        """Bring the ballots of a poll back into memory without blocking the bot.
+
+        Without this, they are read when first used, which takes a moment in a very large poll.
+        """
+        if election.has_ballots_in_memory:
+            return
+        saved = await asyncio.to_thread(self.read_ballots, election.id)
+        if not election.has_ballots_in_memory:  # otherwise, they may have changed since
+            election.put_back_ballots(saved)
+
+    def ballots_of(self, user_id: str) -> set[int]:
+        """Return the numbers of the finished polls where someone has a saved ballot.
+
+        Reading the ballots of each poll to find out would take them all back into memory.
+        """
+        finished = [e.id for e in self.elections.values() if e.status in FINISHED]
+        with closing(self._connect()) as connection:
+            return {
+                election_id
+                for (election_id,) in connection.execute(
+                    "SELECT value FROM json_each(?) WHERE EXISTS (SELECT 1 FROM ballots "
+                    "WHERE election_id = value AND user_id = ?)",
+                    (json.dumps(finished), user_id),
+                )
+            }
+
+    async def forget_ballots(self, now: float):
+        """Take the ballots of finished polls out of memory when nobody read them lately."""
+        async with self._lock:  # a save in progress may still fail, and need them
+            for e in self.elections.values():
+                if (
+                    e.status in FINISHED
+                    and e.has_ballots_in_memory
+                    and e._store is self
+                    and not e._dirty_ballots
+                    and e.id not in self._unsaved
+                    and e.pending_results_page is None
+                    and now - max(e.closed_at or 0, e._ballots_read_at) > KEEP_BALLOTS
+                ):
+                    e.forget_ballots()
 
     async def _write(self, function, *args):
         await asyncio.get_running_loop().run_in_executor(self._writer, function, *args)
@@ -499,6 +599,8 @@ class Store:
                 self._unsaved.update(chosen)
                 raise
             self._unsaved.clear()
+            for election in chosen.values():
+                election._store = self
             self._metadata_cache.update(changed_metadata)
             if next_id != self._next_id_cache:
                 self._next_id_cache = next_id
@@ -601,3 +703,6 @@ class Store:
     async def set_guild_setting(self, guild_id: int, key: str, value):
         self.guild_settings.setdefault(str(guild_id), {})[key] = value
         await self.save_settings()
+
+
+_FIELD_TYPES = {kind: get_type_hints(kind) for kind in (Election, OptionSubmission)}
