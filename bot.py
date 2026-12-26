@@ -338,7 +338,7 @@ def poll_embed(e: Election) -> discord.Embed:
             inline=True,
         )
     footer = _t(
-        e.guild_id, "Poll #{id} • Ballots: {count}", id=e.id, count=len(effective_ballots(e))
+        e.guild_id, "Poll #{id} • Ballots: {count}", id=e.id, count=count_effective_ballots(e)
     )
     if e.closes_at and e.is_open:
         em.add_field(name=_t(e.guild_id, "Closes"), value=f"<t:{int(e.closes_at)}:R>", inline=True)
@@ -653,7 +653,7 @@ def _grade_counts(e: Election, outcome: v.Outcome) -> list[str]:
 
 def _missed_quorum(e: Election, *, result: bool = True) -> str:
     """Return the lines that open the results if too few people voted, or an empty text."""
-    cast = len(effective_ballots(e))
+    cast = count_effective_ballots(e)
     if not e.quorum or cast >= e.quorum:
         return ""
     return _t(
@@ -669,7 +669,7 @@ def _turnout(e: Election) -> str | None:
     """Compare the ballots with the members who had the poll's role when it closed."""
     if not e.role_members or e.dummy or e.eligible_role_id is None:
         return None
-    cast = len(effective_ballots(e))
+    cast = count_effective_ballots(e)
     share = cast / e.role_members
     text = _tn(
         e.guild_id, cast, "{count} ballot for {members} members with <@&{role}>",
@@ -695,7 +695,7 @@ def _ballot_total(e: Election) -> str:
 
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
     if outcome.error:
-        voted = len(effective_ballots(e))
+        voted = count_effective_ballots(e)
         return discord.Embed(
             title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
@@ -977,8 +977,9 @@ async def _refresh_poll_message(bot: commands.Bot, e: Election):
 async def _update_poll_message(bot: commands.Bot, e: Election):
     try:
         channel = bot.get_channel(e.channel_id) or await bot.fetch_channel(e.channel_id)
-        msg = await channel.fetch_message(e.message_id)
-        await msg.edit(embed=poll_embed(e), view=poll_view(e))
+        # Not fetched first: that would be a second request for each update.
+        message = channel.get_partial_message(e.message_id)
+        await message.edit(embed=poll_embed(e), view=poll_view(e))
     except discord.NotFound as exc:
         _outdated_messages.pop(e.id, None)
         log.warning("The poll message of election %s no longer exists: %s", e.id, exc)
@@ -2913,7 +2914,7 @@ class WithdrawButton(
         e = await _withdrawal_poll(interaction, self.election_id)
         if e is None:
             return
-        if not effective_ballots(e):
+        if not count_effective_ballots(e):
             return await interaction.followup.send(
                 _t(e.guild_id, "Nobody voted."), ephemeral=True
             )
@@ -4159,7 +4160,8 @@ def _ensure_ballot_order(e: Election) -> list[str]:
         e.ballot_order = keys
         return keys
 
-    order = [key for key in e.ballot_order if key in keys]
+    present = set(keys)
+    order = [key for key in e.ballot_order if key in present]
     included = set(order)
     missing = [key for key in keys if key not in included]
     if missing:
@@ -4206,6 +4208,18 @@ def effective_ballots(e: Election) -> list[tuple[str, object]]:
             continue
         result.extend((giver, ballot) for ballot in _expand_dummy_ballots(e, data))
     return result
+
+
+def count_effective_ballots(e: Election) -> int:
+    """Return the number of `effective_ballots` without reading them all, as each vote needs it."""
+    if e.dummy:  # one person can cast several ballots
+        return len(effective_ballots(e))
+    count = len(e.ballots)
+    for giver, holder in e.procurations.items():
+        own = giver in e.ballots
+        cast = giver in e.proxy_ballots.get(holder, {}) or e.ballots.get(giver) is not None
+        count += cast - own
+    return count
 
 
 def effective_ballot_for(e: Election, voter_id: str) -> object | None:
@@ -4487,17 +4501,17 @@ class BallotBot(commands.Bot):
 
         # Servers may have removed or invited the bot while it was off.
         services.note_present_guilds(store, {guild.id for guild in self.guilds}, time.time())
-        await store.save()
+        await store.save_settings()
         if READY_FILE:
             Path(READY_FILE).touch()
 
     async def on_guild_join(self, guild: discord.Guild):
         services.note_guild(store, guild.id, None)
-        await store.save()
+        await store.save_settings()
 
     async def on_guild_remove(self, guild: discord.Guild):
         services.note_guild(store, guild.id, time.time())
-        await store.save()
+        await store.save_settings()
 
     @tasks.loop(seconds=20)
     async def auto_close(self):
@@ -5563,7 +5577,7 @@ async def describe_option(
             ),
             ephemeral=True,
         )
-    if effective_ballots(e):
+    if count_effective_ballots(e):
         return await interaction.response.send_message(
             _t(e.guild_id, "You can't change descriptions once someone has voted."),
             ephemeral=True,
@@ -6282,7 +6296,7 @@ async def list_(interaction: discord.Interaction):
         "cancelled": "⚫",
     }
     def ballot_count(e: Election) -> str:
-        count = len(effective_ballots(e))
+        count = count_effective_ballots(e)
         return _tn(e.guild_id, count, "{count} ballot", "{count} ballots", count=count)
 
     lines = [

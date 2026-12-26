@@ -135,7 +135,7 @@ def test_a_poll_already_above_the_limit_keeps_every_ballot(store, monkeypatch):
     assert len(election.ballots["100"]) == 150
 
     channel = MagicMock(send=AsyncMock())
-    channel.fetch_message = AsyncMock(return_value=MagicMock(edit=AsyncMock()))
+    channel.get_partial_message = MagicMock(return_value=MagicMock(edit=AsyncMock()))
     client = MagicMock()
     client.get_channel.return_value = channel
     asyncio.run(bot.close_election(client, election))

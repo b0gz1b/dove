@@ -497,7 +497,7 @@ def test_close_cancels_pending_refresh_and_rejects_new_refresh(tmp_path, monkeyp
         channel.result_kwargs = kwargs
 
     message.edit = AsyncMock(side_effect=edit)
-    channel.fetch_message = AsyncMock(return_value=message)
+    channel.get_partial_message = MagicMock(return_value=message)
     channel.send = AsyncMock(side_effect=send)
     client = MagicMock()
     client.get_channel.return_value = channel
@@ -551,7 +551,7 @@ def test_close_waits_for_in_flight_refresh_before_publishing_results(tmp_path, m
             message.edit_kwargs = kwargs
 
     message.edit = AsyncMock(side_effect=edit)
-    channel.fetch_message = AsyncMock(return_value=message)
+    channel.get_partial_message = MagicMock(return_value=message)
 
     async def send(**kwargs):
         edit_order.append("results")
@@ -1348,7 +1348,7 @@ def test_poll_buttons_follow_the_poll_status(tmp_path, monkeypatch, status, butt
     message = MagicMock()
     message.edit = AsyncMock()
     channel = MagicMock()
-    channel.fetch_message = AsyncMock(return_value=message)
+    channel.get_partial_message = MagicMock(return_value=message)
     client = MagicMock()
     client.get_channel.return_value = channel
 
@@ -1833,7 +1833,7 @@ def test_changes_before_voting_starts_update_the_poll_message(
     real_sleep = asyncio.sleep
     monkeypatch.setattr(bot.asyncio, "sleep", lambda _: real_sleep(0))
     message = MagicMock(edit=AsyncMock())
-    channel = MagicMock(fetch_message=AsyncMock(return_value=message))
+    channel = MagicMock(get_partial_message=MagicMock(return_value=message))
     interaction = _interaction(99, channel, manage_guild=True)
 
     async def run():
@@ -1849,7 +1849,7 @@ def test_changes_before_voting_starts_update_the_poll_message(
 
     asyncio.run(run())
 
-    channel.fetch_message.assert_awaited_once_with(123)
+    channel.get_partial_message.assert_called_once_with(123)
     content = str(message.edit.await_args.kwargs["embed"].to_dict())
     expected = {"describe": "option_info", "language": "Méthode de vote", "approve": "New option"}
     assert expected[change] in content
@@ -1870,7 +1870,7 @@ def test_starting_a_poll_cancels_an_outdated_refresh(tmp_path, monkeypatch):
             await real_sleep(1)  # longer than saving takes on a busy computer
         shown.append([item.item.custom_id for item in kwargs["view"].children])
 
-    channel = MagicMock(fetch_message=AsyncMock(return_value=MagicMock(edit=edit)))
+    channel = MagicMock(get_partial_message=MagicMock(return_value=MagicMock(edit=edit)))
     interaction = _interaction(99, channel)
 
     async def run():
@@ -2214,7 +2214,10 @@ def test_cancel_stops_a_poll_without_publishing_results(tmp_path, monkeypatch, s
     )
     monkeypatch.setattr(bot, "store", store)
     messages = {77: MagicMock(edit=AsyncMock()), 88: MagicMock(delete=AsyncMock())}
-    channel = MagicMock(fetch_message=AsyncMock(side_effect=messages.get), send=AsyncMock())
+    channel = MagicMock(
+        get_partial_message=messages.get, fetch_message=AsyncMock(side_effect=messages.get),
+        send=AsyncMock(),
+    )
 
     assert "Only the poll creator" in _confirm(bot.cancel, election, 300, channel)
     assert election.status == status
@@ -2524,7 +2527,7 @@ def test_edit_updates_the_poll_and_reminder_is_posted_once(tmp_path, monkeypatch
     election = _election(store, message_id=77)
     monkeypatch.setattr(bot, "store", store)
     message = MagicMock(edit=AsyncMock())
-    channel = MagicMock(fetch_message=AsyncMock(return_value=message), send=AsyncMock())
+    channel = MagicMock(get_partial_message=MagicMock(return_value=message), send=AsyncMock())
 
     stranger = _interaction(300, channel)
     asyncio.run(bot.edit.callback(stranger, election.id, duration_minutes=10))

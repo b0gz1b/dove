@@ -143,7 +143,7 @@ class Channel:
         self.sent, self.nonces, self.on_send = [], [], on_send
         self.client = MagicMock()
         self.client.get_channel.return_value = self
-        self.fetch_message = AsyncMock(return_value=MagicMock(edit=AsyncMock()))
+        self.get_partial_message = MagicMock(return_value=MagicMock(edit=AsyncMock()))
 
     async def send(self, *, embed, nonce):
         self.nonces.append(nonce)

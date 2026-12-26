@@ -21,6 +21,7 @@ proposal_message.delete = AsyncMock()
 proposal_channel = MagicMock()
 proposal_channel.send = AsyncMock(return_value=proposal_message)
 proposal_channel.fetch_message = AsyncMock(return_value=proposal_message)
+proposal_channel.get_partial_message.return_value = proposal_message
 
 
 def fake_interaction(uid, guild=1):
@@ -361,6 +362,8 @@ async def main():
 
     i.response.defer = AsyncMock(side_effect=defer)
     chan.fetch_message = AsyncMock(side_effect=fetch_message)
+    chan.get_partial_message.return_value = msg
+    msg.edit = AsyncMock(side_effect=lambda **kwargs: order.append("edit"))
     msg.delete = AsyncMock(side_effect=delete)
     i.client.get_channel.return_value = chan
     proposal_message_ids_before_success = options_election.proposal_message_ids.copy()
@@ -370,7 +373,7 @@ async def main():
     assert options_election.closes_at > time.time()
     assert order[0] == "defer"
     # The poll message gets its Vote button before the suggestion messages go.
-    assert order[1:] == ["fetch"] + ["fetch", "delete"] * len(proposal_message_ids_before_success)
+    assert order[1:] == ["edit"] + ["fetch", "delete"] * len(proposal_message_ids_before_success)
     i.response.defer.assert_awaited_once_with(ephemeral=True)
     i.response.send_message.assert_not_awaited()
     assert "Voting is open" in i.followup.send.call_args.args[0]
@@ -446,7 +449,7 @@ async def main():
     msg = MagicMock()
     msg.edit = AsyncMock()
     chan = MagicMock()
-    chan.fetch_message = AsyncMock(return_value=msg)
+    chan.get_partial_message.return_value = msg
     chan.send = AsyncMock()
     bot_mock = MagicMock()
     bot_mock.get_channel.return_value = chan
@@ -782,6 +785,7 @@ async def main():
     combined_message.delete = AsyncMock()
     combined_channel = MagicMock()
     combined_channel.fetch_message = AsyncMock(return_value=combined_message)
+    combined_channel.get_partial_message.return_value = combined_message
     manager.client.get_channel.return_value = combined_channel
     await B.start.callback(manager, combined.id)
     assert combined.status == "open"

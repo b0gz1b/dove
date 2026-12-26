@@ -20,7 +20,7 @@ class Discord:
     def __init__(self):
         self.shown, self.errors = [], []
         self.channel = MagicMock(send=AsyncMock())
-        self.channel.fetch_message = AsyncMock(
+        self.channel.get_partial_message = MagicMock(
             return_value=SimpleNamespace(edit=self._edit, delete=AsyncMock())
         )
         self.client = MagicMock()
@@ -183,14 +183,14 @@ def test_older_update_cannot_land_after_a_newer_one(store):
     edit, released = dc._edit, asyncio.Event()
 
     async def slow_first(**shown):
-        dc.channel.fetch_message.return_value.edit = edit
+        dc.channel.get_partial_message.return_value.edit = edit
         await released.wait()  # discord.py is trying again after an error
         await edit(**shown)
 
     async def run():
-        dc.channel.fetch_message.return_value.edit = slow_first
+        dc.channel.get_partial_message.return_value.edit = slow_first
         older = asyncio.create_task(bot._refresh_poll_message(dc.client, election))
-        while dc.channel.fetch_message.return_value.edit is not edit:
+        while dc.channel.get_partial_message.return_value.edit is not edit:
             await asyncio.sleep(0)
         services.cancel_election(election)
         newer = asyncio.create_task(bot._refresh_poll_message(dc.client, election))
@@ -236,7 +236,7 @@ def test_ballot_cast_during_an_update_gets_its_own_update(store):
     election, dc = _poll(store), Discord()
 
     async def run():
-        fetch = dc.channel.fetch_message.side_effect
+        partial = dc.channel.get_partial_message.side_effect
         edit = dc._edit
 
         async def vote_meanwhile(**shown):
@@ -245,8 +245,8 @@ def test_ballot_cast_during_an_update_gets_its_own_update(store):
                 bot.schedule_refresh(dc.client, election)
             await edit(**shown)
 
-        assert fetch is None
-        dc.channel.fetch_message.return_value.edit = vote_meanwhile
+        assert partial is None
+        dc.channel.get_partial_message.return_value.edit = vote_meanwhile
         election.ballots["1"] = "A"
         bot.schedule_refresh(dc.client, election)
         await asyncio.gather(*bot._refresh_tasks.values())

@@ -562,9 +562,12 @@ def test_erasing_a_member_keeps_the_result_but_not_their_identity(tmp_path):
     finished = _poll_involving("7777", id=1, status="closed")
     running = _poll_involving("7777", id=2, status="open")
     store.elections = {1: finished, 2: running}
+    for poll in (finished, running):
+        poll.ballots = dict(poll.ballots)  # so that they are saved
     asyncio.run(store.save())
 
     changed = services.erase_member(store, "7777")
+    assert len(finished._dirty_ballots) == 2  # other ballots aren't written again
     asyncio.run(store.save(*changed))
 
     assert [poll.id for poll in changed] == [1]
