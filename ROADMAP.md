@@ -14,9 +14,6 @@ Each numbered line is one pull request unless it says otherwise.
 
 5. #205.
 
-### Features
-
-
 ### Later, without a date
 
 #215, #219 and #220 (after #183).
@@ -46,6 +43,13 @@ Chosen on 25 December 2026:
 
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
 - **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
+
+Defaults chosen while writing them, which the owner has not reviewed one by one:
+
+- **#186:** opening a poll and its reminder mention the role only if the creator could mention it. Changing the reminder after it was posted turns the mention off if that person couldn't.
+- **#185:** the quorum counts ballots, blank and proxy ones included. A blank ballot is called "vote blanc" in French, not an abstention.
+- **#210:** the setting `max_grade` turns numbers on. The files exported keep numbers.
+- **#212:** direct messages and dates used as option names stay in the server's language.
 
 Defaults suggested by the audit, which the owner has not reviewed one by one:
 
@@ -77,7 +81,7 @@ Direct messages that are delivered, because the test members don't exist. `tests
 
 ## Limits to know before adding a command
 
-- `/election` has 24 of the 25 subcommands Discord allows, and about 7,700 of the 8,000 characters. A unit test fails when either limit is passed. Put new commands in `/settings`, `/privacy` or a new group.
+- `/election` has 24 of the 25 subcommands Discord allows, and all but a few of the 8,000 characters. A unit test fails when either limit is passed. Put new commands in `/settings`, `/privacy` or a new group, and new settings of a poll in the form that `more_settings` opens (`OptionsForm`), which can have one more field.
 - The bot deletes polls by itself in two cases: the `/settings retention` period, and 30 days after a server removes the bot. Both go through `services.expired_elections`. Treat any change there as high risk, and test which polls are kept as well as which are deleted.
 
 ## How to work through this
