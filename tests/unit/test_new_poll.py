@@ -16,6 +16,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from test_dashboard import ME, SITE, _channel, _error, _guild
 from test_poll_page import _text
 
+import access
 import i18n
 import new_poll
 import sign_in
@@ -490,9 +491,10 @@ def test_a_server_that_limits_the_command_limits_the_website(tmp_path, manager, 
     _run(tmp_path, scenario, _server(manager=manager))
 
 
-def test_a_server_whose_limits_are_unknown(tmp_path):
+@pytest.mark.parametrize("problem", [OSError(), access.TooManyRequests()])
+def test_a_server_whose_limits_are_unknown(tmp_path, problem):
     async def scenario(site):
-        site.restricted = OSError()
+        site.restricted = problem
         assert "couldn't check whether you can create polls" in await site.get(NEW, 503)
 
     _run(tmp_path, scenario)

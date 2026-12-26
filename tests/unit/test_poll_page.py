@@ -11,6 +11,7 @@ import pytest
 from test_dashboard import CREATOR, HIDDEN, ME, ROLE, _error, _guild, _own_locks, _poll, _run
 from yarl import URL
 
+import access
 import bot
 import counting
 import dashboard
@@ -21,6 +22,7 @@ import services
 import sign_in
 import voting as v
 import web
+from store import Store
 
 __all__ = ["_own_locks"]  # a fixture that applies by itself
 
@@ -90,15 +92,33 @@ def test_a_hidden_poll_looks_like_a_missing_one(tmp_path, status):
     _run(tmp_path, scenario, _guild(manager=True), _guild(2), _guild(3), member_of={1, 2})
 
 
-@pytest.mark.parametrize("silent", ["fetch_member", "fetch_channel"])
-def test_nothing_shows_when_discord_does_not_answer(tmp_path, silent):
+def test_nothing_shows_when_discord_does_not_answer(tmp_path):
     guild = _guild()
-    getattr(guild, silent).side_effect = OSError
+    guild.fetch_member.side_effect = OSError
 
     async def scenario(site):
-        await _poll(site.store, "Next book", channel=200)
+        await _poll(site.store, "Next book")
         page = await site.page(PAGE, 503)
         assert "Discord isn't answering" in page and "Next book" not in page
+        assert await site.page("/servers/1/polls/999", 503) == page
+
+    _run(tmp_path, scenario, guild)
+
+
+@pytest.mark.parametrize("problem", ["no answer", "too many requests"])
+def test_a_poll_that_could_not_be_checked_looks_missing_too(tmp_path, monkeypatch, problem):
+    guild = _guild()
+    guild.fetch_channel.side_effect = OSError
+
+    async def scenario(site):
+        await _poll(site.store, "Next book", channel=200, creator_id=ME, **_closed("irv"))
+        missing = await site.page("/servers/1/polls/999", 404)
+        assert "try again in a minute" in missing
+        if problem == "too many requests":
+            monkeypatch.setattr(access.Answers, "MAX_PER_PERSON", 1)
+        for path in ("", "/methods", "/ballots", "/files/csv"):
+            assert await site.page(PAGE + path, 404) == missing
+        assert guild.fetch_channel.await_count == (4 if problem == "no answer" else 0)
 
     _run(tmp_path, scenario, guild)
 
@@ -206,6 +226,43 @@ def test_a_slow_count_goes_on_for_the_next_visit(tmp_path, monkeypatch):
     _run(tmp_path, scenario, _guild())
 
 
+def test_the_website_makes_one_count_at_a_time_after_those_of_the_bot(tmp_path, monkeypatch):
+    monkeypatch.setattr(poll_page, "COUNT_TIMEOUT", 0.05)
+    monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 0.05)
+    release, started = asyncio.Event(), []
+
+    def slow(count):
+        async def counted(e, *args, **options):
+            started.append(e.id)
+            await release.wait()
+            return await count(e, *args, **options)
+        return counted
+
+    for name in ("count_closed", "compare_methods"):
+        monkeypatch.setattr(counting, name, slow(getattr(counting, name)))
+
+    async def scenario(site):
+        for number in range(1, 5):
+            await _poll(site.store, f"Poll {number}", **_closed("schulze"))
+        paths = [
+            "/servers/1",
+            *(f"/servers/1/polls/{number}{page}" for number in range(1, 5) for page in ("", "/methods")),
+        ]
+        waiting = "The result isn't ready yet"
+        # A poll of another server closes: its count comes first.
+        async with counting._count_locks.setdefault(9, asyncio.Lock()):
+            assert all(waiting in page for page in await asyncio.gather(*map(site.page, paths)))
+        assert started == []
+        assert all(waiting in page for page in await asyncio.gather(*map(site.page, paths)))
+        assert len(started) == 1
+        release.set()
+        monkeypatch.setattr(poll_page, "COUNT_TIMEOUT", 5)
+        monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 5)
+        assert not any(waiting in page for page in await asyncio.gather(*map(site.page, paths)))
+
+    _run(tmp_path, scenario, _guild())
+
+
 def test_a_failed_count_is_logged_without_its_message(tmp_path, monkeypatch, caplog):
     async def fail(e):
         raise ValueError("secret ballot")
@@ -286,7 +343,9 @@ MOVES = [RANK] * 4 + [[["Emma"], ["Dune"], ["Ulysses"], ["Kim"]]] * 3 + [
     (_closed("baldwin", [RANK] * 3), "Dune won It is the last option left."),
     (_closed("schulze", [RANK] * 3), "Against each of the other options, more ballots prefer it."),
     (_closed("schulze", [[["Dune"], ["Kim"]]] * 2 + [[["Kim"], ["Dune"]]], candidates=["Dune", "Kim"]),
-     "More ballots prefer it to Kim: 2 to 1."),
+     "Dune won More ballots prefer it to Kim. "),
+    (_closed("schulze", [[["Dune"], ["Kim"]]] * 4 + [[["Kim"], ["Dune"]]], candidates=["Dune", "Kim"]),
+     "More ballots prefer it to Kim: 4 to 1."),
     (_closed("schulze", [*CYCLE, CYCLE[0], CYCLE[0], CYCLE[1]]),
      "No option wins all its duels. This one wins 2 of 3."),
     (_closed("condorcet", CYCLE), "A tie Tied for first: Dune, Emma, Kim, Ulysses"),
@@ -364,6 +423,37 @@ def test_duels_count_equal_options_and_those_left_out():
     rankings = [[["Dune"], ["Emma"]], [["Emma", "Dune"], ["Kim"]], [["Kim"]], [["Ulysses"], ["Dune"]]]
 
     assert v.duels("Dune", rankings, OPTIONS) == {"Emma": (2, 0), "Ulysses": (2, 1), "Kim": (3, 1)}
+
+
+DUELS = ("Dune against each option", "Against Kim", "4 to 0", "3 to 0", "wins 2 of 3")
+FEW = "Few people voted. The votes of each duel aren't shown"
+
+
+@pytest.mark.parametrize("rule_key", [key for key in v.RULES if v.compares_pairs(key)])
+@pytest.mark.parametrize("ballots", [[RANK] * 4, [*CYCLE, CYCLE[0]], [RANK] * 4 + [v.blank_ballot()] * 3])
+def test_duels_of_few_people_are_for_organisers(tmp_path, rule_key, ballots):
+    fields = _closed(rule_key, ballots)
+    shown = _text(_see(tmp_path / "member", **fields))
+    assert not [said for said in DUELS if said in shown]
+    if " won " not in shown:  # a tie has no duels to show
+        return
+    assert FEW in shown
+    shown = _text(_see(tmp_path / "organiser", _guild(manager=True), **fields))
+    assert "Dune against each option Against" in shown and FEW not in shown
+
+
+def test_duels_of_enough_people_are_for_everyone(tmp_path):
+    shown = _text(_see(tmp_path, **_closed("schulze", [RANK] * 5)))
+    assert "Dune against each option Against" in shown and FEW not in shown
+
+
+def test_the_votes_of_one_person_for_others_do_not_make_duels_public(tmp_path):
+    ballots = {str(number): RANK for number in range(100, 104)}
+    shown = _text(_see(tmp_path, **_closed("schulze", []) | {
+        "ballots": ballots, "procurations": {"200": "100", "201": "100"},
+        "proxy_ballots": {"100": {"200": RANK, "201": RANK}},
+    }))
+    assert "Dune won" in shown and FEW in shown
 
 
 def test_a_winner_that_loses_a_duel_means_that_no_option_wins_them_all():
@@ -545,3 +635,165 @@ def test_the_comparison_waits_until_the_result_is_posted(tmp_path):
     text = _text(_see(tmp_path, path=PAGE + "/methods", **_closed("irv", MOVES, pending_results_page=0)))
 
     assert "The result isn't ready yet" in text and "Emma" not in text
+
+
+# ---- for organisers ---------------------------------------------------------
+VOTERS = [str(4_000_000_000 + number) for number in range(6)]
+FILES = ("/files/csv", "/files/json")
+
+
+def _voted(rule_key="plurality", **fields):
+    """A closed poll where the voters' IDs can be recognised, one of them by proxy."""
+    fields = _closed(rule_key, voters=len(VOTERS), **fields)
+    ballots = dict(zip(VOTERS, fields["ballots"].values()))
+    return fields | {
+        "ballots": ballots, "procurations": {VOTERS[0]: VOTERS[1]},
+        "proxy_ballots": {VOTERS[1]: {VOTERS[0]: ballots.pop(VOTERS[0])}},
+    }
+
+
+async def _get(site, path, status=200):
+    response = await site.client.get(PAGE + path, allow_redirects=False)
+    assert response.status == status, path
+    return response, await response.read()
+
+
+@pytest.mark.parametrize("public", [False, True])
+@pytest.mark.parametrize("rule_key", v.RULES)
+def test_no_voter_appears_unless_the_poll_allowed_it(tmp_path, rule_key, public):
+    async def scenario(site):
+        e = await _poll(site.store, "Next book", **_voted(rule_key, public_ballots=public))
+        for path in ("", "/methods", "/ballots", *FILES):
+            if path == "/methods" and not poll_page.can_compare(e):
+                continue
+            response, content = await _get(site, path)
+            seen = content.decode() + str(response.headers)
+            assert not [voter for voter in VOTERS if voter in seen], path
+            assert "voter_id" not in seen and "by_proxy" not in seen and "By proxy" not in seen
+        assert ("?voters" in await site.page(PAGE)) == public
+        for path in FILES:
+            for query in ("?voters", "?voters=", "?voters=yes"):
+                _, content = await _get(site, path + query, 200 if public else 404)
+                assert [voter for voter in VOTERS if voter in content.decode()] == VOTERS * public
+        _, page = await _get(site, "/ballots?voters")
+        assert not [voter for voter in VOTERS if voter in page.decode()]
+
+    _run(tmp_path, scenario, _guild(manager=True))
+
+
+@pytest.mark.parametrize("creator, manager, status", [
+    (CREATOR, False, 403), (ME, False, 200), (CREATOR, True, 200),
+])
+def test_only_organisers_get_the_ballots(tmp_path, creator, manager, status):
+    async def scenario(site):
+        await _poll(site.store, "Next book", **_voted(creator_id=creator, public_ballots=True))
+        assert ("For organisers" in await site.page(PAGE)) == (status == 200)
+        for path in ("/ballots", *FILES, "/files/csv?voters", "/files/json?voters"):
+            _, content = await _get(site, path, status)
+            assert (b"This page is for organisers" in content) == (status == 403)
+            assert status == 200 or b"Dune" not in content
+
+    _run(tmp_path, scenario, _guild(manager=manager))
+
+
+def test_organisers_get_nothing_from_a_hidden_poll(tmp_path):
+    async def scenario(site):
+        await _poll(site.store, "Hidden", channel=HIDDEN, **_voted(creator_id=ME))
+        missing = await site.page("/servers/1/polls/999", 404)
+        for path in ("/ballots", *FILES, "/files/exe"):
+            assert await site.page(PAGE + path, 404) == missing
+
+    _run(tmp_path, scenario, _guild(manager=True))
+
+
+@pytest.mark.parametrize("fields", [
+    {"status": "open"}, {"status": "cancelled"}, {"status": "scheduled"},
+    {"status": "closed", "pending_results_page": 0},
+])
+def test_organisers_wait_for_the_result(tmp_path, fields):
+    async def scenario(site):
+        e = await _poll(site.store, "Next book", **_voted(public_ballots=True) | fields)
+        assert "For organisers" not in await site.page(PAGE)
+        for path in ("/ballots", *FILES, "/files/json?voters"):
+            response, _ = await _get(site, path, 303)
+            assert response.headers["Location"] == PAGE
+        assert e.ballot_order is None
+
+    _run(tmp_path, scenario, _guild(manager=True))
+
+
+def test_the_files_are_those_of_discord(tmp_path):
+    async def scenario(site):
+        e = await _poll(site.store, "Next book", **_voted("irv", public_ballots=True))
+        for language, identified in itertools.product(("en", "fr"), (False, True)):
+            query = f"?lang={language}" + "&voters" * identified
+            expected = counting.export_files(
+                e, counting.tally(e), identified=identified, language=language)
+            for kind in ("csv", "json"):
+                response, content = await _get(site, f"/files/{kind}{query}")
+                assert content == expected[f"dove-poll-1.{kind}"]
+                assert response.headers["Content-Disposition"] == (
+                    f'attachment; filename="dove-poll-1.{kind}"')
+                assert response.content_type == {"csv": "text/csv", "json": "application/json"}[kind]
+                assert response.headers["Cache-Control"] == "no-store"
+
+    _run(tmp_path, scenario, _guild(manager=True))
+
+
+def test_the_order_of_the_ballots_is_kept_before_it_is_shown(tmp_path, caplog):
+    """Closed polls of older versions have no order yet."""
+    async def scenario(site):
+        e = await _poll(site.store, "Next book", **_voted())
+        save = site.store._write
+
+        async def fail(*args):
+            raise OSError("Dune")
+
+        site.store._write = fail
+        for path in ("/ballots", "/ballots", *FILES):
+            _, content = await _get(site, path, 503)
+            assert b"be shown yet" in content and b"Emma" not in content
+        assert "OSError" in caplog.text and "Dune" not in caplog.text
+        site.store._write = save
+        shown = re.findall(r"<li><strong>(\w+)", (await site.page(PAGE + "/ballots")).replace("\n", ""))
+        again = Store(str(tmp_path / "polls.db")).get(1, 1)
+        assert again.ballot_order == e.ballot_order and len(shown) == len(VOTERS)
+        exported = counting.export_data(again, counting.tally(again), identified=False)["ballots"]
+        assert [entry["ballot"] for entry in exported] == shown
+
+    _run(tmp_path, scenario, _guild(manager=True))
+
+
+@pytest.mark.parametrize("rule_key, ballot, said", [
+    ("plurality", "Dune", "Dune"),
+    ("veto", "Dune", "Against Dune"),
+    ("approval", ["Dune", "Kim"], "Dune, Kim"),
+    ("approval", [], "No option chosen"),
+    ("irv", [["Emma"], ["Dune", "Kim"]], "Emma > Dune = Kim Left out: Ulysses"),
+    ("range", {"Dune": 3, "Emma": 0}, "Dune: 3 · Emma: 0"),
+    ("majority_judgment", {"Dune": 5}, "Dune: Excellent"),
+    ("irv", {"blank": True}, "Blank ballot"),
+])
+def test_what_a_ballot_says(tmp_path, rule_key, ballot, said):
+    page = _see(tmp_path, _guild(manager=True), PAGE + "/ballots", **_closed(rule_key, [ballot]))
+    assert _text("<main>" + page.partition('<ol class="ballots"')[2].partition(">")[2]) == said
+
+
+def test_long_lists_of_ballots_are_cut_into_pages(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "BALLOTS_ON_A_PAGE", 4)
+
+    async def scenario(site):
+        e = await _poll(site.store, "Next book", **_closed("plurality", voters=10))
+        found = []
+        for number, address in enumerate(("", "?page=2", "?page=3"), 1):
+            page = await site.page(PAGE + "/ballots" + address)
+            assert f'start="{4 * number - 3}"' in page and f"Page {number} of 3" in page
+            found += re.findall(r"<strong>(\w+)</strong>", page.partition('<ol class="ballots"')[2].partition("</ol>")[0])
+        assert found == [
+            entry["ballot"] for entry in counting.export_data(e, counting.tally(e), identified=False)["ballots"]
+        ]
+        for wrong in ("0", "-1", "x", "", "9" * 30):
+            assert "Page 1 of 3" in await site.page(PAGE + "/ballots?page=" + wrong)
+        assert "Page 3 of 3" in await site.page(PAGE + "/ballots?page=99")
+
+    _run(tmp_path, scenario, _guild(manager=True))

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% import "states.html" as states with context %}
 {% import "how.html" as methods with context %}
+{% import "written.html" as written with context %}
 {% block title %}{{ e.title }} · DOVE{% endblock %}
 
 {% set label = method.label_fr if language == "fr" else method.label %}

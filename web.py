@@ -6,12 +6,13 @@ who visits: no access log, no address.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import hmac
 import logging
+import math
 import os
 import re
-import secrets
 import time
 import traceback
 from collections.abc import Awaitable, Callable, Collection, Mapping
@@ -49,9 +50,13 @@ PAGES = Path(__file__).parent / "pages"
 LANGUAGES = {"en": "English", "fr": "Français"}
 # Seconds left to answer the requests in progress when the bot stops. Docker allows 10 in all.
 STOP_TIMEOUT = 2
-# Seconds to accept DOVE on Discord's page.
-SIGN_IN_TIMEOUT = 600
+# The website shares its process, and the files it may open, with the bot.
+MAX_CONNECTIONS = 64
+CONNECTION_TIMEOUT = 30  # seconds in all, from opening a connection to the end of the answer
+FORM_TIMEOUT = 5  # seconds to send a form
 MAX_FORM_SIZE = 64 * 1024  # bytes: 25 long options in any alphabet, once encoded
+BALLOTS_ON_A_PAGE = 100
+FILES = {"csv": "text/csv", "json": "application/json"}
 
 HEADERS = {
     "Content-Security-Policy": (
@@ -168,6 +173,7 @@ _STYLE = web.AppKey("style", str)
 _SETTINGS = web.AppKey("settings", Settings)
 _FACTS = web.AppKey("facts", BotFacts)
 _SESSIONS = web.AppKey("sessions", sign_in.Sessions)
+_ATTEMPTS = web.AppKey("attempts", sign_in.Attempts)
 _DISCORD = web.AppKey("discord", sign_in.Discord)
 _ANSWERS = web.AppKey("answers", access.Answers)
 
@@ -332,9 +338,7 @@ async def _find_poll(
     e = request.app[_FACTS].store().get(number, server)
     if e is None:
         raise web.HTTPNotFound
-    if not await visit.can_see(e):
-        if visit.incomplete:
-            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
+    if not await visit.can_see(e):  # or Discord didn't say: the page mentions it
         raise web.HTTPNotFound
     return visit, e
 
@@ -349,7 +353,7 @@ async def _count(e: Election, count, store: Store) -> tuple[object | None, str]:
         return None, "not posted"
     try:
         found = await count(store, e)
-    except poll_page.CountFailed:
+    except counting.CountFailed:
         return None, "failed"
     return found, "" if found else "counting"
 
@@ -364,6 +368,10 @@ async def poll(request: web.Request) -> web.Response:
     result, problem = None, ""
     if e.status == "closed":
         result, problem = await _count(e, poll_page.result_of, store)
+    manages = _manages(visit, e)
+    show_duels = bool(result and result.duels) and (
+        manages or await poll_page.duels_are_public(store, e)
+    )
     language = language_of(request)
     decimals = v.score_decimals(result.outcome.scores.values()) if (
         result and result.outcome.scores) else 2
@@ -385,7 +393,7 @@ async def poll(request: web.Request) -> web.Response:
         state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
         ballots=counting.count_effective_ballots(e) if e.is_open else 0,
         address=str(_address(e)), own=await poll_page.own_ballots(store, e, str(visit.member.id))
-        if result else None, can_compare=poll_page.can_compare(e), left_out=v.left_out,
+        if result else None, manages=manages, show_duels=show_duels, can_compare=poll_page.can_compare(e), left_out=v.left_out,
         is_blank=v.is_blank, result=result, score=score, grade_words=v.GRADE_WORDS[language],
         old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
         # A poll that collects options keeps the settings as typed until voting opens.
@@ -414,6 +422,80 @@ async def methods(request: web.Request) -> web.Response:
     )
 
 
+def _manages(visit: dashboard.Visit, e: Election) -> bool:
+    return access.can_manage(visit.member, e, visit.member.guild_permissions)
+
+
+async def _find_published(
+    request: web.Request, *, identified: bool = False
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find a closed poll whose ballots this person may have, or return the page to show instead."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    manages = _manages(visit, e)
+    if not manages:
+        return _error(request, HTTPStatus.FORBIDDEN, "organisers")
+    if e.status != "closed" or not dashboard.is_published(e):  # the page of the poll says why
+        return _redirect(str(_address(e)))
+    try:
+        services.check_can_publish(e, identified, is_manager=manages)
+    except v.BallotError:  # nothing leads to the voters of a poll that doesn't allow it
+        raise web.HTTPNotFound from None
+    return visit, e
+
+
+async def ballots(request: web.Request) -> web.Response:
+    """Show the ballots of a closed poll to the people who run it. Never whose they are."""
+    found = await _find_published(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    try:
+        published = await poll_page.published_ballots(request.app[_FACTS].store(), e)
+    except poll_page.NotSaved:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
+    last = max(1, math.ceil(len(published) / BALLOTS_ON_A_PAGE))
+    page = min(max(1, _number(request.query.get("page", "")) or 1), last)
+    start = (page - 1) * BALLOTS_ON_A_PAGE
+    here = _address(e) / "ballots"
+    return render(
+        request, "ballots.html", here=here.with_query(page=page) if page > 1 else here,
+        server=visit.guild, only_server=len(session_of(request).account.server_ids) == 1,
+        address=str(_address(e)), e=e, count=len(published), first=start + 1,
+        ballots=published[start:start + BALLOTS_ON_A_PAGE], part=page, last=last,
+        left_out=v.left_out, is_blank=v.is_blank, grade_words=v.GRADE_WORDS[language_of(request)],
+    )
+
+
+async def poll_file(request: web.Request) -> web.Response:
+    """Give a file of `/election export`. With voter IDs only on request, if the poll allows it."""
+    kind = request.match_info["kind"]
+    if kind not in FILES:
+        raise web.HTTPNotFound
+    identified = "voters" in request.query
+    found = await _find_published(request, identified=identified)
+    if isinstance(found, web.Response):
+        return found
+    _, e = found
+    store = request.app[_FACTS].store()
+    result, _ = await _count(e, poll_page.result_of, store)
+    if result is None:  # the page of the poll says why
+        return _redirect(str(_address(e)))
+    try:
+        files = await poll_page.files_of(
+            store, e, result.outcome, identified=identified, language=language_of(request)
+        )
+    except poll_page.NotSaved:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
+    name = f"dove-poll-{e.id}.{kind}"
+    return web.Response(
+        body=files[name], content_type=FILES[kind], charset="utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
 def _redirect(address: str) -> web.Response:
     return web.Response(status=HTTPStatus.SEE_OTHER, headers={"Location": address})
 
@@ -423,16 +505,12 @@ async def start_sign_in(request: web.Request) -> web.Response:
     client_id = request.app[_FACTS].application_id()
     if client_id is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
-    state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
-    language = _chosen_language(request)
     server, poll = (_number(request.query.get(name, "")) for name in ("server", "poll"))
-    response = _redirect(
-        sign_in.authorize_url(client_id, request.app[_SETTINGS].callback, state, verifier)
-    )
-    _set_cookie(
-        request, response, "sign-in",
-        f"{state}.{verifier}.{language}.{server or ''}.{poll or ''}", SIGN_IN_TIMEOUT,
-    )
+    attempt, cookie = request.app[_ATTEMPTS].start(_chosen_language(request), server, poll)
+    response = _redirect(sign_in.authorize_url(
+        client_id, request.app[_SETTINGS].callback, attempt.state, attempt.verifier
+    ))
+    _set_cookie(request, response, "sign-in", cookie, sign_in.ATTEMPT_AGE)
     return response
 
 
@@ -445,14 +523,12 @@ async def finish_sign_in(request: web.Request) -> web.Response:
 
 async def _finish_sign_in(request: web.Request) -> web.Response:
     app = request.app
-    state, _, rest = _cookie(request, "sign-in").partition(".")
-    verifier, _, rest = rest.partition(".")
-    language, _, rest = rest.partition(".")
-    server, _, poll = rest.partition(".")
-    if not (state and verifier and _same(state, request.query.get("state", ""))):
+    try:
+        attempt = app[_ATTEMPTS].check(_cookie(request, "sign-in"), request.query.get("state", ""))
+    except sign_in.Refused:
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
     if request.query.get("error") == "access_denied":  # they chose Cancel
-        return _redirect(f"/?lang={language}" if language in LANGUAGES else "/")
+        return _redirect(f"/?lang={attempt.language}" if attempt.language else "/")
     code = request.query.get("code")
     if not code:
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
@@ -460,22 +536,22 @@ async def _finish_sign_in(request: web.Request) -> web.Response:
     if client_id is None or shared is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
     try:
+        app[_DISCORD].take_turn()
+        app[_ATTEMPTS].use(attempt)
         account = await app[_DISCORD].account(
-            client_id, app[_SETTINGS].callback, code, verifier, shared
+            client_id, app[_SETTINGS].callback, code, attempt.verifier, shared
         )
     except sign_in.Refused:
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
     except sign_in.Unavailable as error:
         log.warning("A sign-in to the website failed: %s", error)
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
-    if language not in LANGUAGES:
-        language = account.language or "en"
+    language = attempt.language or account.language or "en"
     app[_SESSIONS].close(_cookie(request, "session"))
-    server, poll = _number(server), _number(poll)
-    # The page they opened before signing in. Only numbers, so that it can't lead elsewhere.
-    page = f"/servers/{server}" if server in account.server_ids else "/"
-    if page != "/" and poll is not None:
-        page += f"/polls/{poll}"
+    # The page they opened before signing in
+    page = f"/servers/{attempt.server}" if attempt.server in account.server_ids else "/"
+    if page != "/" and attempt.poll is not None:
+        page += f"/polls/{attempt.poll}"
     response = _redirect(page)
     _set_cookie(
         request, response, "session", app[_SESSIONS].open(account, language), sign_in.MAX_AGE
@@ -493,7 +569,11 @@ def form(handler):
         session = session_of(request)
         if session is None:  # it expired while the page was open
             return _redirect("/")
-        token = (await request.post()).get("token")
+        try:
+            async with asyncio.timeout(FORM_TIMEOUT):
+                token = (await request.post()).get("token")
+        except TimeoutError:
+            raise web.HTTPRequestTimeout from None
         if not isinstance(token, str) or not _same(token, session.form_token):
             raise web.HTTPForbidden
         return await handler(request)
@@ -516,8 +596,10 @@ async def _new_poll_place(request: web.Request) -> new_poll.Place | web.Response
     if not member.guild_permissions.manage_guild:
         try:
             restricted = await request.app[_ANSWERS].ask(
-                ("commands", guild.id), lambda: request.app[_FACTS].restricted(guild)
+                ("commands", guild.id), lambda: request.app[_FACTS].restricted(guild), member.id
             )
+        except access.TooManyRequests:
+            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "permissions")
         except access.DISCORD_ERRORS as error:
             log.warning("Couldn't check a server's settings for the website: %s", type(error).__name__)
             return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "permissions")
@@ -725,6 +807,9 @@ async def _show_errors(request: web.Request, handler) -> web.StreamResponse:
 
 async def _add_headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers.update(HEADERS)
+    # One request per connection, so that CONNECTION_TIMEOUT never cuts a second one.
+    response.headers["Connection"] = "close"
+    response.force_close()
 
 
 def make_app(
@@ -734,6 +819,7 @@ def make_app(
     app[_SETTINGS] = settings
     app[_FACTS] = facts
     app[_SESSIONS] = sign_in.Sessions()
+    app[_ATTEMPTS] = sign_in.Attempts()
     app[_DISCORD] = sign_in.Discord()
     app[_ANSWERS] = access.Answers()
     app[_PAGES] = load_pages()
@@ -747,11 +833,36 @@ def make_app(
     app.router.add_post("/servers/{server}/new/{draft}/{step}", save_new_poll)
     app.router.add_get("/servers/{server}/polls/{poll}", poll)
     app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
+    app.router.add_get("/servers/{server}/polls/{poll}/ballots", ballots)
+    app.router.add_get("/servers/{server}/polls/{poll}/files/{kind}", poll_file)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)
     app.router.add_post("/sign-out", sign_out)
     return app
+
+
+class _Refused(asyncio.Protocol):
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        transport.abort()
+
+
+def _limited(server: web.Server) -> Callable[[], asyncio.Protocol]:
+    """Limit how many connections are open and how long each lasts, which aiohttp doesn't do."""
+    loop = asyncio.get_running_loop()
+
+    def drop(connection: web.RequestHandler) -> None:
+        if connection.transport is not None:
+            connection.transport.abort()
+
+    def connect() -> asyncio.Protocol:
+        if len(server.connections) >= MAX_CONNECTIONS:
+            return _Refused()
+        connection = server()
+        loop.call_later(CONNECTION_TIMEOUT, drop, connection)
+        return connection
+
+    return connect
 
 
 class Website:
@@ -760,6 +871,7 @@ class Website:
     def __init__(self, facts: BotFacts = BotFacts()):
         self._facts = facts
         self._runner: web.AppRunner | None = None
+        self._listener: asyncio.Server | None = None
 
     async def start(self, environ: Mapping[str, str] = os.environ) -> None:
         runner = None
@@ -771,7 +883,10 @@ class Website:
                 make_app(settings, self._facts), access_log=None, logger=_silent, shutdown_timeout=STOP_TIMEOUT
             )
             await runner.setup()
-            await web.TCPSite(runner, settings.host, settings.port).start()
+            # Accept few connections at a time: they are only counted once open.
+            self._listener = await asyncio.get_running_loop().create_server(
+                _limited(runner.server), settings.host, settings.port, backlog=16
+            )
         except Exception as error:
             log.error("The website didn't start, but the bot works without it: %s", error)
             if runner is not None:
@@ -788,6 +903,9 @@ class Website:
 
     async def stop(self) -> None:
         runner, self._runner = self._runner, None
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            listener.close()
         if runner is not None:
             await self._clean_up(runner)
 

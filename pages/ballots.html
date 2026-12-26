@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "written.html" as written with context %}
+{% block title %}{{ e.title }} · DOVE{% endblock %}
+
+{% block content %}
+{% include "path.html" %}
+<h1>{{ t("Ballots without names") }}</h1>
+<p><a class="more" href="{{ address }}">{{ t("Back to the result: {title}", title=e.title) }}</a></p>
+{% if not count %}
+<p>{{ t("Nobody voted.") }}</p>
+{% else %}
+<p>{{ t("Their order was drawn at random, and is the same in Discord. On the page of the poll, voters see the number of their own ballot.") }}</p>
+<p>{{ t("Only the person who created the poll and people with Manage Server see this page.") }}</p>
+<ol class="ballots" start="{{ first }}">
+{% for data in ballots %}
+<li>{{ written.ballot(e, data) }}</li>
+{% endfor %}
+</ol>
+{% if last > 1 %}
+<p>{{ t("Page {page} of {last}", page=part, last=last) }}</p>
+<p>
+{% if part > 1 %}<a class="more" href="{{ address }}/ballots?page={{ part - 1 }}">{{ t("Previous ballots") }}</a>{% endif %}
+
+{% if part < last %}<a class="more" href="{{ address }}/ballots?page={{ part + 1 }}">{{ t("Next ballots") }}</a>{% endif %}
+
+</p>
+{% endif %}
+{% endif %}
+{% endblock %}

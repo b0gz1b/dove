@@ -145,10 +145,14 @@
 
 {% macro duels_won() %}
 {% set closest = result.duels[0] %}
-{% if result.duels | length == 1 and result.wins_all_duels %}
+{% if result.duels | length == 1 and result.wins_all_duels and not show_duels %}
+{{ t("More ballots prefer it to {option}.", option=closest.other) }}
+{% elif result.duels | length == 1 and result.wins_all_duels %}
 {{ t("More ballots prefer it to {option}: {n} to {m}.", option=closest.other, n=closest.ahead, m=closest.behind) }}
 {% elif result.wins_all_duels %}
 {{ t("Against each of the other options, more ballots prefer it.") }}
+{% elif not show_duels %}
+{{ t("No option wins all its duels.") }}
 {% else %}
 {% set won = result.duels | selectattr("won") | list | length %}
 {{ t("No option wins all its duels. This one wins {count} of {total}.", count=won, total=result.duels | length) }}
@@ -255,14 +259,9 @@
 {{ t("You voted against {option}.", option=data) }}
 {% elif e.ballot_kind == "approval" %}
 {{ t("You chose: {options}", options=data | join(", ")) if data else t("You chose no option.") }}
-{% elif e.ballot_kind == "grades" %}
-{{ t("Your grades:") }}
-{% for option, grade in data.items() %}{{ option }}{{ t(": ") }}<strong>{{ grade_words[grade] if e.options.get("grade_words") else grade }}</strong>{% if not loop.last %} · {% endif %}{% endfor %}
 {% else %}
-{{ t("Your ranking:") }}
-{% for level in data %}{% for option in level %}<strong>{{ option }}</strong>{% if not loop.last %} = {% endif %}{% endfor %}{% if not loop.last %} &gt; {% endif %}{% endfor %}
-{% set missing = left_out(data, e.candidates) %}
-{% if missing %}<br>{{ t("Left out: {options}", options=missing | join(", ")) }}{% endif %}
+{{ t("Your grades:") if e.ballot_kind == "grades" else t("Your ranking:") }}
+{{ written.ballot(e, data) }}
 {% endif %}
 {% endmacro %}
 <section class="panel">
@@ -308,7 +307,7 @@
 {% endfor %}
 </ol>
 </section>
-{% elif result.duels %}
+{% elif show_duels %}
 <section>
 <h2>{{ t("{option} against each option", option=winner) }}</h2>
 {% for duel in result.duels %}
@@ -334,6 +333,9 @@
 <p>{{ counted(shown) }}</p>
 {{ chart(shown) }}
 </section>
+{% endif %}
+{% if result.duels and not show_duels %}
+<p>{{ t("Few people voted. The votes of each duel aren't shown, because they could reveal how someone voted.") }}</p>
 {% endif %}
 {% if seats %}
 <details>
@@ -384,7 +386,7 @@
 {% endif %}
 
 {# ---- ranking ---- #}
-{% if facts.ranking and (result.final or result.duels or not result.scores) %}
+{% if facts.ranking and (result.final or show_duels or not result.scores) %}
 <section>
 <h2>{{ t("Full ranking (indicative)") if missed else t("Full ranking") }}</h2>
 <ol class="ranking">
@@ -401,6 +403,13 @@
 <p>{{ t("Some places below the winner were settled by random draw.") }}</p>
 {% endif %}
 {% endif %}
+
+{% macro files(query="") %}
+<ul>
+<li><a class="more" href="{{ address }}/files/csv{{ query }}">{{ t("Table for a spreadsheet (CSV)") }}</a></li>
+<li><a class="more" href="{{ address }}/files/json{{ query }}">{{ t("Everything needed to count again (JSON)") }}</a></li>
+</ul>
+{% endmacro %}
 
 {# ---- about the poll ---- #}
 <section>
@@ -429,6 +438,24 @@
 {{ options() }}
 </details>
 {% endif %}
+</section>
+{% if manages and facts.cast %}
+<section>
+<h2>{{ t("For organisers") }}</h2>
+<p>{{ t("Only the person who created the poll and people with Manage Server see this part.") }}</p>
+<p><a class="more" href="{{ address }}/ballots">{{ t("Read the ballots without names") }}</a></p>
+<h3>{{ t("Files without names") }}</h3>
+{{ files() }}
+{% if e.public_ballots %}
+<details>
+<summary>{{ t("Files that say who voted what") }}</summary>
+<p>{{ t("This poll allows publishing ballots with names. These files give the Discord ID of each voter.") }}</p>
+{{ files("?voters") }}
+</details>
+{% endif %}
+</section>
+{% endif %}
+<section>
 {% if can_compare and not facts.no_result %}
 <p><a class="more" href="{{ address }}/methods">{{ t("Would another way of counting change the result?") }}</a></p>
 {% endif %}

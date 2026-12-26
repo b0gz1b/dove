@@ -171,7 +171,13 @@ def test_forged_and_reused_sign_ins_are_refused(monkeypatch):
         app[web._SESSIONS].forget(7)
         await refused(query)
         client.session.cookie_jar.update_cookies(cookies)  # even with the old cookie
+        requests = len(discord.requests)
         await refused(query)
+        assert len(discord.requests) == requests
+        # A cookie that DOVE didn't make.
+        client.session.cookie_jar.update_cookies({"sign-in": "a.b..1000.signature"})
+        await refused({"code": "x", "state": "a"})
+        assert len(discord.requests) == requests
 
     _run(scenario, monkeypatch)
 
@@ -252,6 +258,41 @@ def test_signing_in_waits_for_the_bot_to_be_connected(monkeypatch, facts):
     _run(scenario, monkeypatch, facts=facts)
 
 
+def test_attempts_are_signed_and_end():
+    clock = Clock()
+    attempts = sign_in.Attempts(clock)
+    attempt, cookie = attempts.start("fr")
+    assert attempts.check(cookie, attempt.state) == attempt
+
+    def refused(cookie, state=attempt.state):
+        with pytest.raises(sign_in.Refused):
+            attempts.check(cookie, state)
+
+    refused(cookie, "another")
+    refused(cookie.replace(".fr.", ".en."))
+    refused(sign_in.Attempts(clock).start("fr")[1])  # before a restart
+    for wrong in ("", ".", "é.", "...."):
+        refused(wrong, "")
+    clock.now += sign_in.ATTEMPT_AGE
+    refused(cookie)
+
+    first, second = attempts.start("")[0], attempts.start("")[0]
+    attempts.use(first)
+    clock.now += sign_in.ATTEMPT_AGE
+    attempts.use(second)
+    assert list(attempts._used) == [second.state]  # the old one can't come back
+
+
+def test_each_person_has_a_few_sessions():
+    sessions = sign_in.Sessions()
+    other = sessions.open(sign_in.Account(8, "Ana", "en", frozenset()), "en")
+    account = sign_in.Account(7, "Milo", "en", frozenset())
+    keys = [sessions.open(account, "en") for _ in range(sign_in.MAX_SESSIONS_EACH + 2)]
+
+    assert [bool(sessions.get(key)) for key in keys] == [False] * 2 + [True] * 5
+    assert sessions.get(other)
+
+
 def test_sessions_end():
     clock = Clock()
     sessions = sign_in.Sessions(clock)
@@ -312,6 +353,29 @@ def test_every_form_refuses_requests_from_elsewhere(monkeypatch):
             "/sign-out", data=good, headers=ORIGIN, allow_redirects=False
         )
         assert (response.status, response.headers["Location"]) == (303, "/")
+
+    _run(scenario, monkeypatch)
+
+
+def test_a_form_must_be_small_and_arrive_in_time(monkeypatch):
+    monkeypatch.setattr(web, "FORM_TIMEOUT", 0.1)
+
+    async def scenario(client, discord, app):
+        await _sign_in(client, discord)
+
+        async def unfinished():
+            yield b"token="
+            await asyncio.sleep(30)
+
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        response = await client.post("/sign-out", data=unfinished(), headers=ORIGIN | form)
+        assert response.status == 408
+        response.close()
+        response = await client.post(
+            "/sign-out", data={"token": "x" * web.MAX_FORM_SIZE}, headers=ORIGIN
+        )
+        assert response.status == 413
+        assert len(_sessions(app)) == 1
 
     _run(scenario, monkeypatch)
 

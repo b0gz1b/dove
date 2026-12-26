@@ -95,6 +95,8 @@ section { margin: 1.75rem 0; }
 section > h2, .panel > :first-child { margin: 0 0 .6rem; }
 section > :last-child, .outcome > :last-child { margin-bottom: 0; }
 .panel { padding: 1rem; border-radius: .6rem; background: var(--panel); }
+.ballots { padding-left: 3rem; }
+.ballots li { margin-bottom: .6rem; }
 .options { padding-left: 1.5rem; }
 .options li { margin-bottom: .35rem; }
 .options .muted { display: block; font-size: .95rem; }

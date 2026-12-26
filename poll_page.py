@@ -5,9 +5,8 @@ It returns facts, with those of `result_facts`. The page puts them into words.
 
 from __future__ import annotations
 
-import asyncio
-import functools
 import logging
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -232,6 +231,13 @@ async def _result(e: Election) -> Result:
     return result
 
 
+async def duels_are_public(store: Store, e: Election) -> bool:
+    """Tell whether everyone who sees a closed poll may see its duels, which the results in Discord
+    don't give. If not, only those who can publish the ballots may, as for the best pairs (#215)."""
+    await store.load_ballots(e)
+    return services.pairs_are_public(e, counting.effective_ballots(e))
+
+
 # ---- comparison of methods --------------------------------------------------
 @dataclass(frozen=True)
 class Method:
@@ -299,50 +305,65 @@ async def own_ballots(store: Store, e: Election, user_id: str) -> OwnBallots:
     )
 
 
+# ---- for the people who run the poll ----------------------------------------
+class NotSaved(Exception):
+    """The order of the ballots was just drawn and couldn't be saved. It isn't certain yet."""
+
+
+async def _save_order(store: Store, e: Election) -> None:
+    """Keep the published order, which older polls draw when it is first needed.
+
+    Always call it before showing that order: another visit may have drawn it without saving it.
+    """
+    try:
+        await store.save(e)
+    except Exception as error:
+        log.error("Couldn't save the ballot order of election %d for the website: %s",
+                  e.id, type(error).__name__)
+        raise NotSaved from None
+
+
+async def published_ballots(store: Store, e: Election) -> list[object]:
+    """Return the ballots of a closed poll in their published order, without their voters.
+
+    Raises NotSaved. Ask `services.check_can_publish` first.
+    """
+    await store.load_ballots(e)
+    ballots = counting.effective_ballots(e)
+    by_key = dict(zip(counting.ballot_keys(ballots), ballots))
+    found = [
+        v.in_poll_order(e.ballot_kind, by_key[key][1], e.candidates)
+        for key in counting.ensure_ballot_order(e)
+    ]
+    await _save_order(store, e)
+    return found
+
+
+async def files_of(
+    store: Store, e: Election, outcome: v.Outcome, *, identified: bool, language: str
+) -> dict[str, bytes]:
+    """Return the files of `/election export` by name, in the same way as `published_ballots`."""
+    await store.load_ballots(e)
+    files = counting.export_files(e, outcome, identified=identified, language=language)
+    await _save_order(store, e)
+    return files
+
+
 # ---- counts in the background -----------------------------------------------
-
-
-class CountFailed(Exception):
-    pass
-
-
-_counting: dict[tuple, asyncio.Task] = {}
-
-
-def _count_ended(key: tuple, task: asyncio.Task) -> None:
-    del _counting[key]
-    # Also when nobody waits any more: asyncio would log the message, which could quote a ballot.
-    if not task.cancelled() and task.exception():
-        log.error("Couldn't count election %d for the website: %s",
-                  key[0], type(task.exception()).__name__)
-
-
-async def _count(store: Store, e: Election, key: tuple, count):
-    if key not in e._counts:
-        await store.load_ballots(e)
-        e._counts[key] = await count(e)
-    return e._counts[key]
-
-
 async def _soon(store: Store, e: Election, count):
-    # A closure that couldn't be saved is undone, and the next one has another time and seed.
-    key = (e.id, count.__name__, e.closed_at, e.tie_break_seed)
-    task = _counting.get(key)
-    if task is None:
-        task = _counting[key] = asyncio.create_task(_count(store, e, key, count))
-        task.add_done_callback(functools.partial(_count_ended, key))
-    await asyncio.wait([task], timeout=COUNT_TIMEOUT)
-    if not task.done():
-        return None
-    if task.exception():
-        raise CountFailed
-    return task.result()
+    async def run():
+        await store.load_ballots(e)
+        return await count(e)
+
+    return await counting.count_for_website(
+        e, count.__name__, run, time.monotonic() + COUNT_TIMEOUT
+    )
 
 
 async def result_of(store: Store, e: Election) -> Result | None:
     """Return the result of a closed poll. None: the count is slow, and goes on for the next visit.
 
-    Raises CountFailed. Ask `dashboard.is_published` first.
+    Raises `counting.CountFailed`. Ask `dashboard.is_published` first.
     """
     return await _soon(store, e, _result)
 
