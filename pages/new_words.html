@@ -1,0 +1,16 @@
+{# The channel and the reminder of a new poll, in words #}
+{% macro channel(channel) %}
+{% if channel.parent is defined and channel.parent %}#{{ channel.parent.name }} › {{ channel.name }}{% else %}#{{ channel.name }}{% endif %}
+{% endmacro %}
+
+{% macro before(minutes) %}
+{% if minutes >= 2880 %}
+{{ t("{count} days before", count=minutes // 1440) }}
+{% elif minutes == 1440 %}
+{{ t("1 day before") }}
+{% elif minutes > 60 %}
+{{ t("{count} hours before", count=minutes // 60) }}
+{% else %}
+{{ t("1 hour before") }}
+{% endif %}
+{% endmacro %}

@@ -1,6 +1,7 @@
 """Signing in to the web dashboard, against an imitation of Discord."""
 
 import asyncio
+import re
 import base64
 import hashlib
 import html
@@ -291,7 +292,8 @@ def test_every_form_refuses_requests_from_elsewhere(monkeypatch):
         await _sign_in(client, discord)
         (session,) = _sessions(app)
         good = {"token": session.form_token}
-        paths = [route.resource.canonical for route in app.router.routes() if route.method == "POST"]
+        paths = [re.sub("{.*?}", "1", route.resource.canonical)
+                 for route in app.router.routes() if route.method == "POST"]
         assert "/sign-out" in paths
         for path in paths:
             for headers, data in (

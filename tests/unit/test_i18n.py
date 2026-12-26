@@ -8,7 +8,7 @@ import i18n
 import web
 
 ROOT = Path(i18n.__file__).parent
-TREES = {name: ast.parse((ROOT / name).read_text(encoding="utf-8")) for name in ("bot.py", "counting.py", "dates.py", "result_facts.py", "services.py", "voting.py")}
+TREES = {name: ast.parse((ROOT / name).read_text(encoding="utf-8")) for name in ("access.py", "bot.py", "counting.py", "dates.py", "new_poll.py", "result_facts.py", "services.py", "voting.py")}
 # The texts of the web pages: t("...") and tn(count, "one", "many")
 PAGE_TEXTS = {
     (page.name, text.value)

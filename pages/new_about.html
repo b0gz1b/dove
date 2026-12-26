@@ -1,0 +1,23 @@
+{% set page = "about" %}
+{% extends "new_form.html" %}
+{% block heading %}{{ t("What is the poll about?") }}{% endblock %}
+{% block page %}
+<form class="answers" method="post" action="{{ address }}{% if draft.answers %}/about{% endif %}">
+{{ token() }}
+<div class="field">
+<label for="title">{{ t("Title") }}</label>
+{{ hint("title", t("As people will see it in Discord.")) }}
+{{ problem("title") }}
+<input id="title" name="title" required maxlength="{{ max_title }}" autocomplete="off" value="{{ typed.title }}"{{ about("title", True) }}>
+</div>
+<div class="field">
+<label for="options">{{ t("Options, one per line") }}</label>
+{{ hint("options", t("From 2 to 25.")) }}
+{{ problem("options") }}
+{# HTML ignores a line break right after the tag. #}
+<textarea id="options" name="options" required rows="6"{{ about("options", True) }}>
+{{ typed.options }}</textarea>
+</div>
+<button class="button">{{ t("Continue") }}</button>
+</form>
+{% endblock %}

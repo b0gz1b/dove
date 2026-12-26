@@ -13,11 +13,15 @@ import time
 from collections import deque
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import aiohttp
 from yarl import URL
 
 import i18n
+
+if TYPE_CHECKING:
+    from new_poll import Draft
 
 DISCORD = "https://discord.com"
 HEADERS = {"User-Agent": "DiscordBot (https://github.com/b0gz1b/dove, 1)"}
@@ -52,6 +56,7 @@ class Session:
     created: float
     used: float
     form_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    drafts: dict[str, Draft] = field(default_factory=dict)  # the polls being written
 
 
 class Sessions:

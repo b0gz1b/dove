@@ -71,6 +71,58 @@ async def can_create_without_command(member: discord.Member, channel) -> bool | 
         return None
 
 
+def missing_permissions(channel, permissions: discord.Permissions) -> list[str]:
+    """Name, in English, what DOVE may not do in a channel and needs to run a poll there."""
+    needed = {
+        "view_channel": "View Channel",
+        "send_messages": "Send Messages",
+        "embed_links": "Embed Links",
+        "read_message_history": "Read Message History",
+    }
+    if isinstance(channel, discord.Thread):
+        del needed["send_messages"]
+        needed["send_messages_in_threads"] = "Send Messages in Threads"
+    return [label for name, label in needed.items() if not getattr(permissions, name)]
+
+
+def channels_for_polls(guild: discord.Guild, member: discord.Member) -> list:
+    """Return the channels where both this person and DOVE could post a poll, in Discord's order.
+
+    Each is followed by its threads, except private ones: only Discord knows who is in them.
+    """
+    threads: dict[int, list] = {}
+    for thread in guild.threads:
+        if not thread.is_private():
+            threads.setdefault(thread.parent_id, []).append(thread)
+    return [
+        channel
+        for _, channels in guild.by_category()
+        for parent in channels
+        for channel in (parent, *threads.get(parent.id, ()))
+        if isinstance(channel, discord.abc.Messageable)
+        and can_see_channel(channel, member)
+        and can_create(channel, channel.permissions_for(member))
+        and not missing_permissions(channel, channel.permissions_for(guild.me))
+    ]
+
+
+async def command_is_restricted(client, guild: discord.Guild, command_id: int | None) -> bool:
+    """Tell whether a server's Integrations settings keep some people or channels from a command.
+
+    Raises a Discord error if it doesn't answer. Without `command_id`, any command counts.
+    """
+    rules = await client.http.get_guild_application_command_permissions(
+        client.application_id, guild.id
+    )
+    # Rules for the whole application have its number.
+    concerned = {str(client.application_id), str(command_id)}
+    return any(
+        not permission["permission"]
+        for rule in rules if command_id is None or str(rule["id"]) in concerned
+        for permission in rule["permissions"]
+    )
+
+
 def can_mention(role: discord.Role | None, permissions: discord.Permissions) -> bool:
     """Say if someone with these permissions could mention this role. @everyone never counts."""
     return (

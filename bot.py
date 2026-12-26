@@ -33,6 +33,7 @@ from discord.ext import commands, tasks
 import access
 import dates
 import i18n
+import new_poll
 import services
 import voting as v
 import web
@@ -2407,7 +2408,7 @@ async def _change_proxy(
 
 
 _notice_tasks: set[asyncio.Task] = set()
-# Closures and new attempts to post results, started by auto_close.
+# Closures and new attempts to post results, started by auto_close, and polls from the website.
 _closing_tasks: set[asyncio.Task] = set()
 
 
@@ -4207,6 +4208,10 @@ async def _close_and_reply(interaction: discord.Interaction, e: Election):
 # ============================================================================
 # Bot + slash commands
 # ============================================================================
+# The number that Discord gives to each command, once they are registered.
+_command_ids: dict[str, int] = {}
+
+
 class _CommandTree(app_commands.CommandTree):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         _answer_in_language_of(interaction)
@@ -4228,6 +4233,10 @@ class BallotBot(commands.Bot):
             server_ids=lambda: {guild.id for guild in self.guilds} if self.is_ready() else None,
             server=self.get_guild,
             store=lambda: store,
+            restricted=lambda guild: access.command_is_restricted(
+                self, guild, _command_ids.get("election")
+            ),
+            create_poll=lambda *where, **poll: create_from_website(self, *where, **poll),
         ))
 
     def _on_sigterm(self):
@@ -4292,6 +4301,7 @@ class BallotBot(commands.Bot):
                 "Synced %d global slash-command groups; Discord may take time to propagate them.",
                 len(synced),
             )
+        _command_ids.update({command.name: command.id for command in synced})
         _mark_messages_outdated()
         self.auto_close.start()
         await self.website.start()
@@ -4802,20 +4812,6 @@ def _create_refusal(interaction: discord.Interaction) -> str | None:
     return _t(interaction.guild_id, "You can't create polls in this channel.")
 
 
-def _missing_permissions(channel, permissions: discord.Permissions) -> list[str]:
-    """Name, in English, what DOVE may not do in a channel and needs to run a poll there."""
-    needed = {
-        "view_channel": "View Channel",
-        "send_messages": "Send Messages",
-        "embed_links": "Embed Links",
-        "read_message_history": "Read Message History",
-    }
-    if isinstance(channel, discord.Thread):
-        del needed["send_messages"]
-        needed["send_messages_in_threads"] = "Send Messages in Threads"
-    return [label for name, label in needed.items() if not getattr(permissions, name)]
-
-
 async def _record_message(client: discord.Client, e: Election, message_id: int):
     """Finish creating a poll once its message is posted."""
     e.message_id = message_id
@@ -4857,7 +4853,7 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
             raise exc from None
     await _record_message(interaction.client, e, message_id)  # before the notes, which can fail
     # Creating a poll answers a command, which needs no permission. Updating it does.
-    missing = _missing_permissions(interaction.channel, interaction.app_permissions)
+    missing = access.missing_permissions(interaction.channel, interaction.app_permissions)
     if missing:
         await interaction.followup.send(
             _t(
@@ -4884,14 +4880,6 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
             )
 
 
-class MaybePosted(Exception):
-    """Discord didn't say whether it posted a poll. The poll is kept: people may be voting."""
-
-    def __init__(self, e: Election):
-        super().__init__(f"Discord didn't confirm the message of election {e.id}")
-        self.election = e
-
-
 async def post_poll(client: discord.Client, member: discord.Member, channel, **poll) -> Election:
     """Create a poll and post it in a channel, without a command. For the website (#231).
 
@@ -4899,7 +4887,7 @@ async def post_poll(client: discord.Client, member: discord.Member, channel, **p
     `services.create_election`, and its `typed_in` is the member's language.
 
     Raises `BallotError` if the poll is refused, a Discord error if its message is, and
-    `MaybePosted` if nobody knows. In the first two cases, the poll doesn't exist.
+    `new_poll.MaybePosted` if nobody knows. In the first two cases, the poll doesn't exist.
     """
     allowed = await access.can_create_without_command(member, channel)
     if allowed is None:
@@ -4907,7 +4895,18 @@ async def post_poll(client: discord.Client, member: discord.Member, channel, **p
     if not allowed:
         raise v.BallotError("You can't create polls in this channel.")
     guild = channel.guild
-    missing = _missing_permissions(channel, channel.permissions_for(guild.me))
+    if not member.guild_permissions.manage_guild:
+        try:
+            restricted = await access.command_is_restricted(client, guild, _command_ids.get("election"))
+        except DISCORD_ERRORS as exc:
+            log.warning("Couldn't check who can use /election in server %s: %s", guild.id, exc)
+            raise v.BallotError(
+                "Discord couldn't check your permissions. Please try again."
+            ) from None
+        if restricted:
+            raise v.BallotError("This server limits who can use `/election`, so only people who "
+                                "manage the server can create polls here.")
+    missing = access.missing_permissions(channel, channel.permissions_for(guild.me))
     if missing:
         labels = ", ".join(f"**{label}**" for label in missing)
         raise v.BallotError(f"DOVE needs these permissions in this channel: {labels}.")
@@ -4923,6 +4922,36 @@ async def post_poll(client: discord.Client, member: discord.Member, channel, **p
     )
     await _record_message(client, e, await _send_new_poll(channel, e))
     return e
+
+
+async def create_from_website(
+    client: discord.Client, guild_id: int, user_id: int, channel_id: int, **poll
+) -> Election:
+    """Create a poll for someone signed in to the website. The same errors as `post_poll`."""
+    async def create() -> Election:
+        guild = client.get_guild(guild_id)
+        try:
+            if guild is None or guild.unavailable:
+                raise TimeoutError("server unavailable")
+            async with asyncio.timeout(10):
+                member = await guild.fetch_member(user_id)  # the cache can have old roles
+        except discord.NotFound:
+            raise v.BallotError("You can't create polls in this channel.") from None
+        except DISCORD_ERRORS as exc:
+            log.warning("Couldn't check who creates a poll on the website: %s", exc)
+            raise v.BallotError(
+                "Discord couldn't check your permissions. Please try again."
+            ) from None
+        channel = guild.get_channel_or_thread(channel_id)
+        if channel is None:
+            raise v.BallotError("This channel is no longer available. Choose another one.")
+        return await post_poll(client, member, channel, **poll)
+
+    # Goes on if the visitor leaves, and the bot waits for it before it stops.
+    task = asyncio.create_task(create())
+    _closing_tasks.add(task)
+    task.add_done_callback(_closing_tasks.discard)
+    return await asyncio.shield(task)
 
 
 @_for_everyone
@@ -4954,7 +4983,7 @@ async def _send_new_poll(channel, e: Election) -> int:
                     await asyncio.sleep(1)
                     continue
             if maybe_posted:
-                raise MaybePosted(e) from exc
+                raise new_poll.MaybePosted(e) from exc
             await _delete_elections(e)  # without a message, nobody could vote in it
             raise
 

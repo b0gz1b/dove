@@ -1,0 +1,88 @@
+{% set page = "check" %}
+{% extends "new_form.html" %}
+{% import "new_words.html" as words with context %}
+{% import "how.html" as methods with context %}
+{% block heading %}{{ t("Check, then post") }}{% endblock %}
+
+{% macro row(name, step) %}
+<div>
+<dt>{{ name }}</dt>
+<dd>{{ caller() }}</dd>
+<dd><a class="more" href="{{ address }}/{{ step }}" aria-label="{{ t("Change: {name}", name=name) }}">{{ t("Change") }}</a></dd>
+</div>
+{% endmacro %}
+
+{% block page %}
+{% set place = words.channel(channel) | trim %}
+{% if failure is not none %}
+<div class="panel warning" role="alert">
+<p><strong>{{ t("The poll wasn't posted.") }}</strong></p>
+<p>{{ failure or t("Discord didn't accept it. Please try again in a minute.") }}</p>
+</div>
+{% endif %}
+{% if changed is defined %}
+<div class="panel warning" role="alert">
+<p><strong>{{ t("This poll was changed in another tab. Check it again before posting it.") }}</strong></p>
+</div>
+{% endif %}
+<dl class="summary">
+{% call row(t("Title"), "about") %}{{ poll.title }}{% endcall %}
+{% call row(t("Options"), "about") %}
+<ol class="options">
+{% for option in options %}
+<li>{{ option }}</li>
+{% endfor %}
+</ol>
+{% endcall %}
+{% call row(t("How people vote"), "voting") %}
+{% if method.ballot == "single" %}
+{{ t("Pick one option") }}
+{% elif method.ballot == "veto" %}
+{{ t("Vote against one option") }}
+{% elif method.ballot == "approval" %}
+{{ t("Tick several options") }}
+{% elif method.ballot == "ranking" %}
+{{ t("Rank the options") }}
+{% elif rules.grade_words is defined %}
+{{ t("Grade every option with a word") }}
+{% else %}
+{{ t("Grade every option from 0 to {max}", max=rules.max_grade) }}
+{% endif %}
+{% endcall %}
+{% call row(t("How ballots are counted"), "method") %}
+{{ method.label_fr if language == "fr" else method.label }}
+<span class="muted">{{ methods.how(e, rules.k, rules.points) }}</span>
+{% endcall %}
+{% if method.key == "phragmen" %}
+{% call row(t("Winners"), "numbers") %}{{ rules.k }}{% endcall %}
+{% endif %}
+{% call row(t("Channel"), "place") %}{{ place }}{% endcall %}
+{% call row(t("Closes"), "place") %}{{ closes or t("When you close it") }}{% endcall %}
+{% if poll.reminder_minutes %}
+{% call row(t("Reminder"), "place") %}{{ words.before(poll.reminder_minutes) }}{% endcall %}
+{% endif %}
+{% call row(t("Who can vote"), "place") %}
+{% if role %}
+{{ t("Members with the role {role}", role=role) }}
+{% if poll.mention_role %}<span class="muted">{{ t("DOVE will mention them.") }}</span>{% endif %}
+{% else %}
+{{ t("Everyone in the channel") }}
+{% endif %}
+{% endcall %}
+{% if quorum %}
+{% call row(t("Quorum"), "place") %}{{ tn(quorum, "{count} ballot", "{count} ballots") }}{% endcall %}
+{% endif %}
+{% if poll.blank_ballots %}
+{% call row(t("Blank ballots"), "place") %}{{ t("Allowed") }}{% endcall %}
+{% endif %}
+{% call row(t("Ballots with names"), "place") %}
+{{ t("They can be published once the poll is closed") if poll.public_ballots else t("Never published") }}
+{% endcall %}
+</dl>
+<p>{{ t("Voting opens as soon as you post it. Everyone in {channel} will see it.", channel=place) }}</p>
+<form class="answers" method="post" action="{{ address }}/check">
+{{ token() }}
+<input type="hidden" name="revision" value="{{ draft.revision }}">
+<button class="button">{{ t("Post the poll") }}</button>
+</form>
+{% endblock %}

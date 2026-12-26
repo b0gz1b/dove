@@ -1,0 +1,21 @@
+{% set page = "voting" %}
+{% extends "new_form.html" %}
+{% block heading %}{{ t("How should people vote?") }}{% endblock %}
+{% block page %}
+<p>{{ t("DOVE suggests a way of counting from these two answers.") }}</p>
+<form class="answers" method="post" action="{{ address }}/voting">
+{{ token() }}
+{% for name, text, text_fr, choices in questions %}
+<fieldset{{ about(name) }}>
+<legend>{{ text_fr if language == "fr" else text }}</legend>
+{{ problem(name) }}
+{% for value, choice, choice_fr in choices %}
+<label class="choice"><input type="radio" name="{{ name }}" value="{{ value }}" required{% if loop.first %} id="{{ name }}"{% endif %}{% if typed[name] == value %} checked{% endif %}>
+{{ choice_fr if language == "fr" else choice }}</label>
+{% endfor %}
+</fieldset>
+{% endfor %}
+<button class="button">{{ t("Continue") }}</button>
+<a class="more" href="{{ address }}/about">{{ t("Back") }}</a>
+</form>
+{% endblock %}

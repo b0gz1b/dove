@@ -1,0 +1,26 @@
+{# What became of a new poll #}
+{% extends "base.html" %}
+{% import "new_words.html" as words with context %}
+{% block title %}{{ t("New poll") }} · {{ server.name }} · DOVE{% endblock %}
+{% block content %}
+{% include "path.html" %}
+{% set place = words.channel(channel) | trim if channel else "" %}
+{% if state == "sending" %}
+<h1>{{ t("Your poll is being posted") }}</h1>
+<p role="status">{{ t("Discord is slow to answer. Your poll will be posted only once, even if you leave this page.") }}</p>
+<p><a class="button" href="">{{ t("See if it is posted") }}</a></p>
+{% elif state == "unsure" %}
+<h1>{{ t("Your poll may not be posted") }}</h1>
+<p role="alert">{{ t("Discord didn't confirm it. Look in {channel} before you create it again, so that it isn't there twice.", channel=place) if place else t("Discord didn't confirm it. Look in its channel before you create it again, so that it isn't there twice.") }}</p>
+<p><a class="button" href="https://discord.com/channels/{{ e.guild_id }}/{{ e.channel_id }}">{{ t("Open in Discord") }}</a></p>
+<p><a class="more" href="/servers/{{ server.id }}/new">{{ t("Create another poll") }}</a></p>
+{% else %}
+<h1>{{ t("Your poll is posted in {channel}", channel=place) if place else t("Your poll is posted") }}</h1>
+<p>{% if closes %}{{ t("Voting is open. It closes: {when}", when=closes) }}{% else %}{{ t("Voting is open until you close the poll, with the menu of its message in Discord.") }}{% endif %}</p>
+<p><a class="button" href="https://discord.com/channels/{{ e.guild_id }}/{{ e.channel_id }}{% if e.message_id %}/{{ e.message_id }}{% endif %}">{{ t("Open in Discord") }}</a></p>
+<p class="links">
+<a class="more" href="/servers/{{ server.id }}/polls/{{ e.id }}">{{ t("See the poll here") }}</a>
+<a class="more" href="/servers/{{ server.id }}/new">{{ t("Create another poll") }}</a>
+</p>
+{% endif %}
+{% endblock %}

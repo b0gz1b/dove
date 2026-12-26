@@ -14,10 +14,11 @@ import re
 import secrets
 import time
 import traceback
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -30,7 +31,9 @@ import counting
 import dashboard
 import dates
 import i18n
+import new_poll
 import poll_page
+import services
 import sign_in
 import voting as v
 from store import FINISHED
@@ -48,6 +51,7 @@ LANGUAGES = {"en": "English", "fr": "Français"}
 STOP_TIMEOUT = 2
 # Seconds to accept DOVE on Discord's page.
 SIGN_IN_TIMEOUT = 600
+MAX_FORM_SIZE = 64 * 1024  # bytes: 25 long options in any alphabet, once encoded
 
 HEADERS = {
     "Content-Security-Policy": (
@@ -90,6 +94,10 @@ class BotFacts:
     server_ids: Callable[[], Collection[int] | None] = lambda: None
     server: Callable[[int], discord.Guild | None] = lambda number: None
     store: Callable[[], Store | None] = lambda: None
+    # Whether a server's Integrations settings limit who can create a poll. Can raise Discord errors.
+    restricted: Callable[[discord.Guild], Awaitable[bool]] | None = None
+    # Creates a poll and posts it, from the server, the person, the channel and the settings.
+    create_poll: Callable[..., Awaitable[Election]] | None = None
 
 
 def read_settings(environ: Mapping[str, str]) -> Settings | None:
@@ -303,6 +311,7 @@ async def server_polls(request: web.Request) -> web.Response:
         request, "server.html", here=address.with_query(query | ({"before": before} if before else {})),
         server=visit.guild, polls=polls, shown=shown, text=text, before=before,
         only_server=len(session.account.server_ids) == 1, address=str(address),
+        can_create=bool(access.channels_for_polls(visit.guild, visit.member)),
         older=str(address.with_query(query | {"before": polls.finished.older}))
         if polls.finished and polls.finished.older else "",
     )
@@ -492,6 +501,189 @@ def form(handler):
     return checked
 
 
+# ---- creating a poll --------------------------------------------------------
+async def _new_poll_place(request: web.Request) -> new_poll.Place | web.Response:
+    """Return where someone can create polls, or the page to show instead."""
+    server = _number(request.match_info["server"])
+    if server is None:
+        raise web.HTTPNotFound
+    visit = await _start_visit(request, server)
+    if isinstance(visit, web.Response):
+        return visit
+    guild, member = visit.guild, visit.member
+    # Everything is checked again before posting.
+    restricted = False
+    if not member.guild_permissions.manage_guild:
+        try:
+            restricted = await request.app[_ANSWERS].ask(
+                ("commands", guild.id), lambda: request.app[_FACTS].restricted(guild)
+            )
+        except access.DISCORD_ERRORS as error:
+            log.warning("Couldn't check a server's settings for the website: %s", type(error).__name__)
+            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "permissions")
+    channels = access.channels_for_polls(guild, member)
+    if restricted or not channels:
+        return render(
+            request, "new_refused.html", status=HTTPStatus.FORBIDDEN, here=URL(request.path),
+            server=guild, only_server=_only_server(request), restricted=restricted,
+        )
+    return new_poll.Place(guild, member, channels)
+
+
+def _only_server(request: web.Request) -> bool:
+    return len(session_of(request).account.server_ids) == 1
+
+
+def _new_poll_address(place: new_poll.Place, draft: new_poll.Draft, step: str) -> str:
+    return f"/servers/{place.guild.id}/new/{draft.key}/{step}"
+
+
+def _show_step(
+    request: web.Request, place: new_poll.Place, draft: new_poll.Draft, step: str,
+    typed: Mapping[str, str] | None = None, errors: new_poll.Errors | None = None, **values,
+) -> web.Response:
+    """Show a page of a new poll, with what was typed on it and what is wrong with it."""
+    language = language_of(request)
+    if errors is None:
+        errors = new_poll.problems(draft, step, place) if step in draft.answers else {}
+    if typed is None:
+        typed = draft.answers.get(step) or dict.fromkeys(new_poll.FIELDS.get(step, ()), "")
+    values |= {
+        "about": lambda: {"max_title": services.MAX_TITLE},
+        "voting": lambda: {"questions": new_poll.QUESTIONS},
+        "method": lambda: {"suggestions": new_poll.suggestions(draft), "rules": v.RULES},
+        "numbers": lambda: {"method": new_poll.method_of(draft)[0],
+                            "count": len(new_poll.option_names(draft))},
+        "place": lambda: {
+            "place": place, "roles": new_poll.roles(place.guild), "zones": new_poll.zones(),
+            "zone": typed["zone"] or new_poll.usual_zone(session_of(request), language),
+            "reminders": new_poll.REMINDERS,
+            # Show the other settings at once if one is chosen or wrong.
+            "others": any(typed[name] or name in errors for name in new_poll.OTHER_SETTINGS),
+        },
+        "check": lambda: _summary(draft, place, language),
+    }[step]()
+    return render(
+        request, f"new_{step}.html", status=HTTPStatus.UNPROCESSABLE_ENTITY if errors else 200,
+        here=URL(request.path), server=place.guild, only_server=_only_server(request),
+        address=f"/servers/{place.guild.id}/new" + (f"/{draft.key}" if draft.answers else ""),
+        typed=typed, errors={name: _refusal(error, language) for name, error in errors.items()},
+        draft=draft, **values,
+    )
+
+
+def _refusal(error: Exception, language: str) -> str:
+    return new_poll.plain(i18n.ballot_error(error, language))
+
+
+def _summary(draft: new_poll.Draft, place: new_poll.Place, language: str) -> dict:
+    """Return what the last page shows of a poll."""
+    settings, typed = new_poll.settings(draft), draft.answers["place"]
+    spec, role = v.RULES[settings["rule_key"]], new_poll.role_of(typed, place)
+    rules = services.build_rule_options(
+        spec, len(new_poll.option_names(draft)), settings["k"], settings["points"], settings["max_grade"]
+    )
+    return {
+        "poll": settings, "method": spec, "rules": rules, "options": new_poll.option_names(draft),
+        "channel": new_poll.channel_of(typed, place), "role": role.name if role else "",
+        "quorum": services.parse_quorum(settings["quorum"]),
+        "closes": dates.label(settings["closes_at"], dates.find_zone(typed["zone"]), language)
+        if settings["closes_at"] else "",
+        "e": SimpleNamespace(rule_key=spec.key, rules_version=v.CURRENT_RULES),  # for how.html
+        "failure": None if draft.failure is None else _refusal(draft.failure, language)
+        if isinstance(draft.failure, v.BallotError) else "",
+    }
+
+
+async def start_new_poll(request: web.Request) -> web.Response:
+    """Show the first page of a new poll. Nothing is kept until it is filled in."""
+    place = await _new_poll_place(request)
+    if isinstance(place, web.Response):
+        return place
+    return _show_step(request, place, new_poll.Draft(place.guild.id), "about")
+
+
+@form
+async def add_new_poll(request: web.Request) -> web.Response:
+    """Read the first page of a new poll."""
+    place = await _new_poll_place(request)
+    if isinstance(place, web.Response):
+        return place
+    draft, typed = new_poll.Draft(place.guild.id), new_poll.read("about", await request.post())
+    errors = new_poll.save(draft, "about", typed, place)
+    if errors:
+        return _show_step(request, place, draft, "about", typed, errors)
+    new_poll.keep(session_of(request), draft)
+    return _redirect(_new_poll_address(place, draft, new_poll.next_step(draft, place)))
+
+
+async def _find_draft(
+    request: web.Request,
+) -> tuple[new_poll.Place, new_poll.Draft, str] | web.Response:
+    """Return the poll being written and the page of an address, or the page to show instead."""
+    step = request.match_info["step"]
+    if step not in (*new_poll.STEPS, "check", "posted"):
+        raise web.HTTPNotFound
+    place = await _new_poll_place(request)
+    if isinstance(place, web.Response):
+        return place
+    draft = session_of(request).drafts.get(request.match_info["draft"])
+    if draft is None or draft.guild_id != place.guild.id:  # the bot restarted, or it is too old
+        return _redirect(f"/servers/{place.guild.id}/new")
+    if draft.posting:
+        return (place, draft, step) if step == "posted" else _redirect(
+            _new_poll_address(place, draft, "posted"))
+    upcoming = new_poll.next_step(draft, place)
+    pages = (*new_poll.STEPS, "check")
+    if step == "posted" or pages.index(step) > pages.index(upcoming) or (
+        step == "numbers" and not new_poll.needs_numbers(draft)
+    ):
+        return _redirect(_new_poll_address(place, draft, upcoming))
+    return place, draft, step
+
+
+async def show_new_poll(request: web.Request) -> web.Response:
+    """Show a page of a poll being written, or what became of it."""
+    found = await _find_draft(request)
+    if isinstance(found, web.Response):
+        return found
+    place, draft, step = found
+    if step != "posted":
+        return _show_step(request, place, draft, step)
+    state, e = new_poll.outcome(draft)
+    if state == "failed":
+        return _redirect(_new_poll_address(place, draft, "check"))
+    return render(
+        request, "new_posted.html", here=URL(request.path), server=place.guild,
+        only_server=_only_server(request), state=state, e=e,
+        channel=place.guild.get_channel_or_thread(int(draft.answers["place"]["channel"])),
+        closes=dates.label(e.closes_at, dates.find_zone(draft.answers["place"]["zone"]),
+                           language_of(request)) if e and e.closes_at else "",
+    )
+
+
+@form
+async def save_new_poll(request: web.Request) -> web.Response:
+    """Read a page of a poll being written, or post the poll from the last one."""
+    found = await _find_draft(request)
+    if isinstance(found, web.Response):
+        return found
+    place, draft, step = found
+    if step == "posted":
+        return _redirect(request.path)
+    answers = await request.post()
+    if step != "check":
+        typed = new_poll.read(step, answers)
+        errors = new_poll.save(draft, step, typed, place)
+        if errors:
+            return _show_step(request, place, draft, step, typed, errors)
+        return _redirect(_new_poll_address(place, draft, new_poll.next_step(draft, place)))
+    if answers.get("revision") != str(draft.revision):  # changed in another tab
+        return _show_step(request, place, draft, step, changed=True)
+    await new_poll.post(draft, request.app[_FACTS].create_poll, place.member.id)
+    return _redirect(_new_poll_address(place, draft, "posted"))
+
+
 @form
 async def sign_out(request: web.Request) -> web.Response:
     response = _redirect(f"/?lang={language_of(request)}")
@@ -538,7 +730,7 @@ async def _add_headers(request: web.Request, response: web.StreamResponse) -> No
 def make_app(
     settings: Settings = Settings("http://localhost:8080"), facts: BotFacts = BotFacts()
 ) -> web.Application:
-    app = web.Application(middlewares=[_show_errors])
+    app = web.Application(middlewares=[_show_errors], client_max_size=MAX_FORM_SIZE)
     app[_SETTINGS] = settings
     app[_FACTS] = facts
     app[_SESSIONS] = sign_in.Sessions()
@@ -549,6 +741,10 @@ def make_app(
     app.on_response_prepare.append(_add_headers)
     app.router.add_get("/", home)
     app.router.add_get("/servers/{server}", server_polls)
+    app.router.add_get("/servers/{server}/new", start_new_poll)
+    app.router.add_post("/servers/{server}/new", add_new_poll)
+    app.router.add_get("/servers/{server}/new/{draft}/{step}", show_new_poll)
+    app.router.add_post("/servers/{server}/new/{draft}/{step}", save_new_poll)
     app.router.add_get("/servers/{server}/polls/{poll}", poll)
     app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
     app.router.add_get("/style.css", style)

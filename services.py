@@ -93,7 +93,7 @@ def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None
         raise v.BallotError("The reminder must come after voting opens and before it closes.")
 
 
-def _parse_title(title: str) -> str:
+def parse_title(title: str) -> str:
     title = " ".join(title.splitlines())  # a line break could pass for a message from DOVE
     if not title.strip() or len(title) > MAX_TITLE:
         raise v.BallotError("The title must have from 1 to 150 characters.")
@@ -214,13 +214,19 @@ async def create_election(
     option_descriptions: dict[str, str] | None = None,
     time_zone: str | None = None,
     typed_in: str | None = None,
+    closes_at: float | None = None,
 ) -> Election:
+    """Create a poll. If it opens at once, `closes_at` can replace `duration_minutes`."""
+    if closes_at is not None:
+        if open_submissions or manual_start or start_at is not None:
+            raise ValueError("closes_at is for a poll that opens at once")
+        duration_minutes = (closes_at - time.time()) / 60
     scheduled_start = check_settings(
         rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
         max_grade=max_grade, duration_minutes=duration_minutes, start_at=start_at,
         manual_start=manual_start, reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
-    title = _parse_title(title)
+    title = parse_title(title)
     if max_suggestions is not None and not 1 <= max_suggestions <= MAX_SUGGESTIONS:
         raise v.BallotError("A member can have from 1 to 100 suggestions waiting for approval.")
     quorum = parse_quorum(quorum)
@@ -264,6 +270,8 @@ async def create_election(
         options = build_rule_options(spec, len(names), k, points, max_grade)
         if manual_start or scheduled_start is not None:
             options["duration_minutes"] = duration_minutes
+        elif closes_at is not None:
+            options["planned_duration"] = round(duration_minutes)  # for copies of the poll
 
     opens_now = not (open_submissions or manual_start or scheduled_start is not None)
     descriptions = {v.name_key(name): text for name, text in (option_descriptions or {}).items()}
@@ -292,7 +300,7 @@ async def create_election(
             if manual_start
             else "open"
         ),
-        closes_at=(
+        closes_at=closes_at if closes_at is not None else (
             time.time() + duration_minutes * 60
             if duration_minutes and not open_submissions
             and scheduled_start is None and not manual_start
@@ -693,7 +701,7 @@ def edit_election(
             "with `/election start`."
         )
     if title is not None:
-        title = _parse_title(title)
+        title = parse_title(title)
     _check_minutes(duration_minutes or None, reminder_minutes or None)
     starts_at = _parse_start_at(start_at)
     reminder = election.reminder_minutes if reminder_minutes is None else reminder_minutes or None

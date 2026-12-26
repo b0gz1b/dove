@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -12,9 +13,11 @@ import pytest
 import access
 import bot
 import i18n
+import new_poll
 import voting as v
 from store import Store
 
+REAL_SLEEP = asyncio.sleep
 GUILD, CHANNEL, BOT, MEMBER, ROLE = 1, 10, 50, 99, 5
 P = discord.Permissions
 MAY_CREATE = P(view_channel=True, send_messages=True, send_messages_in_threads=True,
@@ -49,24 +52,25 @@ def _person(guild, number, *roles, timeout=False):
     })
 
 
-def _server(everyone=MAY_RUN, *, role=P.none(), mentionable=False):
-    """A server where the bot, like everyone, has the permissions `everyone`."""
-    state = MagicMock(self_id=BOT, shard_count=None)
-    state.user.id = BOT
-    state.store_user = lambda data: discord.User(state=state, data=data)
-    guild = discord.Guild(state=state, data={"id": GUILD, "name": "Server", "owner_id": 7, "roles": [
-        _role(GUILD, everyone), _role(ROLE, role, mentionable=mentionable),
-    ]})
-    guild._add_member(_person(guild, BOT))
-    return guild
-
-
 # Without slots, so that the tests can replace their requests to Discord.
+Guild = type("Guild", (discord.Guild,), {})
 Text = type("Text", (discord.TextChannel,), {})
 Voice = type("Voice", (discord.VoiceChannel,), {})
 Forum = type("Forum", (discord.ForumChannel,), {})
 Category = type("Category", (discord.CategoryChannel,), {})
 Thread = type("Thread", (discord.Thread,), {})
+
+
+def _server(everyone=MAY_RUN, *, role=P.none(), mentionable=False):
+    """A server where the bot, like everyone, has the permissions `everyone`."""
+    state = MagicMock(self_id=BOT, shard_count=None)
+    state.user.id = BOT
+    state.store_user = lambda data: discord.User(state=state, data=data)
+    guild = Guild(state=state, data={"id": GUILD, "name": "Server", "owner_id": 7, "roles": [
+        _role(GUILD, everyone), _role(ROLE, role, mentionable=mentionable),
+    ]})
+    guild._add_member(_person(guild, BOT))
+    return guild
 
 
 def _channel(guild, kind=Text, *, denied=P.none(), to=MEMBER):
@@ -103,9 +107,19 @@ def _allowed(member, channel):
     return asyncio.run(access.can_create_without_command(member, channel))
 
 
-def _post(channel, member=None, **poll):
-    client = MagicMock()
+def _client(channel, rules=()):
+    """`rules`: the server's Integrations settings, or the error that Discord gives."""
+    client = MagicMock(application_id=BOT)
     client.get_channel.return_value = channel
+    client.get_guild.return_value = channel.guild
+    client.http.get_guild_application_command_permissions = AsyncMock(
+        side_effect=[rules] if isinstance(rules, Exception) else lambda *_: list(rules)
+    )
+    return client
+
+
+def _post(channel, member=None, rules=(), **poll):
+    client = _client(channel, rules)
     member = member or _person(channel.guild, MEMBER)
     poll = {"title": "Drinks", "rule_key": "approval", "option_lines": "Tea\nCoffee"} | poll
     return asyncio.run(bot.post_poll(client, member, channel, **poll))
@@ -177,6 +191,24 @@ def test_a_thread_whose_parent_is_unknown_is_not_open_to_all():
     assert _allowed(_person(guild, MEMBER), _thread(guild, parent=False)) is None
 
 
+def test_the_channels_to_choose_from():
+    guild = _server()
+    member, thread = _person(guild, MEMBER), _thread(guild)  # in a forum, which can't have a poll
+    guild._add_thread(thread)
+    assert access.channels_for_polls(guild, member) == [thread]
+    guild._remove_thread(thread)
+    guild._add_thread(_thread(guild, private=True))
+    assert access.channels_for_polls(guild, member) == []
+
+    channel = _channel(guild)
+    assert access.channels_for_polls(guild, member) == [channel]
+    assert access.channels_for_polls(guild, _person(guild, MEMBER, timeout=True)) == []
+    assert access.channels_for_polls(guild, member) == [channel]
+    for denied, to in [(P(send_messages=True), MEMBER), (P(embed_links=True), BOT)]:
+        _channel(guild, denied=denied, to=to)
+        assert access.channels_for_polls(guild, member) == []
+
+
 # Posting it
 
 
@@ -215,6 +247,98 @@ def test_the_message_is_the_one_of_the_command(store):
         "footer": {"text": web["embed"].footer.text}  # the number of the poll
     }
     assert len(web["view"].children) == len(command["view"].children)
+
+
+def _rule(number, allowed, about=GUILD, kind=1):
+    return {"id": str(number), "permissions": [{"id": str(about), "type": kind, "permission": allowed}]}
+
+
+ELECTION = 77
+
+
+@pytest.mark.parametrize(("rules", "limited"), [
+    ([], False),
+    ([_rule(ELECTION, True)], False),  # nobody is kept out
+    ([_rule(ELECTION, False)], True),
+    ([_rule(BOT, False)], True),  # all of DOVE's commands
+    ([_rule(ELECTION, False, about=CHANNEL, kind=3)], True),
+    ([_rule(78, False)], False),  # another command
+])
+def test_the_limits_of_a_server_on_the_command_apply(store, monkeypatch, rules, limited):
+    monkeypatch.setitem(bot._command_ids, "election", ELECTION)
+    channel = _channel(_server())
+    if limited:
+        _refused(channel, "limits who can use `/election`", rules=rules)
+    else:
+        assert _post(channel, rules=rules).message_id == 500
+
+
+def test_the_limits_do_not_apply_to_those_who_manage_the_server(store):
+    guild = _server(role=P(manage_guild=True))
+
+    _post(_channel(guild), _person(guild, MEMBER, ROLE), rules=[_rule(BOT, False)])
+
+
+def test_nothing_is_posted_when_discord_does_not_give_the_limits(store):
+    _refused(_channel(_server()), "couldn't check your permissions",
+             rules=_error(discord.DiscordServerError, 503))
+
+
+def test_a_closing_time_is_kept_as_chosen(store):
+    closes_at = int(time.time()) + 7200
+    e = _post(_channel(_server()), closes_at=closes_at, reminder_minutes=60)
+
+    assert (e.closes_at, e.options["planned_duration"]) == (closes_at, 120)
+
+    with pytest.raises(v.BallotError, match="must last"):
+        _post(_channel(_server()), closes_at=time.time() - 5)
+
+
+def _from_website(client, channel_id=CHANNEL, **poll):
+    poll = {"title": "Drinks", "rule_key": "approval", "option_lines": "Tea\nCoffee"} | poll
+    return bot.create_from_website(client, GUILD, MEMBER, channel_id, **poll)
+
+
+def test_the_website_asks_for_current_roles(store):
+    channel = _channel(_server())
+    guild = channel.guild
+    guild._add_member(_person(guild, MEMBER))
+    guild.fetch_member = AsyncMock(return_value=_person(guild, MEMBER, timeout=True))
+    with pytest.raises(v.BallotError, match="can't create polls"):
+        asyncio.run(_from_website(_client(channel)))
+
+    guild.fetch_member = AsyncMock(return_value=_person(guild, MEMBER))
+    assert asyncio.run(_from_website(_client(channel))).creator_id == MEMBER
+    with pytest.raises(v.BallotError, match="no longer available"):
+        asyncio.run(_from_website(_client(channel), 404))
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    (_error(discord.NotFound, 404), "can't create polls"),
+    (OSError(), "couldn't check your permissions"),
+])
+def test_the_website_refuses_someone_unknown(store, failure, reason):
+    channel = _channel(_server())
+    channel.guild.fetch_member = AsyncMock(side_effect=failure)
+
+    with pytest.raises(v.BallotError, match=reason):
+        asyncio.run(_from_website(_client(channel)))
+    assert store.elections == {}
+
+
+def test_a_visitor_who_leaves_does_not_stop_the_poll(store):
+    channel = _channel(_server())
+    channel.guild.fetch_member = AsyncMock(return_value=_person(channel.guild, MEMBER))
+
+    async def scenario():
+        visit = asyncio.create_task(_from_website(_client(channel)))
+        while not bot._closing_tasks:
+            await REAL_SLEEP(0)
+        visit.cancel()
+        await asyncio.gather(*bot._closing_tasks)
+
+    asyncio.run(scenario())
+    assert [e.message_id for e in store.elections.values()] == [500]
 
 
 def _refused(channel, reason, member=None, **poll):
@@ -299,7 +423,7 @@ def test_a_poll_that_may_have_been_posted_is_kept(store, failures):
     channel = _channel(_server())
     channel.send.side_effect = failures
 
-    with pytest.raises(bot.MaybePosted) as raised:
+    with pytest.raises(new_poll.MaybePosted) as raised:
         _post(channel)
 
     assert store.get(raised.value.election.id) is raised.value.election

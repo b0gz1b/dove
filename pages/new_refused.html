@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ t("New poll") }} · {{ server.name }} · DOVE{% endblock %}
+{% block content %}
+{% include "path.html" %}
+<h1>{{ t("You can't create polls here") }}</h1>
+{% if restricted %}
+<p>{{ t("This server limits who can use DOVE's commands, so only people who manage the server can create polls on this website. You may still be able to use /election create in Discord.") }}</p>
+{% else %}
+<p>{{ t("There is no channel in {server} where both you and DOVE can write. Ask someone who manages the server.", server=server.name) }}</p>
+{% endif %}
+<p><a class="more" href="/servers/{{ server.id }}">{{ t("See the server's polls") }}</a></p>
+{% endblock %}

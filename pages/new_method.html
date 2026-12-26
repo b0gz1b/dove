@@ -1,0 +1,47 @@
+{% set page = "method" %}
+{% extends "new_form.html" %}
+{% block heading %}{{ t("How should the ballots be counted?") }}{% endblock %}
+
+{% macro card(advice, title, value) %}
+{% set method = rules[advice.rule_key] %}
+{% set name = method.label_fr if language == "fr" else method.label %}
+<section class="panel">
+<h2><span>{{ title }}</span> {{ name }}</h2>
+{% if advice.max_grade %}<p>{{ t("Grades go from 0 to {max}.", max=advice.max_grade) }}</p>{% endif %}
+<p>{{ advice.reason_fr if language == "fr" else advice.reason }}</p>
+<p><strong>{{ t("Drawback:") }}</strong> {{ advice.drawback_fr if language == "fr" else advice.drawback }}</p>
+<button class="button{% if value == "second" %} second{% endif %}" name="use" value="{{ value }}">{{ t("Use {method}", method=name) }}</button>
+</section>
+{% endmacro %}
+
+{% block page %}
+<form class="answers" method="post" action="{{ address }}/method">
+{{ token() }}
+{{ card(suggestions[0], t("Suggested"), "first") }}
+{{ card(suggestions[1], t("Another choice"), "second") }}
+<details{% if errors or typed.use == "list" %} open{% endif %}>
+<summary>{{ t("All {count} methods", count=rules | length) }}</summary>
+<div class="field">
+<label for="rule">{{ t("Voting method") }}</label>
+{{ problem("rule") }}
+<select id="rule" name="rule"{{ about("rule") }}>
+{% for kind, group in (
+  ("single", t("Pick one option")),
+  ("veto", t("Vote against one option")),
+  ("approval", t("Tick several options")),
+  ("grades", t("Grade every option")),
+  ("ranking", t("Rank the options")),
+) %}
+<optgroup label="{{ group }}">
+{% for method in rules.values() if method.ballot == kind %}
+<option value="{{ method.key }}"{% if typed.rule == method.key %} selected{% endif %}>{{ method.label_fr if language == "fr" else method.label }}</option>
+{% endfor %}
+</optgroup>
+{% endfor %}
+</select>
+</div>
+<button class="button second" name="use" value="list">{{ t("Use this method") }}</button>
+</details>
+<a class="more" href="{{ address }}/voting">{{ t("Change my answers") }}</a>
+</form>
+{% endblock %}

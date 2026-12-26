@@ -1,0 +1,88 @@
+{% set page = "place" %}
+{% extends "new_form.html" %}
+{% import "new_words.html" as words with context %}
+{% block heading %}{{ t("Where, and until when?") }}{% endblock %}
+{% block page %}
+<form class="answers" method="post" action="{{ address }}/place">
+{{ token() }}
+<div class="field">
+<label for="channel">{{ t("Channel") }}</label>
+{{ hint("channel", t("Only channels where you and DOVE can write.")) }}
+{{ problem("channel") }}
+<select id="channel" name="channel" required{{ about("channel", True) }}>
+<option value="">{{ t("Choose a channel") }}</option>
+{% for channel in place.channels %}
+<option value="{{ channel.id }}"{% if typed.channel == channel.id | string %} selected{% endif %}>{{ words.channel(channel) }}</option>
+{% endfor %}
+</select>
+</div>
+<fieldset{{ about("date", True) }}>
+<legend>{{ t("Closing time") }}</legend>
+{{ hint("date", t("Leave the date and the time empty to close the poll yourself.")) }}
+{{ problem("date") }}
+<div class="pair">
+<div class="field">
+<label for="date">{{ t("Date") }}</label>
+<input id="date" name="date" type="date" value="{{ typed.date }}">
+</div>
+<div class="field">
+<label for="time">{{ t("Time") }}</label>
+<input id="time" name="time" type="time" value="{{ typed.time }}">
+</div>
+</div>
+<div class="field">
+<label for="zone">{{ t("Time zone") }}</label>
+{{ problem("zone") }}
+<select id="zone" name="zone"{{ about("zone") }}>
+<option value="">{{ t("Choose a time zone") }}</option>
+{% for region, names in zones.items() %}
+<optgroup label="{{ region }}">
+{% for name in names %}
+<option{% if name == zone %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</optgroup>
+{% endfor %}
+</select>
+</div>
+</fieldset>
+<details{% if others %} open{% endif %}>
+<summary>{{ t("Other settings") }}</summary>
+<div class="field">
+<label for="reminder">{{ t("Reminder") }}</label>
+{{ hint("reminder", t("DOVE posts it in the channel before voting closes.")) }}
+{{ problem("reminder") }}
+<select id="reminder" name="reminder"{{ about("reminder", True) }}>
+<option value="">{{ t("No reminder") }}</option>
+{% for minutes in reminders %}
+<option value="{{ minutes }}"{% if typed.reminder == minutes | string %} selected{% endif %}>{{ words.before(minutes) }}</option>
+{% endfor %}
+</select>
+</div>
+<div class="field">
+<label for="role">{{ t("Who can vote") }}</label>
+{{ problem("role") }}
+<select id="role" name="role"{{ about("role") }}>
+<option value="">{{ t("Everyone in the channel") }}</option>
+{% for role in roles %}
+<option value="{{ role.id }}"{% if typed.role == role.id | string %} selected{% endif %}>{{ role.name }}</option>
+{% endfor %}
+</select>
+</div>
+{{ problem("mention") }}
+<label class="choice"><input id="mention" name="mention" type="checkbox" value="yes"{% if typed.mention %} checked{% endif %}{{ about("mention") }}>
+{{ t("Mention this role when voting opens and with the reminder") }}</label>
+<div class="field">
+<label for="quorum">{{ t("Quorum") }}</label>
+{{ hint("quorum", t("How many ballots are needed for the result to count. Leave it empty if any number will do.")) }}
+{{ problem("quorum") }}
+<input id="quorum" name="quorum" inputmode="numeric" maxlength="7" autocomplete="off" value="{{ typed.quorum }}"{{ about("quorum", True) }}>
+</div>
+<label class="choice"><input id="blank" name="blank" type="checkbox" value="yes"{% if typed.blank %} checked{% endif %}>
+{{ t("Allow blank ballots, to take part without choosing") }}</label>
+<label class="choice"><input id="names" name="names" type="checkbox" value="yes"{% if typed.names %} checked{% endif %}>
+{{ t("Allow publishing the ballots with names once the poll is closed") }}</label>
+</details>
+<button class="button">{{ t("Continue") }}</button>
+<a class="more" href="{{ address }}/method">{{ t("Back") }}</a>
+</form>
+{% endblock %}

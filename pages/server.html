@@ -42,6 +42,9 @@
 <nav><a href="/">{{ t("Your servers") }}</a></nav>
 {% endif %}
 <h1>{{ server.name }}</h1>
+{% if can_create %}
+<p><a class="button" href="{{ address }}/new">{{ t("Create a poll") }}</a></p>
+{% endif %}
 {% if text or before or shown != "all" %}
 <p>
 {% if text %}{{ t("Polls with “{text}” in their title.", text=text) }} {% endif %}
