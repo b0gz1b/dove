@@ -21,6 +21,7 @@ from store import Election, OptionSubmission, Store
 
 # Ballots one person can cast in a test poll. They all count, and long counts slow the bot down.
 MAX_TEST_BALLOTS = 100
+MAX_QUORUM = 100_000
 
 
 def _parse_start_at(value: str | None) -> float | None:
@@ -75,6 +76,16 @@ def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None
                             "`duration_minutes`.")
     if reminder_minutes and reminder_minutes >= duration_minutes:
         raise v.BallotError("The reminder must come after voting opens and before it closes.")
+
+
+def parse_quorum(quorum: int | str | None) -> int | None:
+    """Read a number of ballots, as typed in a form. Empty: no quorum."""
+    text = re.sub(r"\s", "", str(quorum or ""))
+    if not text and quorum != 0:
+        return None
+    if not text.isdecimal() or len(text) > 6 or not 1 <= int(text) <= MAX_QUORUM:
+        raise v.BallotError("The quorum must be a whole number of ballots, from 1 to 100000.")
+    return int(text)
 
 
 def check_settings(
@@ -158,6 +169,7 @@ async def create_election(
     eligible_role_id: int | None = None,
     mention_role: bool = False,
     blank_ballots: bool = False,
+    quorum: int | str | None = None,
     reminder_minutes: int | None = None,
     option_descriptions: dict[str, str] | None = None,
     time_zone: str | None = None,
@@ -167,6 +179,7 @@ async def create_election(
         max_grade=max_grade, duration_minutes=duration_minutes, start_at=start_at,
         manual_start=manual_start, reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
+    quorum = parse_quorum(quorum)
     spec = v.RULES[rule_key]
     date_options = {}
     if max_grade is None:
@@ -247,6 +260,7 @@ async def create_election(
         eligible_role_id=eligible_role_id,
         mention_role=mention_role and eligible_role_id is not None,
         blank_ballots=blank_ballots,
+        quorum=quorum,
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
         date_options=date_options,
@@ -329,6 +343,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
         "eligible_role_id": election.eligible_role_id,
         "mention_role": election.mention_role,
         "blank_ballots": election.blank_ballots,
+        "quorum": election.quorum,
         "time_zone": election.date_options.get("zone"),
         "reminder_minutes": reminder,
         "option_descriptions": {

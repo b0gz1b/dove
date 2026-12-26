@@ -217,3 +217,51 @@ def test_a_poll_without_a_role_mentions_nobody(store):
         candidates="A, B", mention_role=True,
     ))
     assert not e.mention_role
+
+
+def test_discord_gets_a_number_of_choices(store):
+    (label,) = [c for c in _open_form(_caller()).to_dict()["components"] if c["type"] == 18]
+    assert label["component"]["max_values"] == len(label["component"]["options"]) == 2
+
+
+def test_a_failed_private_note_does_not_silence_the_opening(store):
+    interaction = _caller(app=False)
+    interaction.followup.send.side_effect = discord.HTTPException(
+        MagicMock(status=500, reason="Error"), "Unavailable"
+    )
+    with pytest.raises(discord.HTTPException):
+        _submit(_open_form(interaction), interaction)
+    interaction.sent.assert_awaited_once()
+
+
+@pytest.mark.parametrize("how", ["cancelled", "deleted"])
+def test_no_reminder_after_a_change_that_was_under_way(store, how):
+    e = _poll(store, mention_role=True)
+    e.closes_at, e.reminder_minutes = time.time() + 60, 5
+    interaction = _caller()
+
+    async def run():
+        async with bot._close_locks.setdefault(e.id, asyncio.Lock()):
+            loop = asyncio.create_task(bot.BallotBot.auto_close.coro(interaction.client))
+            await asyncio.sleep(0.05)
+            if how == "cancelled":
+                services.cancel_election(e)
+            else:
+                del store.elections[e.id]
+        await loop
+
+    asyncio.run(run())
+    interaction.sent.assert_not_awaited()
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.parametrize("reminded", [True, False])
+def test_a_second_reminder_needs_the_permission_to_mention(store, allowed, reminded):
+    e = _poll(store, mention_role=True)
+    e.closes_at, e.reminder_minutes = time.time() + 3600, 5
+    e.reminded_for = e.closes_at if reminded else None
+    interaction = _caller(member=allowed)
+    asyncio.run(bot.edit.callback(interaction, e.id, reminder_minutes=6))
+    assert e.mention_role is (allowed or not reminded)
+    text = interaction.followup.send.await_args.args[0]
+    assert ("won't mention the role" in text) is not e.mention_role

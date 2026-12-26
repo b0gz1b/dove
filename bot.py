@@ -267,6 +267,15 @@ def poll_embed(e: Election) -> discord.Embed:
         em.add_field(
             name=_t(e.guild_id, "Who can vote"), value=f"<@&{e.eligible_role_id}>", inline=True
         )
+    if e.quorum:
+        em.add_field(
+            name=_t(e.guild_id, "Quorum"),
+            value=_tn(
+                e.guild_id, e.quorum, "Needs {count} ballot to be valid",
+                "Needs {count} ballots to be valid", count=e.quorum,
+            ),
+            inline=True,
+        )
     footer = _t(
         e.guild_id, "Poll #{id} • Ballots: {count}", id=e.id, count=len(effective_ballots(e))
     )
@@ -559,13 +568,28 @@ def _lower_places_notice(e: Election, outcome: v.Outcome) -> list[str]:
     return [_t(e.guild_id, "Some places below the winner were settled by random draw.")]
 
 
+def _missed_quorum(e: Election) -> str:
+    """Return the lines that open the results if too few people voted, or an empty text."""
+    cast = len(effective_ballots(e))
+    if not e.quorum or cast >= e.quorum:
+        return ""
+    return _t(
+        e.guild_id,
+        "**Quorum not reached: {count} of {quorum}.** This result is only indicative.",
+        count=cast, quorum=e.quorum,
+    ) + "\n"
+
+
 def _ballot_total(e: Election) -> str:
     ballots = effective_ballots(e)
     blank = sum(v.is_blank(ballot) for _, ballot in ballots)
-    if not blank:
-        return str(len(ballots))
-    return _tn(e.guild_id, blank, "{count}, including {blank} blank",
-               "{count}, including {blank} blank ones", count=len(ballots), blank=blank)
+    total = str(len(ballots))
+    if blank:
+        total = _tn(e.guild_id, blank, "{count}, including {blank} blank",
+                    "{count}, including {blank} blank ones", count=len(ballots), blank=blank)
+    if e.quorum:
+        total += "\n" + _t(e.guild_id, "Quorum: {quorum}", quorum=e.quorum)
+    return total
 
 
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
@@ -574,12 +598,15 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         return discord.Embed(
             title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
-            description=_t(e.guild_id, "Every ballot is blank. Ballots: {count}.", count=voted)
-            if outcome.error == v.NO_BALLOTS and voted
-            else _t(e.guild_id, "Nobody voted.")
-            if outcome.error == v.NO_BALLOTS
-            else _t(e.guild_id, "The count failed: {error}", error=outcome.error),
+            description=_missed_quorum(e) + (
+                _t(e.guild_id, "Every ballot is blank. Ballots: {count}.", count=voted)
+                if outcome.error == v.NO_BALLOTS and voted
+                else _t(e.guild_id, "Nobody voted.")
+                if outcome.error == v.NO_BALLOTS
+                else _t(e.guild_id, "The count failed: {error}", error=outcome.error)
+            ),
         )
+    quorum = _missed_quorum(e)
     if len(outcome.winners) == 1:
         head = _t(
             e.guild_id, "Result: **{winner}**", winner=_option_text(e, outcome.winners[0])
@@ -611,16 +638,17 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             lambda title: f"{title}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
             _t(e.guild_id, " (continued)"),
         ),
-        description=_test_poll_notice(e) + _rules_note(e, recompute) + head,
+        description=_test_poll_notice(e) + _rules_note(e, recompute) + quorum + head,
         color=GOLD,
     )
+    ranking_label = "Full ranking (indicative)" if quorum else "Full ranking"
     shown = functools.partial(_option_text, e)
     ranking = _rank_lines(outcome, e.guild_id, shown).splitlines()
     if outcome.ranking_note:
         ranking.append(_t(e.guild_id, outcome.ranking_note))
     _add_chunked_lines(
         em,
-        _t(e.guild_id, "Full ranking"),
+        _t(e.guild_id, ranking_label),
         ranking + _lower_places_notice(e, outcome),
         _t(e.guild_id, "Full ranking (continued)"),
     )
@@ -2494,7 +2522,7 @@ def withdrawal_embed(e: Election, removed: list[str], outcome: v.Outcome) -> dis
         title=_fit_title(
             e.title, lambda title: _t(e.guild_id, "{title}: counted again", title=title)
         ),
-        description=_test_poll_notice(e) + "\n".join(lines),
+        description=_test_poll_notice(e) + _missed_quorum(e) + "\n".join(lines),
         color=COLOR,
     )
 
@@ -4073,7 +4101,10 @@ class BallotBot(commands.Bot):
                     log.exception("scheduled start failed for %s", e.id)
             elif services.reminder_is_due(e, now):
                 try:
-                    await _send_reminder(self, e)
+                    async with _close_locks.setdefault(e.id, asyncio.Lock()):
+                        # It may have been closed, cancelled or edited in the meantime.
+                        if store.get(e.id) is e and services.reminder_is_due(e, time.time()):
+                            await _send_reminder(self, e)
                 except Exception:
                     log.exception("reminder failed for %s", e.id)
         _refresh_outdated_messages(self)
@@ -4147,7 +4178,7 @@ RULE_CHOICES = _localized_rule_choices()
     reminder_minutes="Post a reminder this long before voting closes / Rappel, en minutes avant la clôture",
     manual_start="Open voting later with /election start / Ouvrir le vote plus tard avec /election start",
     time_zone="For dates, e.g. Europe/Paris / Pour des dates",
-    more_settings="More: blank ballots, role mention / Plus : vote blanc, mention du rôle",
+    more_settings="More: quorum, blank ballots, role mention / Plus : quorum, vote blanc, mention",
 )
 @app_commands.choices(rule=RULE_CHOICES)
 async def create(
@@ -4267,7 +4298,7 @@ def _may_mention_role(interaction: discord.Interaction, poll: dict) -> bool:
 
 def _offered_extras(interaction: discord.Interaction, poll: dict) -> dict:
     """Return the extra settings that the form offers, with their current values."""
-    extras = {"blank_ballots": poll.get("blank_ballots", False)}
+    extras = {"blank_ballots": poll.get("blank_ballots", False), "quorum": poll.get("quorum")}
     if _may_mention_role(interaction, poll):
         extras["mention_role"] = poll.get("mention_role", False)
     return extras
@@ -4304,6 +4335,15 @@ class OptionsForm(_Form):
         )
         self.add_item(self.field)
         self.extras = extras
+        self.quorum = None
+        if "quorum" in (extras or {}):
+            self.quorum = discord.ui.TextInput(
+                label=_t(guild_id, "Quorum: ballots needed (optional)")[:45],
+                default=str(extras["quorum"] or ""),
+                required=False,
+                max_length=20,
+            )
+            self.add_item(self.quorum)
         self.switches = None
         labels = {
             "blank_ballots": "Allow blank ballots, to take part without choosing",
@@ -4311,7 +4351,7 @@ class OptionsForm(_Form):
         }
         offered = [name for name in labels if name in (extras or {})]
         if offered:
-            self.switches = discord.ui.CheckboxGroup(required=False, min_values=0, options=[
+            self.switches = discord.ui.CheckboxGroup(required=False, min_values=0, max_values=len(offered), options=[
                 discord.CheckboxGroupOption(
                     label=_t(guild_id, labels[name])[:100], value=name, default=extras[name]
                 )
@@ -4327,6 +4367,8 @@ class OptionsForm(_Form):
             values["title"] = self.title_field.value
         if self.extras is not None:
             values["extras"] = dict(self.extras)
+            if self.quorum is not None:
+                values["extras"]["quorum"] = self.quorum.value
             if self.switches is not None:
                 for option in self.switches.options:
                     values["extras"][option.value] = option.value in self.switches.values
@@ -4516,6 +4558,8 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
     except Exception:
         # The poll works. `auto_close` saves its message number later.
         log.exception("Couldn't save the message number of election %s", e.id)
+    if e.is_open:  # before the private notes below, which can fail
+        await _announce_opening(interaction.client, e)
     # Creating a poll answers a command, which needs no permission. Updating it does.
     needed = {
         "view_channel": "View Channel",
@@ -4555,8 +4599,6 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
                 ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        if e.is_open:
-            await _announce_opening(interaction.client, e)
 
 
 @bot.tree.context_menu(name="Copy this poll")
@@ -5231,7 +5273,9 @@ async def edit(
             ephemeral=True,
         )
     await interaction.response.defer(ephemeral=True)
+    silenced = False
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
+        reminded = e.reminded_for is not None
         try:
             services.edit_election(
                 e,
@@ -5244,9 +5288,21 @@ async def edit(
             return await interaction.followup.send(
                 i18n.ballot_error(err, i18n.language_for(store, e.guild_id)), ephemeral=True
             )
+        changed = duration_minutes is not None or reminder_minutes is not None
+        if e.mention_role and reminded and changed and e.reminder_minutes:
+            # The reminder is posted again: that would let them mention a role they can't mention.
+            role = interaction.guild.get_role(e.eligible_role_id)
+            if not _can_mention(role, interaction.permissions):
+                e.mention_role, silenced = False, True
         await store.save(e)
     await _refresh_poll_message(interaction.client, e)
-    await interaction.followup.send(_t(e.guild_id, "Poll updated."), ephemeral=True)
+    text = _t(e.guild_id, "Poll updated.")
+    if silenced:
+        text += " " + _t(
+            e.guild_id,
+            "The new reminder won't mention the role, because you can't mention it yourself.",
+        )
+    await interaction.followup.send(text, ephemeral=True)
 
 
 async def _post_notice(bot: commands.Bot, e: Election, text: str, nonce: str):
@@ -5937,6 +5993,7 @@ def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
             "settings": e.options,
             "test_poll": e.dummy,
             "blank_ballots": e.blank_ballots,
+            "quorum": e.quorum,
             "created_at": e.created_at,
             "closed_at": e.closed_at,
             "tie_break_seed": e.tie_break_seed,

@@ -120,6 +120,8 @@ class Election:
     mention_role: bool = False
     # Let people take part without choosing. Their ballot is then `voting.blank_ballot()`.
     blank_ballots: bool = False
+    # Ballots needed for the result to be valid, blank ones included. None: no minimum.
+    quorum: int | None = None
     # Version of the voting rules that counts this poll (voting.CURRENT_RULES when it was created).
     rules_version: int = 0
     # Ballots cast by proxy holders: {holder: {voter: ballot}}. Saved with the poll's metadata.
