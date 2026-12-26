@@ -16,7 +16,7 @@
 <p><a class="more" href="/servers/{{ server.id }}/new">{{ t("Create another poll") }}</a></p>
 {% else %}
 <h1>{{ t("Your poll is posted in {channel}", channel=place) if place else t("Your poll is posted") }}</h1>
-<p>{% if closes %}{{ t("Voting is open. It closes: {when}", when=closes) }}{% else %}{{ t("Voting is open until you close the poll, with the menu of its message in Discord.") }}{% endif %}</p>
+<p>{% if closes %}{{ t("Voting is open. It closes: {when}", when=closes) }}{% else %}{{ t("Voting is open until you close the poll, with the button “Close and count” under it in Discord.") }}{% endif %}</p>
 <p><a class="button" href="https://discord.com/channels/{{ e.guild_id }}/{{ e.channel_id }}{% if e.message_id %}/{{ e.message_id }}{% endif %}">{{ t("Open in Discord") }}</a></p>
 <p class="links">
 <a class="more" href="/servers/{{ server.id }}/polls/{{ e.id }}">{{ t("See the poll here") }}</a>

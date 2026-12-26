@@ -4924,6 +4924,9 @@ async def post_poll(client: discord.Client, member: discord.Member, channel, **p
     return e
 
 
+MAX_RECENT_POLLS = 5  # created by one person in a server in 10 minutes
+
+
 async def create_from_website(
     client: discord.Client, guild_id: int, user_id: int, channel_id: int, **poll
 ) -> Election:
@@ -4945,6 +4948,12 @@ async def create_from_website(
         channel = guild.get_channel_or_thread(channel_id)
         if channel is None:
             raise v.BallotError("This channel is no longer available. Choose another one.")
+        # Discord slows down people who use commands, but not those who send forms.
+        recent = [e for e in store.in_guild(guild_id)
+                  if e.creator_id == user_id and time.time() - e.created_at < 600]
+        if len(recent) >= MAX_RECENT_POLLS:
+            raise v.BallotError("You have just created several polls. Wait a few minutes before "
+                                "creating another one.")
         return await post_poll(client, member, channel, **poll)
 
     # Goes on if the visitor leaves, and the bot waits for it before it stops.

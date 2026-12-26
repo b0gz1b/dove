@@ -326,6 +326,18 @@ def test_the_website_refuses_someone_unknown(store, failure, reason):
     assert store.elections == {}
 
 
+def test_nobody_floods_a_server_from_the_website(store):
+    channel = _channel(_server())
+    channel.guild.fetch_member = AsyncMock(return_value=_person(channel.guild, MEMBER))
+    for _ in range(bot.MAX_RECENT_POLLS):
+        asyncio.run(_from_website(_client(channel)))
+    with pytest.raises(v.BallotError, match="just created several polls"):
+        asyncio.run(_from_website(_client(channel)))
+
+    next(iter(store.elections.values())).created_at -= 601
+    asyncio.run(_from_website(_client(channel)))
+
+
 def test_a_visitor_who_leaves_does_not_stop_the_poll(store):
     channel = _channel(_server())
     channel.guild.fetch_member = AsyncMock(return_value=_person(channel.guild, MEMBER))
