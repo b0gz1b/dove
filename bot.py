@@ -4337,6 +4337,8 @@ class BallotBot(commands.Bot):
         self.website = web.Website(web.BotFacts(
             application_id=lambda: self.application_id,
             server_ids=lambda: {guild.id for guild in self.guilds} if self.is_ready() else None,
+            server=self.get_guild,
+            store=lambda: store,
         ))
 
     def _on_sigterm(self):

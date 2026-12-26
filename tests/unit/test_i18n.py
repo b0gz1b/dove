@@ -9,12 +9,12 @@ import web
 
 ROOT = Path(i18n.__file__).parent
 TREES = {name: ast.parse((ROOT / name).read_text(encoding="utf-8")) for name in ("bot.py", "counting.py", "dates.py", "services.py", "voting.py")}
-# The texts of the web pages: t("...")
+# The texts of the web pages: t("...") and tn(count, "one", "many")
 PAGE_TEXTS = {
-    (page.name, call.args[0].value)
+    (page.name, text.value)
     for page in web.PAGES.glob("*.html")
     for call in web.load_pages().parse(page.read_text(encoding="utf-8")).find_all(jinja2.nodes.Call)
-    if getattr(call.node, "name", None) == "t"
+    for text in {"t": call.args[:1], "tn": call.args[1:3]}.get(getattr(call.node, "name", None), ())
 }
 
 

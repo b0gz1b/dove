@@ -16,7 +16,7 @@
 {% if code == language %}
 <strong>{{ name }}</strong>
 {% else %}
-<a href="/?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}">{{ name }}</a>
+<a href="{{ links[code] }}" lang="{{ code }}" hreflang="{{ code }}">{{ name }}</a>
 {% endif %}
 {% endfor %}
 {% if session %}

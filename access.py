@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 import aiohttp
 import discord
@@ -53,25 +55,33 @@ def can_see_channel(channel, member: discord.Member) -> bool | None:
     return True
 
 
+async def _ask_now(key: tuple, request: Callable[[], Awaitable]):
+    return await request()
+
+
 async def can_see(
     guild: discord.Guild,
     member: discord.Member,
     e: Election,
     permissions: discord.Permissions | None,
+    ask=_ask_now,
 ) -> bool | None:
     """Tell whether someone can see a poll, asking Discord if needed. None: it couldn't say, so
     don't show the poll.
 
     Without the members intent, the roles of a cached member can be out of date. Pass the member
     of an interaction, or one just fetched. `permissions` are the same as for `can_manage`.
+    `ask` makes the requests to Discord: `Answers.ask` reuses recent answers.
     """
     try:
-        channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
-            e.channel_id
+        channel = guild.get_channel_or_thread(e.channel_id) or await ask(
+            ("channel", e.channel_id), lambda: guild.fetch_channel(e.channel_id)
         )
         known = can_see_channel(channel, member)
         if known is None:
-            await channel.fetch_member(member.id)  # NotFound if not in the thread
+            await ask(  # NotFound if not in the thread
+                ("thread", channel.id, member.id), lambda: channel.fetch_member(member.id)
+            )
             known = True
         return known
     except (discord.NotFound, discord.Forbidden) as exc:
@@ -82,3 +92,59 @@ async def can_see(
     except DISCORD_ERRORS as exc:
         log.warning("Couldn't check who can see election %s: %s", e.id, exc)
         return None
+
+
+class Answers:
+    """Asks Discord what the visitors of the website can see, and reuses each answer for a while.
+
+    For reading only: check again before any change. Each request has a key that starts with its
+    kind and, unless it is about nobody in particular, ends with the person's ID.
+    """
+
+    KEEP = 60  # seconds
+    TIMEOUT = 5  # also when discord.py waits because of Discord's limits
+
+    def __init__(self):
+        self._tasks: dict[tuple, asyncio.Task] = {}
+
+    def has(self, key: tuple) -> bool:
+        return key in self._tasks
+
+    async def ask(self, key: tuple, request: Callable[[], Awaitable]):
+        """Return the answer to `request`, or raise its error. People asking at once share it."""
+        task = self._tasks.get(key)
+        if task is None:
+            task = self._tasks[key] = asyncio.create_task(self._request(request))
+            task.add_done_callback(lambda done: self._drop_failure(key, done))
+            asyncio.get_running_loop().call_later(self.KEEP, self._expire, key, task)
+        return await asyncio.shield(task)  # a visitor who leaves doesn't cancel it for the others
+
+    async def _request(self, request):
+        async with asyncio.timeout(self.TIMEOUT):
+            return await request()
+
+    def _forget(self, key: tuple, task: asyncio.Task):
+        if self._tasks.get(key) is task:
+            del self._tasks[key]
+
+    def _drop_failure(self, key: tuple, task: asyncio.Task):
+        """Keep a refusal, which is an answer, but ask again after any other error."""
+        error = None if task.cancelled() else task.exception()
+        if task.cancelled() or (
+            error and not isinstance(error, discord.NotFound | discord.Forbidden)
+        ):
+            self._forget(key, task)
+
+    def _expire(self, key: tuple, task: asyncio.Task):
+        # A deleted channel never comes back, and a server can have many polls in some.
+        deleted = (
+            key[0] == "channel" and task.done() and not task.cancelled()
+            and getattr(task.exception(), "code", None) == 10003
+        )
+        if not deleted:
+            self._forget(key, task)
+
+    def forget(self, user_id: int):
+        """Drop what is known about someone, when they erase their data."""
+        for key in [key for key in self._tasks if key[0] != "channel" and key[-1] == user_id]:
+            del self._tasks[key]

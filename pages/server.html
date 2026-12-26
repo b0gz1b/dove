@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}{{ server.name }} · DOVE{% endblock %}
+
+{% macro row(e) %}
+<li><a href="https://discord.com/channels/{{ e.guild_id }}/{{ e.channel_id }}{% if e.message_id %}/{{ e.message_id }}{% endif %}">
+<strong>{{ e.title }}</strong>
+{{ caller() }}
+</a></li>
+{% endmacro %}
+
+{% macro closing(e) %}
+{% if e.closes_at %}
+{% set unit, count = time_left(e.closes_at) %}
+{% set when = moment(e.closes_at) %}
+{% if unit == "days" %}
+{{ t("Closes in {count} days: {when}", count=count, when=when) }}
+{% elif unit == "hours" %}
+{{ t("Closes in {count} hours: {when}", count=count, when=when) }}
+{% else %}
+{{ tn(count, "Closes in {count} minute: {when}", "Closes in {count} minutes: {when}", when=when) }}
+{% endif %}
+{% else %}
+{{ t("No closing time") }}
+{% endif %}
+{% endmacro %}
+
+{% macro result(e, result) %}
+{% set names = result.names | join(", ") %}
+{% if result.kind == "winner" %}
+{{ t("Winner: {option}", option=names) }}
+{% elif result.kind == "tie" and result.names | length > 3 %}
+{{ t("{count}-way tie", count=result.names | length) }}
+{% elif result.kind == "tie" %}
+{{ t("Tie between {winners}.", winners=names) }}
+{% elif result.kind == "elected" %}
+{% if result.names %}{{ t("Elected: {options}.", options=names) }}{% endif %}
+{% if result.tied %} {{ t("Some seats are tied.") }}{% endif %}
+{% elif result.kind == "nobody elected" %}
+{{ t("Nobody is elected: no option was approved.") }}
+{% elif result.kind == "no quorum" %}
+{{ t("Not enough ballots: {count} of {quorum}", count=result.ballots, quorum=e.quorum) }}
+{% elif result.kind == "no ballot" %}
+{{ t("Nobody voted.") }}
+{% elif result.kind == "all blank" %}
+{{ t("No result: every ballot is blank") }}
+{% elif result.kind == "cancelled" %}
+{{ t("Called off, no result") }}
+{% elif result.kind == "counting" %}
+{{ t("The result isn't ready yet. Try again in a minute.") }}
+{% else %}
+{{ t("The count failed") }}
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+{% if not only_server %}
+<nav><a href="/">{{ t("Your servers") }}</a></nav>
+{% endif %}
+<h1>{{ server.name }}</h1>
+{% if text or before or shown != "all" %}
+<p>
+{% if text %}{{ t("Polls with “{text}” in their title.", text=text) }} {% endif %}
+<a class="more" href="{{ address }}">{{ t("Show all polls") }}</a>
+</p>
+{% endif %}
+{% if polls.incomplete %}
+<p role="status"><b>{{ t("Polls may be missing from this page, because Discord didn't say in time whether you can see them. Try again in a minute.") }}</b></p>
+{% endif %}
+
+{% if polls.open or (polls.finished and polls.finished.polls) %}
+<p class="muted">{{ t("Choose a poll to open it in Discord.") }}</p>
+{% elif not polls.incomplete %}
+<p>{{ t("No poll to show.") }}</p>
+{% endif %}
+
+{% if polls.open %}
+<h2>{{ t("Open polls") }}</h2>
+<ul class="rows">
+{% for poll in polls.open %}
+{% set e = poll.election %}
+{% call row(e) %}
+{% if poll.state == "collecting" %}
+<b>{{ t("Collecting options") }}</b>
+{% elif poll.state == "scheduled" %}
+<b>{{ t("Voting isn't open yet") }}</b>
+{% elif poll.state == "closing" %}
+<b>{{ t("Closed, the result is on its way") }}</b>
+{% elif poll.state == "waiting" %}
+<b>{{ t("You haven't voted yet") }}</b>
+{% elif poll.state == "voted" %}
+<b>{{ t("You voted") }}</b>
+{% elif poll.state == "proxy voted" %}
+<b>{{ t("Your proxy voted for you") }}</b>
+{% elif poll.state == "proxy given" %}
+<b>{{ t("You gave your proxy, and it hasn't been used yet") }}</b>
+{% else %}
+<b>{{ t("Only members with a certain role can vote") }}</b>
+{% endif %}
+<span class="muted">
+{{ [
+  t("Test poll") if e.dummy else "",
+  closing(e) | trim if poll.state not in ("collecting", "scheduled", "closing")
+  else t("Voting opens: {when}", when=moment(e.starts_at)) if e.starts_at and poll.state != "closing"
+  else "",
+] | select | join(" · ") }}
+</span>
+{% endcall %}
+{% endfor %}
+</ul>
+{% endif %}
+
+{% if polls.finished and polls.finished.polls %}
+<h2>{{ t("Finished polls") }}</h2>
+<ul class="rows">
+{% for poll in polls.finished.polls %}
+{% set e = poll.election %}
+{% call row(e) %}
+<b>{{ result(e, poll.result) }}</b>
+<span class="muted">
+{{ [
+  t("Test poll") if e.dummy else "",
+  day(e.closed_at) if e.closed_at else "",
+  t("You voted") if poll.voted == "voted" else t("Your proxy voted for you") if poll.voted else "",
+] | select | join(" · ") }}
+</span>
+{% endcall %}
+{% endfor %}
+</ul>
+{% endif %}
+{% if older %}
+<p><a class="more" href="{{ older }}">{{ t("Older polls") }}</a></p>
+{% endif %}
+
+<form class="search" action="{{ address }}">
+<label for="q">{{ t("Find a poll by its title") }}
+<input id="q" name="q" type="search" maxlength="100" value="{{ text }}"></label>
+<label for="show">{{ t("Show") }}
+<select id="show" name="show">
+{% for value, name in (
+  ("all", t("All polls")),
+  ("waiting", t("Waiting for your vote")),
+  ("open", t("Open polls")),
+  ("finished", t("Finished polls")),
+  ("mine", t("Created by you")),
+) %}
+<option value="{{ value }}"{% if value == shown %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</select></label>
+<button>{{ t("Search") }}</button>
+</form>
+{% if only_server %}
+{% include "refresh.html" %}
+{% endif %}
+{% endblock %}
