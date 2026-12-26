@@ -21,6 +21,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
     monkeypatch.setattr(bot, "_refresh_poll_message", AsyncMock())
     monkeypatch.setattr(bot, "_close_locks", {})
+    monkeypatch.setattr(bot, "_role_counts", {})
     return store
 
 
@@ -40,7 +41,7 @@ def _close(e, counts):
     channel = MagicMock(send=AsyncMock())
     client = MagicMock()
     client.get_channel.return_value = channel
-    client.get_guild.return_value = SimpleNamespace(role_member_counts=ask)
+    client.get_guild.return_value = SimpleNamespace(id=1, role_member_counts=ask)
     asyncio.run(bot.close_election(client, e))
     channel.send.assert_awaited_once()
     fields = {f.name: f.value for f in channel.send.await_args.kwargs["embed"].fields}
@@ -110,3 +111,23 @@ def test_a_copy_starts_without_a_number_of_members(store):
     e = _poll(store)
     _close(e, _members(9))
     assert "role_members" not in services.copy_poll(e)[0]
+
+
+def test_polls_that_close_together_ask_discord_once(store, monkeypatch):
+    polls = [_poll(store) for _ in range(6)]
+    ask = AsyncMock(return_value=_members(4))
+    client = MagicMock()
+    client.get_channel.return_value = MagicMock(send=AsyncMock())
+    client.get_guild.return_value = SimpleNamespace(id=1, role_member_counts=ask)
+
+    async def close_all():
+        await asyncio.gather(*(bot.close_election(client, e) for e in polls))
+
+    asyncio.run(close_all())
+    ask.assert_awaited_once()
+    assert [e.role_members for e in polls] == [4] * 6
+
+    later = bot.time.monotonic() + 61
+    monkeypatch.setattr(bot.time, "monotonic", lambda: later)
+    asyncio.run(bot.close_election(client, _poll(store)))
+    assert ask.await_count == 2

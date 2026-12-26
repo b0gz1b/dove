@@ -3766,7 +3766,8 @@ class RenameOptionForm(_Form):
         def change(e):
             position = e.candidates.index(self.name) if self.name in e.candidates else 0
             undo, submissions = services.rename_option(
-                e, self.name, new, i18n.language_for(store, e.guild_id)  # everyone sees it
+                e, self.name, new, i18n.language_for(store, e.guild_id),  # everyone sees it
+                _language(e.guild_id),
             )
             answer = _t(
                 e.guild_id, "**{old}** renamed to **{new}**.", old=_md(self.name),
@@ -4208,6 +4209,27 @@ async def close_election(bot: commands.Bot, e: Election):
         await _announce_results(bot, e)
 
 
+# The last answers of Discord: {server: (time, {role: members})}
+_role_counts: dict[int, tuple[float, dict[int, int]]] = {}
+_role_count_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+async def _role_counts_of(guild: discord.Guild) -> dict[int, int]:
+    """Ask how many members each role has. Polls that close together share the answer.
+
+    Discord allows 3 requests per server, then one every 40 seconds.
+    """
+    lock = _role_count_locks.setdefault(guild.id, asyncio.Lock())
+    async with lock:
+        now = time.monotonic()
+        for guild_id in [g for g, (asked, _) in _role_counts.items() if now - asked > 60]:
+            del _role_counts[guild_id]
+        if guild.id not in _role_counts:
+            counts = await guild.role_member_counts()
+            _role_counts[guild.id] = now, {role.id: count for role, count in counts.items()}
+        return _role_counts[guild.id][1]
+
+
 async def _count_role_members(bot: commands.Bot, e: Election):
     """Note how many members could vote in a poll that just closed, if Discord says so quickly.
 
@@ -4219,9 +4241,8 @@ async def _count_role_members(bot: commands.Bot, e: Election):
         guild = bot.get_guild(e.guild_id)
         if guild is None:
             return
-        counts = await asyncio.wait_for(guild.role_member_counts(), ROLE_COUNT_TIMEOUT)
-        members = {role.id: count for role, count in counts.items()}.get(e.eligible_role_id)
-        e.role_members = members or None
+        counts = await asyncio.wait_for(_role_counts_of(guild), ROLE_COUNT_TIMEOUT)
+        e.role_members = counts.get(e.eligible_role_id) or None
     except Exception as exc:
         log.warning("Couldn't count the members who could vote in election %s: %r", e.id, exc)
 
@@ -4854,6 +4875,7 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
             guild_id=interaction.guild_id,
             channel_id=interaction.channel_id,
             creator_id=interaction.user.id,
+            typed_in=_language(interaction.guild_id),
             **poll,
         )
     except v.BallotError as err:
@@ -5559,7 +5581,7 @@ async def close(interaction: discord.Interaction, election_id: int):
         return await interaction.response.send_message(
             _t(e.guild_id, "This poll is already closed."), ephemeral=True
         )
-    await interaction.response.defer()
+    await interaction.response.defer(ephemeral=True)
     await _close_and_reply(interaction, e)
 
 
@@ -5910,7 +5932,10 @@ async def results(
     private = _is_elsewhere(interaction, e) and not can_manage(interaction, e)
     await interaction.response.defer(ephemeral=private)
     with _server_language(not private):
-        await _send_results(interaction, e, private, compare=compare, recompute=recompute)
+        try:
+            await _send_results(interaction, e, private, compare=compare, recompute=recompute)
+        except Exception as error:  # here, as everyone sees the answer if the results are public
+            await _report_failure(interaction, error, "results")
 
 
 async def _send_results(

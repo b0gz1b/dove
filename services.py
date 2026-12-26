@@ -180,6 +180,7 @@ async def create_election(
     reminder_minutes: int | None = None,
     option_descriptions: dict[str, str] | None = None,
     time_zone: str | None = None,
+    typed_in: str | None = None,
 ) -> Election:
     scheduled_start = check_settings(
         rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
@@ -212,7 +213,7 @@ async def create_election(
                 )
             zone = dates.find_zone(time_zone)
             language = election_store.guild_setting(guild_id, "language", "en")
-            times = dates.parse_dates(option_lines, zone, language)
+            times = dates.parse_dates(option_lines, zone, language, typed_in)
             names = list(times)
             date_options = {"zone": zone, "times": times}
             if scheduled_start is not None:
@@ -471,7 +472,9 @@ def _move_date(election: Election, name: str, new: str | None, timestamp: int = 
     election.date_options = election.date_options | {"times": times}
 
 
-def rename_option(election: Election, name: str, new: str, language: str = "en"):
+def rename_option(
+    election: Election, name: str, new: str, language: str = "en", typed_in: str | None = None
+):
     """Rename an option before voting opens. Everything kept under its name follows.
 
     Return a function that undoes it, and the suggestions whose message must be updated.
@@ -479,7 +482,7 @@ def rename_option(election: Election, name: str, new: str, language: str = "en")
     _check_still_there(election, name)
     timestamp = None
     if election.date_options:  # the new name must be a date too
-        new, timestamp = dates.parse_date(new, election.date_options["zone"], language)
+        new, timestamp = dates.parse_date(new, election.date_options["zone"], language, typed_in)
         if election.starts_at is not None and election.starts_at >= timestamp:
             raise v.BallotError(_OPENS_TOO_LATE)
         times = election.date_options.get("times", {})

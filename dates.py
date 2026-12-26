@@ -92,8 +92,14 @@ def _day_and_month(first: int, second: int, language: str, line: str) -> tuple[i
                       "date like `2027-01-09`.")
 
 
-def parse_date(line: str, zone: str, language: str) -> tuple[str, int]:
-    """Read one date and time, in French or in English. Return its name and its timestamp."""
+def parse_date(
+    line: str, zone: str, language: str, typed_in: str | None = None
+) -> tuple[str, int]:
+    """Read one date and time, in French or in English. Return its name and its timestamp.
+
+    `language` writes the name. `typed_in` is the language of the person who typed the date, if it
+    may differ: `03/04` is only read as 3 April if both are French.
+    """
     unreadable = BallotError(f"Couldn't read “{_shown(line)}” as a date and a time. Write it "
                              "like `2027-01-09 20:00`.")
     text = unicodedata.normalize("NFD", clean_name(line).casefold())
@@ -117,7 +123,8 @@ def parse_date(line: str, zone: str, language: str) -> tuple[str, int]:
     parts = match.groupdict()
 
     if parts.get("first"):
-        day, month = _day_and_month(int(parts["first"]), int(parts["second"]), language, line)
+        day, month = _day_and_month(int(parts["first"]), int(parts["second"]),
+                                    language if typed_in in (None, language) else "en", line)
     else:
         day = int(parts["day"])
         if parts.get("name"):
@@ -157,14 +164,16 @@ def parse_date(line: str, zone: str, language: str) -> tuple[str, int]:
     return label(timestamp, zone, language), timestamp
 
 
-def parse_dates(text: str, zone: str, language: str) -> dict[str, int]:
+def parse_dates(
+    text: str, zone: str, language: str, typed_in: str | None = None
+) -> dict[str, int]:
     """Read dates typed one per line. Return the timestamp of each, under its name."""
     lines = [line for line in text.splitlines() if line.strip()]
     if not 2 <= len(lines) <= 25:
         raise BallotError("Give between 2 and 25 options, one per line.")
     result: dict[str, int] = {}
     for line in lines:
-        name, timestamp = parse_date(line, zone, language)
+        name, timestamp = parse_date(line, zone, language, typed_in)
         if timestamp in result.values():
             raise BallotError(f"**{name}** is listed twice.")
         result[name] = timestamp

@@ -285,3 +285,42 @@ def test_dates_are_named_in_the_language_of_the_server(store, shown):
 
     asyncio.run(run())
     assert "mars" in e.candidates[0] and e.candidates[0] != before
+
+
+def test_the_answer_to_close_is_private(store, shown):
+    e = _poll(store)
+    creator = _member(99, channel=shown.channel)
+    asyncio.run(_command(creator, bot.close, e.id))
+    creator.response.defer.assert_awaited_once_with(ephemeral=True)
+
+
+def test_a_failure_of_public_results_is_told_in_the_language_of_the_server(store, monkeypatch):
+    e = _poll(store)
+    services.close_election(e)
+    monkeypatch.setattr(bot, "count_closed", AsyncMock(side_effect=RuntimeError))
+    interaction = _member(99)
+    interaction.response.is_done = lambda: True
+    asyncio.run(_command(interaction, bot.results, e.id))
+    assert interaction.followup.send.await_args.args[0].startswith("Un problème est survenu")
+
+
+@pytest.mark.parametrize(("locale", "accepted"), [(FRENCH, True), (None, True), (ENGLISH, False)])
+def test_a_date_that_reads_differently_in_english_is_refused(store, locale, accepted):
+    year = time.gmtime().tm_year + 1
+    poll = {
+        "title": "Party", "rule_key": "approval", "open_submissions": False,
+        "eligible_role_id": None, "time_zone": "Europe/Paris",
+    }
+
+    async def run():
+        interaction = _member(99, locale)
+        interaction.response.send_message.return_value = SimpleNamespace(message_id=5)
+        bot._answer_in_language_of(interaction)
+        return await bot._create_poll(
+            interaction, **poll, option_lines=f"03/04/{year} 20:00\n25/04/{year} 20:00"
+        )
+
+    refusal = asyncio.run(run())
+    assert (refusal is None) is accepted is bool(store.elections)
+    if not accepted:
+        assert "can be read two ways" in refusal
