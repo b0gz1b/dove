@@ -38,7 +38,7 @@ from store import FINISHED
 if TYPE_CHECKING:
     import discord
 
-    from store import Store
+    from store import Election, Store
 
 log = logging.getLogger("ballotbot")
 
@@ -308,31 +308,53 @@ async def server_polls(request: web.Request) -> web.Response:
     )
 
 
-async def poll(request: web.Request) -> web.Response:
-    """Show a poll, with its result once it is posted. A hidden poll looks like a missing one."""
+async def _find_poll(
+    request: web.Request,
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find the poll of an address, or return the page to show instead.
+
+    A hidden poll looks like a missing one."""
     server, number = (_number(request.match_info[name]) for name in ("server", "poll"))
     if server is None or number is None:
         raise web.HTTPNotFound
     visit = await _start_visit(request, server, number)
     if isinstance(visit, web.Response):
         return visit
-    session, store = session_of(request), request.app[_FACTS].store()
-    e = store.get(number, server)
+    e = request.app[_FACTS].store().get(number, server)
     if e is None:
         raise web.HTTPNotFound
     if not await visit.can_see(e):
         if visit.incomplete:
             return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
         raise web.HTTPNotFound
+    return visit, e
+
+
+def _address(e: Election) -> URL:
+    return URL(f"/servers/{e.guild_id}/polls/{e.id}")
+
+
+async def _count(e: Election, count, store: Store) -> tuple[object | None, str]:
+    """Return what `count` gives for a closed poll, and why if it gives nothing."""
+    if not dashboard.is_published(e):
+        return None, "not posted"
+    try:
+        found = await count(store, e)
+    except poll_page.CountFailed:
+        return None, "failed"
+    return found, "" if found else "counting"
+
+
+async def poll(request: web.Request) -> web.Response:
+    """Show a poll, with its result once it is posted."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    session, store = session_of(request), request.app[_FACTS].store()
     result, problem = None, ""
     if e.status == "closed":
-        problem = "not posted"
-        if dashboard.is_published(e):
-            try:
-                result = await poll_page.result_of(store, e)
-                problem = "" if result else "counting"
-            except poll_page.CountFailed:
-                problem = "failed"
+        result, problem = await _count(e, poll_page.result_of, store)
     language = language_of(request)
     decimals = v.score_decimals(result.outcome.scores.values()) if (
         result and result.outcome.scores) else 2
@@ -348,16 +370,38 @@ async def poll(request: web.Request) -> web.Response:
 
     role = visit.guild.get_role(e.eligible_role_id) if e.eligible_role_id else None
     return render(
-        request, "poll.html", here=URL(f"/servers/{server}/polls/{number}"),
+        request, "poll.html", here=_address(e),
         server=visit.guild, only_server=len(session.account.server_ids) == 1,
         e=e, method=v.RULES[e.rule_key], role=role.name if role else "", problem=problem,
         state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
         ballots=counting.count_effective_ballots(e) if e.is_open else 0,
-        result=result, score=score, grade_words=v.GRADE_WORDS[language],
+        address=str(_address(e)), own=await poll_page.own_ballots(store, e, str(visit.member.id))
+        if result else None, can_compare=poll_page.can_compare(e), left_out=v.left_out,
+        is_blank=v.is_blank, result=result, score=score, grade_words=v.GRADE_WORDS[language],
         old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
         # A poll that collects options keeps the settings as typed until voting opens.
         k=e.options.get("k") or e.options.get("pending_k"),
         points=e.options.get("points") or re.findall(r"\d+", e.options.get("pending_points") or ""),
+    )
+
+
+async def methods(request: web.Request) -> web.Response:
+    """Show what the other methods give with the ballots of a closed poll, if they are rankings."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    if e.status != "closed" or not poll_page.can_compare(e):
+        return _redirect(str(_address(e)))
+    comparison, problem = await _count(e, poll_page.comparison_of, request.app[_FACTS].store())
+    if comparison and comparison.outcome.error:  # nothing to compare
+        return _redirect(str(_address(e)))
+    return render(
+        request, "methods.html", here=_address(e) / "methods", server=visit.guild,
+        only_server=len(session_of(request).account.server_ids) == 1, address=str(_address(e)),
+        e=e, method=v.RULES[e.rule_key], comparison=comparison, problem=problem,
+        translated=lambda text: i18n.translate(language_of(request), text),
+        older_than_now=e.rules_version != v.CURRENT_RULES,
     )
 
 
@@ -506,6 +550,7 @@ def make_app(
     app.router.add_get("/", home)
     app.router.add_get("/servers/{server}", server_polls)
     app.router.add_get("/servers/{server}/polls/{poll}", poll)
+    app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)

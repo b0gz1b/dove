@@ -9,10 +9,11 @@ import asyncio
 import functools
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
 import counting
+import services
 import voting as v
 from result_facts import ResultFacts, facts_of
 from store import Election, Store
@@ -29,6 +30,7 @@ class Bar:
     share: float  # length of the bar, from 0 to 1
     rank: int | None = None  # in the full ranking. Tied options share it
     voters: str = ""  # only for Bucklin (instant), which compares them if values are equal
+    gain: Fraction | None = None  # since the round before, if ballots moved to this option
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,7 @@ class Bars:
     """A number for each option."""
 
     # What is counted: the `score_unit` of an outcome, a measure of `result_facts.Chart`, "runoff",
-    # or the same as in the rounds of `v.CountRound`: "first_choices", "last_places" or "borda"
+    # or what a `v.CountRound` counts: "first_choices", "last_places", "borda" or "cost"
     measure: str
     bars: list[Bar]
     ballots: int  # counted, without the blank ones
@@ -45,6 +47,17 @@ class Bars:
 
     def value_of(self, option: str | None) -> Fraction | None:
         return next((bar.value for bar in self.bars if bar.option == option), None)
+
+
+@dataclass(frozen=True)
+class Round:
+    """A round of a method that removes options, or a seat filled by Phragmén."""
+
+    bars: Bars
+    removed: list[str]
+    winners: list[str]  # only in the last round, or who gets the seat
+    drawn: bool  # a tie for last place, or for the seat, was settled
+    majority: bool = False  # Coombs stops when an option has more than half of the first choices
 
 
 @dataclass(frozen=True)
@@ -64,6 +77,7 @@ class Result:
     outcome: v.Outcome
     facts: ResultFacts
     scores: Bars | None = None  # those that make the ranking. None: see `final` or `duels`
+    rounds: list[Round] = field(default_factory=list)  # all of them, for `v.shows_count`
     # Methods that eliminate options
     final: Bars | None = None  # the round that decides
     first: Bars | None = None  # Two-round system: the round before
@@ -144,17 +158,37 @@ def _score_bars(e: Election, outcome: v.Outcome, facts: ResultFacts) -> Bars | N
     )
 
 
-def _final_round(e: Election, rounds: list[v.CountRound], ranking: list[str], ballots: int) -> Bars:
-    last = rounds[-1]
-    if last.majority or e.rule_key == "irv":
+def _round_bars(
+    e: Election, count: v.CountRound, ranking: list[str], ballots: int
+) -> Bars:
+    if e.rule_key == "phragmen":
+        measure = "cost"
+    elif count.majority or e.rule_key == "irv":
         measure = "first_choices"
     else:
         measure = "last_places" if e.rule_key in v.LAST_PLACE_RULES else "borda"
     return _bars(
-        measure, last.scores, ballots,
-        order=_best_first(last.scores, ranking, low=measure == "last_places"),
-        out_of=None if measure == "borda" else ballots, average=last.average,
+        measure, count.scores, ballots,
+        order=_best_first(count.scores, ranking, low=measure in ("last_places", "cost")),
+        out_of=ballots if measure in ("first_choices", "last_places") else None,
+        average=count.average,
     )
+
+
+def _rounds(
+    e: Election, counts: list[v.CountRound], ranking: list[str], ballots: int
+) -> list[Round]:
+    rounds: list[Round] = []
+    for count in counts:
+        bars = _round_bars(e, count, ranking, ballots)
+        if e.rule_key == "irv" and rounds:
+            before = rounds[-1].bars
+            bars = replace(bars, bars=[
+                replace(bar, gain=bar.value - before.value_of(bar.option)) for bar in bars.bars
+            ])
+        removed = [option for level in count.eliminated for option in level]
+        rounds.append(Round(bars, removed, count.winners, count.drawn, count.majority))
+    return rounds
 
 
 def _chart_bars(facts: ResultFacts) -> Bars:
@@ -162,12 +196,7 @@ def _chart_bars(facts: ResultFacts) -> Bars:
     return _bars(chart.measure, chart.values, chart.ballots, order=chart.values, out_of=chart.ballots)
 
 
-async def _count(store: Store, e: Election) -> Result:
-    # A closure that couldn't be saved is undone, and the next one has another time and seed.
-    key = ("page", e.closed_at, e.tie_break_seed)
-    if key in e._counts:
-        return e._counts[key]
-    await store.load_ballots(e)
+async def _result(e: Election) -> Result:
     outcome = await counting.count_closed(e)
     facts = facts_of(e, outcome)
     if facts.no_result:
@@ -176,9 +205,11 @@ async def _count(store: Store, e: Election) -> Result:
         ranking = [option for level in outcome.order for option in level]
         ballots = facts.chart.ballots
         final = first = None
-        duels = []
-        if e.rule_key in v.ROUND_RULES:
-            final = _final_round(e, await counting.count_rounds(e), ranking, ballots)
+        rounds, duels = [], []
+        if v.shows_count(e.rule_key):
+            rounds = _rounds(e, await counting.count_rounds(e), ranking, ballots)
+            if e.rule_key in v.ROUND_RULES:
+                final = rounds[-1].bars
         elif outcome.rounds:
             first, final = (
                 _bars(measure, values, ballots, order=_best_first(values, ranking), out_of=ballots)
@@ -195,11 +226,80 @@ async def _count(store: Store, e: Election) -> Result:
                 key=lambda duel: duel.ahead - duel.behind,
             )
         result = Result(
-            outcome, facts, _score_bars(e, outcome, facts), final, first,
+            outcome, facts, _score_bars(e, outcome, facts), rounds, final, first,
             _chart_bars(facts) if facts.chart.measure == "first_choices" else None, duels,
         )
-    e._counts[key] = result
     return result
+
+
+# ---- comparison of methods --------------------------------------------------
+@dataclass(frozen=True)
+class Method:
+    label: str  # in English
+    label_fr: str  # empty: the English one has a translation
+    drawn: bool  # a tie during its count decided its result
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """What the other methods give with the same rankings."""
+
+    outcome: v.Outcome  # the official one
+    same: list[Method]  # those with the official result
+    others: list[tuple[list[str], list[Method]]]  # winners and methods, the most frequent first
+    failed: list[Method]
+
+
+def can_compare(e: Election) -> bool:
+    return e.ballot_kind == "ranking"
+
+
+async def _comparison(e: Election) -> Comparison:
+    outcome = await counting.count_closed(e)
+    official = tuple(outcome.winners)
+    by_label = {spec.label: spec for spec in v.RULES.values()}
+    groups: dict[tuple[str, ...], list[Method]] = {official: []}
+    failed = []
+    for label, other in (await counting.compare_methods(e)).items():
+        spec = by_label.get(label)
+        if spec and spec.key == e.rule_key:
+            continue
+        method = Method(label, spec.label_fr if spec else "", other.tie_break_decided)
+        (failed if other.error else groups.setdefault(tuple(other.winners), [])).append(method)
+    same = groups.pop(official)
+    others = sorted(groups.items(), key=lambda group: -len(group[1]))
+    return Comparison(outcome, same, [(list(winners), found) for winners, found in others], failed)
+
+
+# ---- someone's own ballot ---------------------------------------------------
+@dataclass(frozen=True)
+class OwnBallots:
+    """For the voter only. Never kept: `/privacy erase` must make DOVE forget whose they were."""
+
+    # With their number in the published list, or None if its order isn't saved yet: only the bot
+    # draws it. Several in a test poll.
+    ballots: list[tuple[int | None, object]]
+    by_proxy: bool
+
+
+async def own_ballots(store: Store, e: Election, user_id: str) -> OwnBallots:
+    """Return the ballots of a closed poll that were counted for someone."""
+    await store.load_ballots(e)
+    ballots = counting.effective_ballots(e)
+    keys = counting.ballot_keys(ballots)
+    present = set(keys)
+    order = [key for key in e.ballot_order or [] if key in present]
+    if len(order) == len(keys):
+        found = services.published_ballots_of(order, keys, ballots, user_id)
+    else:
+        found = [(None, ballot) for voter, ballot in ballots if voter == user_id]
+    return OwnBallots(
+        [(number, v.in_poll_order(e.ballot_kind, ballot, e.candidates)) for number, ballot in found],
+        services.proxy_ballot_is_cast(e, user_id),
+    )
+
+
+# ---- counts in the background -----------------------------------------------
 
 
 class CountFailed(Exception):
@@ -217,15 +317,19 @@ def _count_ended(key: tuple, task: asyncio.Task) -> None:
                   key[0], type(task.exception()).__name__)
 
 
-async def result_of(store: Store, e: Election) -> Result | None:
-    """Return the result of a closed poll. None: the count is slow, and goes on for the next visit.
+async def _count(store: Store, e: Election, key: tuple, count):
+    if key not in e._counts:
+        await store.load_ballots(e)
+        e._counts[key] = await count(e)
+    return e._counts[key]
 
-    Raises CountFailed. Ask `dashboard.is_published` first.
-    """
-    key = (e.id, e.closed_at, e.tie_break_seed)
+
+async def _soon(store: Store, e: Election, count):
+    # A closure that couldn't be saved is undone, and the next one has another time and seed.
+    key = (e.id, count.__name__, e.closed_at, e.tie_break_seed)
     task = _counting.get(key)
     if task is None:
-        task = _counting[key] = asyncio.create_task(_count(store, e))
+        task = _counting[key] = asyncio.create_task(_count(store, e, key, count))
         task.add_done_callback(functools.partial(_count_ended, key))
     await asyncio.wait([task], timeout=COUNT_TIMEOUT)
     if not task.done():
@@ -233,3 +337,16 @@ async def result_of(store: Store, e: Election) -> Result | None:
     if task.exception():
         raise CountFailed
     return task.result()
+
+
+async def result_of(store: Store, e: Election) -> Result | None:
+    """Return the result of a closed poll. None: the count is slow, and goes on for the next visit.
+
+    Raises CountFailed. Ask `dashboard.is_published` first.
+    """
+    return await _soon(store, e, _result)
+
+
+async def comparison_of(store: Store, e: Election) -> Comparison | None:
+    """Compare the methods on a closed poll with `can_compare`, in the same way as `result_of`."""
+    return await _soon(store, e, _comparison)

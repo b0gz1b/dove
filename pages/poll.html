@@ -30,12 +30,7 @@
 {% endmacro %}
 
 {% block content %}
-<nav aria-label="{{ t("You are here") }}">
-{% if not only_server %}
-<a href="/">{{ t("Your servers") }}</a> <span aria-hidden="true">›</span>
-{% endif %}
-<a href="/servers/{{ server.id }}">{{ server.name }}</a>
-</nav>
+{% include "path.html" %}
 {% if result %}
 {% include "result.html" %}
 {% else %}

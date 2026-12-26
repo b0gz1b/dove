@@ -17,6 +17,7 @@ import dashboard
 import i18n
 import poll_page
 import result_facts
+import services
 import sign_in
 import voting as v
 import web
@@ -388,3 +389,159 @@ def test_the_lists_link_to_the_poll(tmp_path):
         assert dashboard.is_published(site.store.get(2))
 
     _run(tmp_path, scenario, _guild())
+
+
+# ---- someone's own ballot ---------------------------------------------------
+def _own(page):
+    return _text("<main>" + page.partition('<section class="panel">')[2].partition("</section>")[0])
+
+
+@pytest.mark.parametrize("rule_key, ballot, said", [
+    ("plurality", "Emma", "You chose Emma."),
+    ("veto", "Emma", "You voted against Emma."),
+    ("approval", ["Dune", "Emma"], "You chose: Dune, Emma"),
+    ("approval", [], "You chose no option."),
+    ("range", {"Dune": 7, "Emma": 2, "Ulysses": 0, "Kim": 1}, "Dune: 7 · Emma: 2"),
+    ("majority_judgment", {"Dune": 5, "Emma": 1, "Ulysses": 0, "Kim": 2}, "Dune: Excellent · Emma: Poor"),
+    ("borda", [["Emma"], ["Dune", "Kim"]], "Your ranking: Emma > Dune = Kim Left out: Ulysses"),
+    ("plurality", v.blank_ballot(), "It is blank"),
+])
+def test_people_find_their_own_ballot(tmp_path, rule_key, ballot, said):
+    fields = _closed(rule_key)
+    fields["ballots"][str(ME)] = ballot
+    own = _own(_see(tmp_path, **fields))
+
+    assert "Your ballot was counted" in own and said in own and "Only you see this." in own
+
+
+def test_nobody_gets_the_ballot_of_someone_else(tmp_path):
+    async def scenario(site):
+        me, holder = str(ME), "8"
+        # (ballots, proxies, ballots cast by proxy) and what I read
+        cases = [
+            (({"9": "Emma"}, {}, {}), "No ballot is recorded as yours"),
+            (({"9": "Emma", me: "Kim"}, {}, {}), "Your ballot was counted You chose Kim."),
+            # My proxy voted, or didn't. I also hold someone's proxy, whose ballot isn't mine.
+            (({"8": "Emma", me: "Kim"}, {me: holder}, {holder: {me: "Dune"}}),
+             "Your proxy's ballot was counted for you You chose Dune."),
+            (({"8": "Emma", me: "Kim"}, {me: holder}, {}), "Your ballot was counted You chose Kim."),
+            (({"8": "Emma"}, {"9": me}, {me: {"9": "Dune"}}), "No ballot is recorded as yours"),
+        ]
+        for (ballots, procurations, proxy_ballots), said in cases:
+            e = await _poll(site.store, "Next book", **_closed(
+                "plurality", ballots=[]) | {"ballots": ballots, "procurations": procurations,
+                                            "proxy_ballots": proxy_ballots})
+            own = _own(await site.page(f"/servers/1/polls/{e.id}"))
+            assert own.startswith(said), said
+            assert "Emma" not in own
+
+    _run(tmp_path, scenario, _guild())
+
+
+def test_the_number_of_a_ballot_is_that_of_the_published_list(tmp_path):
+    async def scenario(site):
+        fields = _closed("plurality") | {"dummy": True}
+        fields["ballots"] = {"8": ["Dune", "Dune"], str(ME): ["Emma", "Kim"]}
+        e = await _poll(site.store, "Next book", **fields)
+        own = _own(await site.page(PAGE))
+        assert "Your ballots were counted" in own and "Number" not in own
+        assert e.ballot_order is None  # a visit draws nothing
+        counting.ensure_ballot_order(e)
+        exported = counting.export_data(e, counting.tally(e), identified=False)["ballots"]
+        own = _own(await site.page(PAGE))
+        found = re.findall(r"You chose (\w+)\. Number (\d+)", own)
+        assert sorted(option for option, _ in found) == ["Emma", "Kim"]
+        assert all(exported[int(number) - 1]["ballot"] == option for option, number in found)
+
+    _run(tmp_path, scenario, _guild())
+
+
+def test_erasing_data_also_hides_whose_ballot_it_was(tmp_path):
+    async def scenario(site):
+        fields = _closed("plurality")
+        fields["ballots"][str(ME)] = "Emma"
+        await _poll(site.store, "Next book", **fields)
+        assert "Your ballot was counted" in await site.page(PAGE)
+        await site.store.save(*services.erase_member(site.store, str(ME)))
+        assert "No ballot is recorded as yours" in await site.page(PAGE)
+
+    _run(tmp_path, scenario, _guild())
+
+
+# ---- rounds -----------------------------------------------------------------
+def test_earlier_rounds_say_who_was_removed_and_where_ballots_went(tmp_path):
+    text = _text(_see(tmp_path, **_closed("irv", MOVES)))
+
+    assert "Round 1: Kim removed" in text and "Round 2: Ulysses removed" in text
+    assert "Round 3" not in text  # the last one is shown first, as the final round
+    assert "Emma 5 (+2) Winner Dune 4" in text
+
+
+def test_the_seats_of_phragmen(tmp_path):
+    ballots = [["Dune", "Emma"]] * 3 + [["Kim"]] * 2
+    text = _text(_see(tmp_path, **_closed("phragmen", ballots)))
+
+    assert "Seat 1: " in text and "Seat 2: Kim" in text
+    assert "A tie for this seat. The random draw is followed here." in text
+
+
+@pytest.mark.parametrize("rule_key", filter(v.shows_count, v.RULES))
+def test_every_round_is_shown(tmp_path, rule_key):
+    async def scenario(site):
+        for seed in range(5):
+            e = await _poll(site.store, "Next book", **_closed(rule_key, seed=seed, voters=7))
+            text = _text(await site.page(f"/servers/1/polls/{e.id}"))
+            rounds = await counting.count_rounds(e)
+            word = "Seat" if rule_key == "phragmen" else "Round"
+            shown = len(re.findall(rf"{word} \d+: ", text))
+            assert shown == len(rounds) - (word == "Round")
+            for count in rounds:
+                for score in count.scores.values():
+                    assert v.format_number(score) in text
+
+    _run(tmp_path, scenario, _guild())
+
+
+# ---- comparison of methods --------------------------------------------------
+def test_the_comparison_gives_the_winners_of_every_method(tmp_path):
+    async def scenario(site):
+        e = await _poll(site.store, "Next book", **_closed("irv", MOVES))
+        assert f'href="{PAGE}/methods"' in await site.page(PAGE)
+        page = await site.page(PAGE + "/methods")
+        text = _text(page)
+        assert "The result is Emma, with the method announced for this poll" in text
+        listed = []
+        for section in re.findall(r"<section>(.*?)</section>", page, re.S):
+            heading = re.search(r"<h2>(.*?)</h2>", section)[1]
+            labels = [re.sub(r"\s*<.*", "", item) for item in re.findall(r"<li>(.*?)</li>", section)]
+            listed += [(label, heading) for label in labels]
+        found = await counting.compare_methods(e)
+        assert len(listed) == len(found) - 1
+        for label, heading in listed:
+            winners = found[label].winners
+            assert "Same result" in heading if winners == ["Emma"] else all(w in heading for w in winners)
+        assert "Pluralité (premier choix uniquement)" in await site.page(PAGE + "/methods?lang=fr")
+
+    _run(tmp_path, scenario, _guild())
+
+
+@pytest.mark.parametrize("fields, status", [
+    ({"status": "open", "rule_key": "irv", "ballot_kind": "ranking"}, 303),
+    (_closed("plurality"), 303),
+    (_closed("irv", []), 303),
+    (_closed("irv") | {"channel": HIDDEN}, 404),
+])
+def test_polls_without_a_comparison(tmp_path, fields, status):
+    async def scenario(site):
+        await _poll(site.store, "Next book", **fields)
+        response = await site.client.get(PAGE + "/methods", allow_redirects=False)
+        assert (response.status, response.headers.get("Location")) == (
+            status, PAGE if status == 303 else None)
+
+    _run(tmp_path, scenario, _guild())
+
+
+def test_the_comparison_waits_until_the_result_is_posted(tmp_path):
+    text = _text(_see(tmp_path, path=PAGE + "/methods", **_closed("irv", MOVES, pending_results_page=0)))
+
+    assert "The result isn't ready yet" in text and "Emma" not in text
