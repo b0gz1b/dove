@@ -4523,21 +4523,21 @@ RULE_CHOICES = _localized_rule_choices()
 @app_commands.choices(rule=RULE_CHOICES)
 async def create(
     interaction: discord.Interaction,
-    title: app_commands.Range[str, 1, 150],
+    title: app_commands.Range[str, 1, services.MAX_TITLE],
     rule: app_commands.Choice[str],
     candidates: str | None = None,
     open_submissions: bool = False,
-    k: app_commands.Range[int, 1, 24] | None = None,
+    k: app_commands.Range[int, 1, services.MAX_K] | None = None,
     points: str | None = None,
-    max_grade: app_commands.Range[int, 1, 100] | None = None,
-    duration_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
+    max_grade: app_commands.Range[int, 1, services.MAX_GRADE] | None = None,
+    duration_minutes: app_commands.Range[int, 1, services.MAX_MINUTES] | None = None,
     public_ballots: bool = False,
     dummy: bool = False,
     start_at: app_commands.Range[str, 1, 50] | None = None,
     manual_start: bool = False,
-    max_suggestions: app_commands.Range[int, 1, 100] = 5,
+    max_suggestions: app_commands.Range[int, 1, services.MAX_SUGGESTIONS] = 5,
     eligible_role: discord.Role | None = None,
-    reminder_minutes: app_commands.Range[int, 1, 60 * 24 * 30] | None = None,
+    reminder_minutes: app_commands.Range[int, 1, services.MAX_MINUTES] | None = None,
     time_zone: app_commands.Range[str, 1, 50] | None = None,
     more_settings: bool = False,
 ):
@@ -4686,7 +4686,8 @@ class OptionsForm(_Form):
         self.title_field = None
         if title is not None:
             self.title_field = discord.ui.TextInput(
-                label=_t(guild_id, "Title")[:45], default=title[:150], max_length=150
+                label=_t(guild_id, "Title")[:45], default=title[:services.MAX_TITLE],
+                max_length=services.MAX_TITLE,
             )
             self.add_item(self.title_field)
         self.field = discord.ui.TextInput(
@@ -5653,10 +5654,10 @@ async def close(interaction: discord.Interaction, election_id: int):
 async def edit(
     interaction: discord.Interaction,
     election_id: int,
-    title: app_commands.Range[str, 1, 150] | None = None,
-    duration_minutes: app_commands.Range[int, 0, 60 * 24 * 30] | None = None,
+    title: app_commands.Range[str, 1, services.MAX_TITLE] | None = None,
+    duration_minutes: app_commands.Range[int, 0, services.MAX_MINUTES] | None = None,
     start_at: app_commands.Range[str, 1, 50] | None = None,
-    reminder_minutes: app_commands.Range[int, 0, 60 * 24 * 30] | None = None,
+    reminder_minutes: app_commands.Range[int, 0, services.MAX_MINUTES] | None = None,
 ):
     e = await _get(interaction, election_id)
     if not e:

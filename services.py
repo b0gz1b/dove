@@ -22,6 +22,12 @@ from store import FINISHED, Election, OptionSubmission, Store
 # Ballots one person can cast in a test poll. They all count, and long counts slow the bot down.
 MAX_TEST_BALLOTS = 100
 MAX_QUORUM = 100_000
+# Discord's command and forms refuse larger values before they get here. A web page can't.
+MAX_TITLE = 150
+MAX_MINUTES = 60 * 24 * 30  # for a duration or a reminder
+MAX_GRADE = 100
+MAX_K = 24
+MAX_SUGGESTIONS = 100  # that one member can have waiting for approval
 
 
 def _parse_start_at(value: str | None) -> float | None:
@@ -87,6 +93,21 @@ def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None
         raise v.BallotError("The reminder must come after voting opens and before it closes.")
 
 
+def _parse_title(title: str) -> str:
+    title = " ".join(title.splitlines())  # a line break could pass for a message from DOVE
+    if not title.strip() or len(title) > MAX_TITLE:
+        raise v.BallotError("The title must have from 1 to 150 characters.")
+    return title
+
+
+def _check_minutes(duration_minutes: int | None, reminder_minutes: int | None) -> None:
+    if duration_minutes is not None and not 1 <= duration_minutes <= MAX_MINUTES:
+        raise v.BallotError("Voting must last from 1 minute to 30 days (43200 minutes).")
+    if reminder_minutes is not None and not 1 <= reminder_minutes <= MAX_MINUTES:
+        raise v.BallotError("The reminder must come from 1 minute to 30 days (43200 minutes) "
+                            "before voting closes.")
+
+
 def parse_quorum(quorum: int | str | None) -> int | None:
     """Read a number of ballots, as typed in a form. Empty: no quorum."""
     text = re.sub(r"\s", "", str(quorum or ""))
@@ -110,7 +131,17 @@ def check_settings(
     reminder_minutes: int | None = None,
     time_zone: str | None = None,
 ) -> float | None:
-    """Refuse settings that don't fit together. Return the time at which voting is to open."""
+    """Refuse settings that are out of range or don't fit together.
+
+    Return the time at which voting is to open.
+    """
+    if rule_key not in v.RULES:
+        raise v.BallotError("Choose a voting method from the list.")
+    _check_minutes(duration_minutes, reminder_minutes)
+    if k is not None and not 1 <= k <= MAX_K:
+        raise v.BallotError("`k` must be from 1 to 24.")
+    if max_grade is not None and not 1 <= max_grade <= MAX_GRADE:
+        raise v.BallotError("The highest grade must be from 1 to 100.")
     if time_zone is not None:
         dates.find_zone(time_zone)
         if rule_key != "approval":
@@ -189,6 +220,9 @@ async def create_election(
         max_grade=max_grade, duration_minutes=duration_minutes, start_at=start_at,
         manual_start=manual_start, reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
+    title = _parse_title(title)
+    if max_suggestions is not None and not 1 <= max_suggestions <= MAX_SUGGESTIONS:
+        raise v.BallotError("A member can have from 1 to 100 suggestions waiting for approval.")
     quorum = parse_quorum(quorum)
     spec = v.RULES[rule_key]
     date_options = {}
@@ -284,7 +318,7 @@ def _planned_duration(election: Election) -> tuple[int | None, bool]:
     # A poll that opened when it was created, and whose closing time hasn't been changed, shows
     # it exactly. Others keep it when voting opens, except those opened by older versions.
     minutes = (election.closes_at - election.created_at) / 60
-    if 1 <= round(minutes) <= 60 * 24 * 30 and abs(minutes - round(minutes)) * 60 < 0.01:
+    if 1 <= round(minutes) <= MAX_MINUTES and abs(minutes - round(minutes)) * 60 < 0.01:
         return round(minutes), False
     return None, True
 
@@ -373,7 +407,7 @@ def poll_from_discord(question: str, answers: list[str]) -> tuple[dict, list[str
         return " ".join(text.split())
 
     settings = {
-        "title": one_line(question)[:150].rstrip(),  # Discord allows 300 characters
+        "title": one_line(question)[:MAX_TITLE].rstrip(),  # Discord allows 300 characters
         "rule_key": None,
         "open_submissions": False,
         "k": None,
@@ -658,6 +692,9 @@ def edit_election(
             "A poll that collects options can't have a start time or a manual start. Start it "
             "with `/election start`."
         )
+    if title is not None:
+        title = _parse_title(title)
+    _check_minutes(duration_minutes or None, reminder_minutes or None)
     starts_at = _parse_start_at(start_at)
     reminder = election.reminder_minutes if reminder_minutes is None else reminder_minutes or None
     now = time.time()
