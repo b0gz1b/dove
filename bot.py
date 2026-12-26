@@ -26,6 +26,7 @@ import weakref
 from fractions import Fraction
 from pathlib import Path
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -4620,15 +4621,6 @@ def _settings_refusal(
     return None
 
 
-def _can_mention(role: discord.Role | None, permissions: discord.Permissions) -> bool:
-    """Say if someone with these permissions could mention this role. @everyone never counts."""
-    return (
-        role is not None
-        and not role.is_default()
-        and (role.mentionable or permissions.mention_everyone)
-    )
-
-
 async def _may_mention_in_poll(interaction: discord.Interaction, e: Election) -> bool:
     """Say if someone could mention the poll's role in its channel, which may not be this one."""
     guild = interaction.guild
@@ -4637,7 +4629,7 @@ async def _may_mention_in_poll(interaction: discord.Interaction, e: Election) ->
         channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
             e.channel_id
         )
-        return _can_mention(
+        return access.can_mention(
             guild.get_role(e.eligible_role_id), channel.permissions_for(interaction.user)
         )
     except DISCORD_ERRORS as exc:
@@ -4647,7 +4639,7 @@ async def _may_mention_in_poll(interaction: discord.Interaction, e: Election) ->
 
 def _may_mention_role(interaction: discord.Interaction, poll: dict) -> bool:
     role_id = poll["eligible_role_id"]
-    return role_id is not None and _can_mention(
+    return role_id is not None and access.can_mention(
         interaction.guild.get_role(role_id), interaction.permissions
     )
 
@@ -4903,21 +4895,36 @@ def _not_copied_text(guild_id: int | None, what: str) -> str:
 
 
 def _create_refusal(interaction: discord.Interaction) -> str | None:
-    """Say why the person may not use `/election create` here, as far as the bot can know.
-
-    A server's Integrations settings aren't read: they restrict this command separately.
-    """
-    permissions = interaction.permissions
-    channel = interaction.channel
-    if isinstance(channel, discord.Thread):
-        can_write = permissions.send_messages_in_threads and (
-            not channel.locked or permissions.manage_threads
-        )
-    else:
-        can_write = permissions.send_messages
-    if permissions.use_application_commands and can_write:
+    """Say why the person may not use `/election create` here, as far as the bot can know."""
+    if access.can_create(interaction.channel, interaction.permissions):
         return None
     return _t(interaction.guild_id, "You can't create polls in this channel.")
+
+
+def _missing_permissions(channel, permissions: discord.Permissions) -> list[str]:
+    """Name, in English, what DOVE may not do in a channel and needs to run a poll there."""
+    needed = {
+        "view_channel": "View Channel",
+        "send_messages": "Send Messages",
+        "embed_links": "Embed Links",
+        "read_message_history": "Read Message History",
+    }
+    if isinstance(channel, discord.Thread):
+        del needed["send_messages"]
+        needed["send_messages_in_threads"] = "Send Messages in Threads"
+    return [label for name, label in needed.items() if not getattr(permissions, name)]
+
+
+async def _record_message(client: discord.Client, e: Election, message_id: int):
+    """Finish creating a poll once its message is posted."""
+    e.message_id = message_id
+    try:
+        await store.save(e)
+    except Exception:
+        # The poll works. `auto_close` saves its message number later.
+        log.exception("Couldn't save the message number of election %s", e.id)
+    if e.is_open:
+        await _announce_opening(client, e)
 
 
 async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
@@ -4939,49 +4946,30 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
 
     try:
         response = await interaction.response.send_message(embed=poll_embed(e), view=poll_view(e))
-        e.message_id = response.message_id
+        message_id = response.message_id
     except Exception as exc:
         # Discord may have posted the poll all the same, and people may already vote in it.
         try:
-            e.message_id = (await interaction.original_response()).id
+            message_id = (await interaction.original_response()).id
         except discord.NotFound:
             await _delete_elections(e)  # without a message, nobody could vote in it
             raise exc from None
-    try:
-        await store.save(e)
-    except Exception:
-        # The poll works. `auto_close` saves its message number later.
-        log.exception("Couldn't save the message number of election %s", e.id)
-    if e.is_open:  # before the private notes below, which can fail
-        await _announce_opening(interaction.client, e)
+    await _record_message(interaction.client, e, message_id)  # before the notes, which can fail
     # Creating a poll answers a command, which needs no permission. Updating it does.
-    needed = {
-        "view_channel": "View Channel",
-        "send_messages": "Send Messages",
-        "embed_links": "Embed Links",
-        "read_message_history": "Read Message History",
-    }
-    if isinstance(interaction.channel, discord.Thread):
-        del needed["send_messages"]
-        needed["send_messages_in_threads"] = "Send Messages in Threads"
-    missing = [
-        _t(e.guild_id, label)
-        for name, label in needed.items()
-        if not getattr(interaction.app_permissions, name)
-    ]
+    missing = _missing_permissions(interaction.channel, interaction.app_permissions)
     if missing:
         await interaction.followup.send(
             _t(
                 e.guild_id,
                 "DOVE can't update this poll or post its results until it has these permissions "
                 "in this channel: {permissions}.",
-                permissions=", ".join(f"**{label}**" for label in missing),
+                permissions=", ".join(f"**{_t(e.guild_id, label)}**" for label in missing),
             ),
             ephemeral=True,
         )
     if e.mention_role:
         role = interaction.guild.get_role(e.eligible_role_id)
-        if not _can_mention(role, interaction.app_permissions):
+        if not access.can_mention(role, interaction.app_permissions):
             await interaction.followup.send(
                 _t(
                     e.guild_id,
@@ -4993,6 +4981,81 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
                 ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
+
+
+class MaybePosted(Exception):
+    """Discord didn't say whether it posted a poll. The poll is kept: people may be voting."""
+
+    def __init__(self, e: Election):
+        super().__init__(f"Discord didn't confirm the message of election {e.id}")
+        self.election = e
+
+
+async def post_poll(client: discord.Client, member: discord.Member, channel, **poll) -> Election:
+    """Create a poll and post it in a channel, without a command. For the website (#231).
+
+    `member` was just fetched from Discord, which checks nothing else here. `poll` is given to
+    `services.create_election`, and its `typed_in` is the member's language.
+
+    Raises `BallotError` if the poll is refused, a Discord error if its message is, and
+    `MaybePosted` if nobody knows. In the first two cases, the poll doesn't exist.
+    """
+    allowed = await access.can_create_without_command(member, channel)
+    if allowed is None:
+        raise v.BallotError("Discord couldn't check your permissions. Please try again.")
+    if not allowed:
+        raise v.BallotError("You can't create polls in this channel.")
+    guild = channel.guild
+    missing = _missing_permissions(channel, channel.permissions_for(guild.me))
+    if missing:
+        labels = ", ".join(f"**{label}**" for label in missing)
+        raise v.BallotError(f"DOVE needs these permissions in this channel: {labels}.")
+    role_id = poll.get("eligible_role_id")
+    role = None if role_id is None else guild.get_role(role_id)
+    if role_id is not None and role is None:
+        raise v.BallotError("The role chosen for this poll no longer exists. Choose another one.")
+    if poll.get("mention_role") and not access.can_mention(role, channel.permissions_for(member)):
+        raise v.BallotError("You can't mention this role in this channel.")
+
+    e = await services.create_election(
+        store, guild_id=guild.id, channel_id=channel.id, creator_id=member.id, **poll
+    )
+    await _record_message(client, e, await _send_new_poll(channel, e))
+    return e
+
+
+@_for_everyone
+async def _send_new_poll(channel, e: Election) -> int:
+    """Post a new poll and return the number of its message."""
+    # With the same nonce, Discord doesn't post a second message if only its answer was lost.
+    nonce = secrets.token_hex(8)
+    maybe_posted = False
+    for last_try in (False, True):
+        try:
+            message = await channel.send(
+                # Discord shows who used a command, but not who used the website.
+                _t(e.guild_id, "Poll created by {member}", member=f"<@{e.creator_id}>"),
+                embed=poll_embed(e),
+                view=poll_view(e),
+                nonce=nonce,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return message.id
+        except Exception as exc:
+            refused = not isinstance(exc, DISCORD_ERRORS) or (
+                isinstance(exc, discord.HTTPException) and 400 <= exc.status < 500
+            )
+            if not refused:
+                log.warning("Discord didn't confirm the message of election %s: %s", e.id, exc)
+                # Without a connection, Discord received nothing.
+                maybe_posted |= not isinstance(exc, aiohttp.ClientConnectorError)
+                if not last_try:
+                    await asyncio.sleep(1)
+                    continue
+            if maybe_posted:
+                raise MaybePosted(e) from exc
+            await _delete_elections(e)  # without a message, nobody could vote in it
+            raise
 
 
 @bot.tree.context_menu(name="Copy this poll")

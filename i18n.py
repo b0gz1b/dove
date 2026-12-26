@@ -339,6 +339,10 @@ _FR = {
     "Title": "Titre",
     "Give at most 25 options, one per line.": "Indiquez au plus 25 options, une par ligne.",
     "This isn't a poll. Use this on the message where DOVE posted a poll.": "Ce n'est pas un sondage. Utilisez ceci sur le message où DOVE a publié un sondage.",
+    "Discord couldn't check your permissions. Please try again.": "Discord n'a pas pu vérifier vos permissions. Veuillez réessayer.",
+    "The role chosen for this poll no longer exists. Choose another one.": "Le rôle choisi pour ce sondage n'existe plus. Choisissez-en un autre.",
+    "You can't mention this role in this channel.": "Vous ne pouvez pas mentionner ce rôle dans ce salon.",
+    "Poll created by {member}": "Sondage créé par {member}",
     "You can't create polls in this channel.": "Vous ne pouvez pas créer de sondage dans ce salon.",
     "Only one role could vote in this poll, and it no longer exists. So that the new poll isn't open to everyone, create it with `/election create`.": "Seul un rôle pouvait voter dans ce sondage, et il n'existe plus. Pour que le nouveau sondage ne soit pas ouvert à tous, créez-le avec `/election create`.",
     "Not copied: the options that members suggested.": "Non copiées : les options proposées par les membres.",
@@ -612,6 +616,10 @@ def ballot_error(error: Exception, language: str) -> str:
         for spec in v.RULES.values():
             methods = methods.replace(spec.label, spec.label_fr)
         return f"`{unused[1]}` ne s'applique qu'à ces méthodes : {methods}. Retirez ce paramètre ou choisissez l'une d'elles."
+    missing = re.match(r"^DOVE needs these permissions in this channel: (.+)\.$", text)
+    if missing:
+        labels = re.sub(r"\*\*(.+?)\*\*", lambda m: f"**{_FR.get(m[1], m[1])}**", missing[1])
+        return f"DOVE a besoin de ces permissions dans ce salon : {labels}."
     patterns = (
         (r"^“(.+?)” can be read two ways\. Write the month in words, or the date like `2027-01-09`\.$", r"« \1 » peut se lire de deux façons. Écrivez le mois en toutes lettres, ou la date sous la forme `2027-01-09`."),
         (r"^Couldn't read “(.+?)” as a date and a time\. Write it like `2027-01-09 20:00`\.$", r"Impossible de lire « \1 » comme une date et une heure. Écrivez par exemple `2027-01-09 20:00`."),

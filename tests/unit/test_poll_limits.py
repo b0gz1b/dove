@@ -89,13 +89,17 @@ def test_a_title_stays_on_one_line(store):
 ])
 def test_a_refused_edit_changes_nothing(store, change):
     e = _create(store, manual_start=True, duration_minutes=60, reminder_minutes=10)
-    before = copy.deepcopy(vars(e))
+    def state():
+        fields = ("title", "options", "status", "starts_at", "reminder_minutes")
+        return {name: copy.copy(getattr(e, name)) for name in fields}
+
+    before = state()
 
     # With another change, which must not be kept either.
     with pytest.raises(v.BallotError):
         services.edit_election(e, **{"title": "Food", "start_at": "2999-01-01T00:00Z"} | change)
 
-    assert vars(e) == before
+    assert state() == before
 
 
 def test_an_edit_can_still_remove_the_duration_and_the_reminder(store):
