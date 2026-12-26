@@ -116,10 +116,20 @@ class Election:
     reminded_for: float | None = None
     # Only members with this role can vote. None: everyone.
     eligible_role_id: int | None = None
+    # Mention that role when voting opens and with the reminder.
+    mention_role: bool = False
+    # Let people take part without choosing. Their ballot is then `voting.blank_ballot()`.
+    blank_ballots: bool = False
+    # Ballots needed for the result to be valid, blank ones included. None: no minimum.
+    quorum: int | None = None
+    # Members who had the poll's role when it closed. None: no role, or Discord didn't say.
+    role_members: int | None = None
     # Version of the voting rules that counts this poll (voting.CURRENT_RULES when it was created).
     rules_version: int = 0
     # Ballots cast by proxy holders: {holder: {voter: ballot}}. Saved with the poll's metadata.
     proxy_ballots: dict[str, dict[str, object]] = field(default_factory=dict)
+    # For a poll about dates: {"zone": "Europe/Paris", "times": {option name: timestamp}}.
+    date_options: dict = field(default_factory=dict)
     _dirty_ballots: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     # Counts of a closed poll, never saved. Kept here so that they go away with the poll.
     _counts: dict = field(default_factory=dict, init=False, repr=False, compare=False)

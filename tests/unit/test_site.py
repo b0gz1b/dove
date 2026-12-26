@@ -38,7 +38,7 @@ def test_the_committed_data_is_up_to_date():
 def test_the_data_matches_the_command():
     limits = DATA["limits"]
 
-    assert set(DATA["settings"]) | {"eligible_role"} == set(PARAMETERS)
+    assert set(DATA["settings"]) | {"eligible_role", "time_zone", "more_settings"} == set(PARAMETERS)
     for name in ("k", "max_grade", "duration_minutes", "reminder_minutes", "max_suggestions"):
         assert limits[name] == [PARAMETERS[name].min_value, PARAMETERS[name].max_value], name
     assert limits["title_length"] == PARAMETERS["title"].max_value
@@ -142,7 +142,7 @@ console.log(JSON.stringify(states.map((state) => builder.build(data, state))));
 def build(states):
     done = subprocess.run(
         [NODE, "-e", _RUNNER, str(SITE / "data.js"), str(SITE / "builder.js")],
-        input=json.dumps(states), capture_output=True, text=True, check=True, timeout=60,
+        input=json.dumps(states), capture_output=True, encoding="utf-8", check=True, timeout=60,
     )
     return json.loads(done.stdout)
 

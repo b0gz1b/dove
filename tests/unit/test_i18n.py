@@ -5,7 +5,7 @@ from pathlib import Path
 import i18n
 
 ROOT = Path(i18n.__file__).parent
-TREES = {name: ast.parse((ROOT / name).read_text()) for name in ("bot.py", "services.py", "voting.py")}
+TREES = {name: ast.parse((ROOT / name).read_text(encoding="utf-8")) for name in ("bot.py", "dates.py", "services.py", "voting.py")}
 
 
 def _texts(node):

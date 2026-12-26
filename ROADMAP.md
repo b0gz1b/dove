@@ -14,17 +14,9 @@ Each numbered line is one pull request unless it says otherwise.
 
 5. #205.
 
-### Features
-
-22. #213, after the next release: it adds an `Election` field.
-23. #186.
-24. #185 in two pull requests, blank ballots first. Then #218, which goes with the quorum.
-25. #210, after #168.
-27. #212, alone: it touches many messages.
-
 ### Later, without a date
 
-#215, #219 and #220 (after #183).
+#219 and #220 (after #183).
 
 After 1.0: the other phases of #231, the web dashboard, in the order of the issue. Its groundwork comes after #164 and #166, and creating polls from the web after #165 and #189.
 
@@ -49,8 +41,18 @@ The owner chose these on 24 December 2026. Follow them instead of the "For the o
 
 Chosen on 25 December 2026:
 
+- **Two activities (#215), chosen on 26 December 2026:** if fewer than 5 people cast ballots that choose something, only people who can publish the ballots can use it. The button is only under `/election results`, not under the results posted at closing, and not for rankings of 3 options.
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
 - **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
+
+Defaults chosen while writing them, which the owner has not reviewed one by one:
+
+- **#186:** opening a poll and its reminder mention the role only if the creator could mention it. Changing the reminder after it was posted turns the mention off if that person couldn't.
+- **#185:** the quorum counts ballots, blank and proxy ones included. A blank ballot is called "vote blanc" in French, not an abstention.
+- **#210:** the setting `max_grade` turns numbers on. The files exported keep numbers.
+- **#212:** direct messages and dates used as option names stay in the server's language.
+
+- **#215:** an option suits a voter who approved it, ranked it first or second, or gave it their best grade. After two options tied for first, nothing is second.
 
 Defaults suggested by the audit, which the owner has not reviewed one by one:
 
@@ -82,7 +84,7 @@ Direct messages that are delivered, because the test members don't exist. `tests
 
 ## Limits to know before adding a command
 
-- `/election` has 24 of the 25 subcommands Discord allows, and about 7,700 of the 8,000 characters. A unit test fails when either limit is passed. Put new commands in `/settings`, `/privacy` or a new group.
+- `/election` has 24 of the 25 subcommands Discord allows, and all but a few of the 8,000 characters. A unit test fails when either limit is passed. Put new commands in `/settings`, `/privacy` or a new group, and new settings of a poll in the form that `more_settings` opens (`OptionsForm`), which can have one more field.
 - The bot deletes polls by itself in two cases: the `/settings retention` period, and 30 days after a server removes the bot. Both go through `services.expired_elections`. Treat any change there as high risk, and test which polls are kept as well as which are deleted.
 
 ## How to work through this

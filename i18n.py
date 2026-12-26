@@ -248,7 +248,7 @@ _FR = {
     "The poll couldn't be cancelled, so nothing changed. Please try again.": "Le sondage n'a pas pu être annulé, donc rien n'a changé. Veuillez réessayer.",
     "Finished polls no longer contain any of your data.": "Les sondages terminés ne contiennent plus aucune de vos données.",
     "Your data was erased, but this isn't saved yet. DOVE will keep trying. Use `/privacy erase` again in a few minutes to check.": "Vos données ont été effacées, mais ce n'est pas encore enregistré. DOVE va réessayer. Utilisez de nouveau `/privacy erase` dans quelques minutes pour vérifier.",
-    "DOVE now speaks **{language}** on this server.": "DOVE parle maintenant **{language}** sur ce serveur.",
+    "Polls and other public messages are now in **{language}**. Private answers are in each member's Discord language if it is English or French, and in this one otherwise.": "Les sondages et les autres messages publics sont maintenant en **{language}**. Les réponses privées sont dans la langue Discord de chaque membre si c'est le français ou l'anglais, et dans celle-ci sinon.",
     "English": "anglais",
     "French": "français",
     "How to vote": "Comment voter",
@@ -288,6 +288,13 @@ _FR = {
     "Give between 2 and 25 options, separated by commas.": "Indiquez de 2 à 25 options, séparées par des virgules.",
     "Give between 2 and 25 options, one per line.": "Indiquez de 2 à 25 options, une par ligne.",
     "New poll": "Nouveau sondage",
+    "Dates, one per line": "Dates, une par ligne",
+    "Pick every date that suits you.": "Choisissez toutes les dates qui vous conviennent.",
+    "Voting must open before the first date.": "Le vote doit ouvrir avant la première date.",
+    "Unknown time zone. Use a name such as `Europe/Paris` or `America/Montreal`.": "Fuseau horaire inconnu. Utilisez un nom comme `Europe/Paris` ou `America/Montreal`.",
+    "Polls about dates use Approval voting.": "Les sondages sur des dates utilisent le vote par approbation (Approval).",
+    "A poll about dates can't collect options.": "Un sondage sur des dates ne peut pas recueillir d'options.",
+    "With `time_zone`, leave `candidates` out and type one date per line.": "Avec `time_zone`, laissez `candidates` vide et saisissez une date par ligne.",
     "Correct options": "Corriger les options",
     "Choose the option to correct:": "Choisissez l'option à corriger :",
     "Choose an option": "Choisissez une option",
@@ -313,6 +320,45 @@ _FR = {
     "Only one role could vote in this poll, and it no longer exists. So that the new poll isn't open to everyone, create it with `/election create`.": "Seul un rôle pouvait voter dans ce sondage, et il n'existe plus. Pour que le nouveau sondage ne soit pas ouvert à tous, créez-le avec `/election create`.",
     "Not copied: the options that members suggested.": "Non copiées : les options proposées par les membres.",
     "Not copied: the duration, which the old poll didn't keep. Set it with `/election edit` if needed.": "Non copiée : la durée, que l'ancien sondage n'a pas conservée. Définissez-la avec `/election edit` au besoin.",
+    "Mention the role when voting opens and with the reminder": "Mentionner le rôle à l'ouverture du vote et avec le rappel",
+    "More settings": "Autres réglages",
+    "The role won't be mentioned, because you can't mention it yourself.": "Le rôle ne sera pas mentionné, car vous ne pouvez pas le mentionner vous-même.",
+    "DOVE can't notify <@&{role}> yet. Allow anyone to mention this role, or give DOVE the permission **Mention @everyone, @here, and All Roles** in this channel.": "DOVE ne peut pas encore notifier <@&{role}>. Autorisez tout le monde à mentionner ce rôle, ou donnez à DOVE la permission **Mentionner @everyone, @here et tous les rôles** dans ce salon.",
+    "Voting is open in **{title}**.": "Le vote est ouvert dans **{title}**.",
+    "Cast a blank ballot": "Voter blanc",
+    "If you tick this, your grades aren't used.": "Si vous cochez cette case, vos notes ne sont pas utilisées.",
+    "**Blank ballot**": "**Bulletin blanc**",
+    "Every ballot is blank. Ballots: {count}.": "Tous les bulletins sont blancs. Bulletins : {count}.",
+    "{count}, including {blank} blank": "{count}, dont {blank} blanc",
+    "{count}, including {blank} blank ones": "{count}, dont {blank} blancs",
+    "You can also cast a blank ballot: it shows that you took part, without counting for or against any option.": "Vous pouvez aussi voter blanc : cela montre que vous avez participé, sans compter pour ou contre une option.",
+    "Allow blank ballots, to take part without choosing": "Autoriser le vote blanc, pour participer sans choisir",
+    "Quorum": "Quorum",
+    "Needs {count} ballot to be valid": "{count} bulletin nécessaire pour être valable",
+    "Needs {count} ballots to be valid": "{count} bulletins nécessaires pour être valable",
+    "**Quorum not reached: {count} of {quorum}.** This result is only indicative.": "**Quorum non atteint : {count} sur {quorum}.** Ce résultat n'est qu'indicatif.",
+    "Quorum: {quorum}": "Quorum : {quorum}",
+    "Full ranking (indicative)": "Classement complet (indicatif)",
+    "Quorum: ballots needed (optional)": "Quorum de bulletins (facultatif)",
+    "The quorum must be a whole number of ballots, from 1 to 100000.": "Le quorum doit être un nombre entier de bulletins, de 1 à 100000.",
+    "The new reminder won't mention the role, because you can't mention it yourself.": "Le nouveau rappel ne mentionnera pas le rôle, car vous ne pouvez pas le mentionner vous-même.",
+    "Turnout": "Participation",
+    "{count} ballot for {members} members with <@&{role}>": "{count} bulletin pour {members} membres ayant le rôle <@&{role}>",
+    "{count} ballots for {members} members with <@&{role}>": "{count} bulletins pour {members} membres ayant le rôle <@&{role}>",
+    "Nothing is saved until you press **Save** or **Cast a blank ballot**, which add another ballot.": "Rien n'est enregistré tant que vous n'avez pas cliqué sur **Enregistrer** ou **Voter blanc**, qui ajoutent un bulletin de plus.",
+    "The saved ballot doesn't change until you press **Save** or **Cast a blank ballot**.": "Le bulletin enregistré ne change pas tant que vous n'avez pas cliqué sur **Enregistrer** ou **Voter blanc**.",
+    "Nothing is saved until you press **Save** or **Cast a blank ballot**.": "Rien n'est enregistré tant que vous n'avez pas cliqué sur **Enregistrer** ou **Voter blanc**.",
+    "Grade each option with a word, from **{worst}** to **{best}**.": "Attribuez une mention à chaque option, de **{worst}** à **{best}**.",
+    "median grade: {grade}": "mention médiane : {grade}",
+    "Median grade": "Mention médiane",
+    "Grades given": "Mentions attribuées",
+    "Grades given (continued)": "Mentions attribuées (suite)",
+    "Choose a grade for **{option}**:": "Choisissez une mention pour **{option}** :",
+    "Every option has a grade. To change one, choose it in the menu.": "Chaque option a une mention. Pour en changer une, choisissez l'option dans le menu.",
+    "This menu has expired: the grades on it weren't saved. Open it again to vote.": "Ce menu a expiré : les mentions qui y figuraient n'ont pas été enregistrées. Ouvrez-le à nouveau pour voter.",
+    "Choose a word for every option, such as “Good”. Some polls use numbers instead.": "Choisissez une mention pour chaque option, comme « Bien ». Certains sondages utilisent plutôt des nombres.",
+    "Set `max_grade` when you create the poll to grade with numbers instead of words.": "Définissez `max_grade` à la création du sondage pour noter avec des nombres plutôt que des mentions.",
+    "**Quorum not reached: {count} of {quorum}.**": "**Quorum non atteint : {count} sur {quorum}.**",
     "Not copied: the reminder, which needs a longer duration.": "Non copié : le rappel, qui exige une durée plus longue.",
     "Not copied: the start time, so voting is already open.": "Non copiée : l'heure de début, le vote est donc déjà ouvert.",
     "Options, one per line": "Options, une par ligne",
@@ -469,6 +515,21 @@ _FR = {
     "{title}: counted again": "{title} : nouveau dépouillement",
     "The new count couldn't be posted in the poll's channel. Check that DOVE can send messages and embeds there.": "Impossible de publier le nouveau dépouillement dans le salon du sondage. Vérifiez que DOVE peut y envoyer des messages et intégrer des liens.",
     "Posted in {channel}.": "Publié dans {channel}.",
+    "Two activities?": "Deux activités ?",
+    "{title}: two options": "{title} : deux options",
+    "{first} and {second}": "{first} et {second}",
+    "Voters who get one of their first two choices: **{count} of {total}**.": "Votants qui obtiennent l'un de leurs deux premiers choix : **{count} sur {total}**.",
+    "Voters who get an option they approved: **{count} of {total}**.": "Votants qui obtiennent une option qu'ils ont approuvée : **{count} sur {total}**.",
+    "Voters who get an option they gave their best grade: **{count} of {total}**.": "Votants qui obtiennent une option à laquelle ils ont donné leur meilleure note : **{count} sur {total}**.",
+    "No two options suit anyone: nobody chose any.": "Aucune paire d'options ne convient à qui que ce soit : personne n'en a choisi.",
+    "All pairs of options do equally well.": "Toutes les paires d'options se valent.",
+    "{count} pairs do equally well:": "{count} paires se valent :",
+    "- and {count} more": "- et {count} de plus",
+    "The first two in the ranking would suit {count}.": "Les deux premières du classement conviendraient à {count}.",
+    "They are also the first two in the ranking.": "Ce sont aussi les deux premières du classement.",
+    "The first two in the ranking are one of these pairs.": "Les deux premières du classement forment l'une de ces paires.",
+    "This is only a suggestion. The result of the poll doesn't change.": "Ce n'est qu'une suggestion. Le résultat du sondage ne change pas.",
+    "Fewer than {count} people cast ballots that choose something in this poll. The answer could reveal how they voted, so only the poll creator or someone with **Manage Server** can see it.": "Moins de {count} personnes ont déposé des bulletins exprimant un choix dans ce sondage. La réponse pourrait révéler comment elles ont voté : seuls le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent la voir.",
 }
 
 
@@ -478,9 +539,19 @@ def language_for(store, guild_id: int | None) -> str:
     return store.guild_setting(guild_id, "language", "en")
 
 
-def tr(store, guild_id: int | None, text: str, **values) -> str:
-    translated = _FR.get(text, text) if language_for(store, guild_id) == "fr" else text
+def supported(locale) -> str | None:
+    """Return the language of a Discord locale, such as `en-US`, or None if there are no texts."""
+    language = str(locale).partition("-")[0]
+    return language if language in ("en", "fr") else None
+
+
+def translate(language: str, text: str, /, **values) -> str:
+    translated = _FR.get(text, text) if language == "fr" else text
     return translated.format(**values) if values else translated
+
+
+def tr(store, guild_id: int | None, text: str, **values) -> str:
+    return translate(language_for(store, guild_id), text, **values)
 
 
 def local_number(text: str, language: str) -> str:
@@ -505,6 +576,13 @@ def ballot_error(error: Exception, language: str) -> str:
             methods = methods.replace(spec.label, spec.label_fr)
         return f"`{unused[1]}` ne s'applique qu'à ces méthodes : {methods}. Retirez ce paramètre ou choisissez l'une d'elles."
     patterns = (
+        (r"^“(.+?)” can be read two ways\. Write the month in words, or the date like `2027-01-09`\.$", r"« \1 » peut se lire de deux façons. Écrivez le mois en toutes lettres, ou la date sous la forme `2027-01-09`."),
+        (r"^Couldn't read “(.+?)” as a date and a time\. Write it like `2027-01-09 20:00`\.$", r"Impossible de lire « \1 » comme une date et une heure. Écrivez par exemple `2027-01-09 20:00`."),
+        (r"^“(.+?)” names another time zone\. All dates of a poll are in the same one\.$", r"« \1 » indique un autre fuseau horaire. Toutes les dates d'un sondage sont dans le même."),
+        (r"^In “(.+?)”, the date doesn't fall on that day of the week\.$", r"Dans « \1 », la date ne tombe pas ce jour de la semaine."),
+        (r"^“(.+?)” doesn't exist in this time zone, as clocks skip that hour\. Choose another time\.$", r"« \1 » n'existe pas dans ce fuseau horaire : les horloges sautent cette heure. Choisissez une autre heure."),
+        (r"^“(.+?)” happens twice in this time zone, as clocks go back\. Choose another time\.$", r"« \1 » a lieu deux fois dans ce fuseau horaire : les horloges reculent. Choisissez une autre heure."),
+        (r"^“(.+?)” is in the past\.$", r"« \1 » est dans le passé."),
         (r"^With (\d+) options, the points `(.+?)` give every option the same score, whatever people vote\. Use points that differ, such as `5,3,1`\.$", r"Avec \1 options, les points `\2` donnent le même score à toutes les options, quels que soient les votes. Utilisez des points différents, par exemple `5,3,1`."),
         (r"^There is no option \*\*(.+?)\*\* \(choose from 1 to (.+?)\)\.$", r"Il n'y a pas d'option **\1** (choisissez de 1 à \2)."),
         (r"^“(.+?)” is ambiguous: (.+?)\.$", r"« \1 » est ambiguë : \2."),

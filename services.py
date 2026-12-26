@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import re
 import secrets
 import time
@@ -13,12 +14,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+import dates
 import voting as v
 from store import Election, OptionSubmission, Store
 
 
 # Ballots one person can cast in a test poll. They all count, and long counts slow the bot down.
 MAX_TEST_BALLOTS = 100
+MAX_QUORUM = 100_000
 
 
 def _parse_start_at(value: str | None) -> float | None:
@@ -50,7 +53,7 @@ def build_rule_options(
     count: int,
     k: int | None,
     points: str | None,
-    max_grade: int,
+    max_grade: int | None,
 ) -> dict:
     options: dict = {}
     if "k" in spec.needs:
@@ -63,8 +66,15 @@ def build_rule_options(
             raise v.BallotError("This method needs `points`, like `5,3,1`.")
         options["points"] = v.parse_points(points, count)
     if "max_grade" in spec.needs:
-        options["max_grade"] = max_grade
+        options |= _grade_scale(spec, max_grade)
     return options
+
+
+def _grade_scale(spec: v.RuleSpec, max_grade: int | None) -> dict:
+    """Majority Judgment uses words unless a highest grade is chosen. They are saved as numbers."""
+    if max_grade is None and spec.key == "majority_judgment":
+        return {"max_grade": v.BEST_WORD, "grade_words": True}
+    return {"max_grade": 10 if max_grade is None else max_grade}
 
 
 def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None) -> None:
@@ -73,6 +83,16 @@ def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None
                             "`duration_minutes`.")
     if reminder_minutes and reminder_minutes >= duration_minutes:
         raise v.BallotError("The reminder must come after voting opens and before it closes.")
+
+
+def parse_quorum(quorum: int | str | None) -> int | None:
+    """Read a number of ballots, as typed in a form. Empty: no quorum."""
+    text = re.sub(r"\s", "", str(quorum or ""))
+    if not text and quorum != 0:
+        return None
+    if not text.isdecimal() or len(text) > 6 or not 1 <= int(text) <= MAX_QUORUM:
+        raise v.BallotError("The quorum must be a whole number of ballots, from 1 to 100000.")
+    return int(text)
 
 
 def check_settings(
@@ -86,8 +106,15 @@ def check_settings(
     start_at: str | None = None,
     manual_start: bool = False,
     reminder_minutes: int | None = None,
+    time_zone: str | None = None,
 ) -> float | None:
     """Refuse settings that don't fit together. Return the time at which voting is to open."""
+    if time_zone is not None:
+        dates.find_zone(time_zone)
+        if rule_key != "approval":
+            raise v.BallotError("Polls about dates use Approval voting.")
+        if open_submissions:
+            raise v.BallotError("A poll about dates can't collect options.")
     _check_reminder(reminder_minutes, duration_minutes)
     scheduled_start = _parse_start_at(start_at)
     if open_submissions and (scheduled_start is not None or manual_start):
@@ -104,6 +131,7 @@ def check_settings(
 def check_settings_before_options(
     *,
     rule_key: str,
+    open_submissions: bool = False,
     k: int | None = None,
     points: str | None = None,
     max_grade: int | None = None,
@@ -111,17 +139,18 @@ def check_settings_before_options(
     start_at: str | None = None,
     manual_start: bool = False,
     reminder_minutes: int | None = None,
+    time_zone: str | None = None,
 ) -> None:
     """Refuse what can be refused before the options are typed.
 
     `create_election` checks everything again, with the number of options.
     """
     check_settings(
-        rule_key=rule_key, k=k, points=points, max_grade=max_grade,
+        rule_key=rule_key, open_submissions=open_submissions, k=k, points=points, max_grade=max_grade,
         duration_minutes=duration_minutes, start_at=start_at, manual_start=manual_start,
-        reminder_minutes=reminder_minutes,
+        reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
-    build_rule_options(v.RULES[rule_key], 25, k, points, max_grade or 10)
+    build_rule_options(v.RULES[rule_key], 25, k, points, max_grade)
 
 
 async def create_election(
@@ -145,18 +174,22 @@ async def create_election(
     manual_start: bool = False,
     max_suggestions: int | None = None,
     eligible_role_id: int | None = None,
+    mention_role: bool = False,
+    blank_ballots: bool = False,
+    quorum: int | str | None = None,
     reminder_minutes: int | None = None,
     option_descriptions: dict[str, str] | None = None,
+    time_zone: str | None = None,
+    typed_in: str | None = None,
 ) -> Election:
     scheduled_start = check_settings(
         rule_key=rule_key, open_submissions=open_submissions, k=k, points=points,
         max_grade=max_grade, duration_minutes=duration_minutes, start_at=start_at,
-        manual_start=manual_start, reminder_minutes=reminder_minutes,
+        manual_start=manual_start, reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
+    quorum = parse_quorum(quorum)
     spec = v.RULES[rule_key]
-    if max_grade is None:
-        max_grade = 10
-
+    date_options = {}
     if open_submissions:
         # Members add more options; `start_election` checks the final number.
         if option_lines is not None:
@@ -167,11 +200,25 @@ async def create_election(
         options = {
             "pending_k": k,
             "pending_points": points,
-            "pending_max_grade": max_grade,
             "duration_minutes": duration_minutes,
         }
+        scale = _grade_scale(spec, max_grade)
+        options["pending_max_grade"] = scale.pop("max_grade")
+        options |= scale
     else:
-        if option_lines is not None:
+        if time_zone is not None:
+            if candidates or option_lines is None:
+                raise v.BallotError(
+                    "With `time_zone`, leave `candidates` out and type one date per line."
+                )
+            zone = dates.find_zone(time_zone)
+            language = election_store.guild_setting(guild_id, "language", "en")
+            times = dates.parse_dates(option_lines, zone, language, typed_in)
+            names = list(times)
+            date_options = {"zone": zone, "times": times}
+            if scheduled_start is not None:
+                _check_before(date_options, scheduled_start)
+        elif option_lines is not None:
             names = v.parse_option_lines(option_lines)
         elif candidates:
             names = v.parse_candidates(candidates)
@@ -218,8 +265,12 @@ async def create_election(
         starts_at=scheduled_start,
         max_suggestions=max_suggestions,
         eligible_role_id=eligible_role_id,
+        mention_role=mention_role and eligible_role_id is not None,
+        blank_ballots=blank_ballots,
+        quorum=quorum,
         reminder_minutes=reminder_minutes,
         rules_version=v.CURRENT_RULES,
+        date_options=date_options,
     )
 
 
@@ -270,7 +321,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
             while scale and not scale[-1]:  # zeros are added back to suit the number of options
                 scale.pop()
             points = ",".join(map(str, scale))
-    if "max_grade" in spec.needs:
+    if "max_grade" in spec.needs and not saved.get("grade_words"):
         max_grade = saved.get("max_grade") or saved.get("pending_max_grade")
 
     duration, unknown = _planned_duration(election)
@@ -297,6 +348,10 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
         "manual_start": draft and not collecting,
         "max_suggestions": election.max_suggestions,
         "eligible_role_id": election.eligible_role_id,
+        "mention_role": election.mention_role,
+        "blank_ballots": election.blank_ballots,
+        "quorum": election.quorum,
+        "time_zone": election.date_options.get("zone"),
         "reminder_minutes": reminder,
         "option_descriptions": {
             name: text for name, text in election.option_descriptions.items()
@@ -332,7 +387,8 @@ def start_election(election: Election, *, now: float | None = None):
             len(election.candidates),
             election.options.get("pending_k"),
             election.options.get("pending_points"),
-            election.options.get("pending_max_grade", 10),
+            None if election.options.get("grade_words")
+            else election.options.get("pending_max_grade", 10),
         )
     elif election.status in ("draft", "scheduled"):
         duration = election.options.get("duration_minutes")
@@ -382,7 +438,8 @@ def _check_still_there(election: Election, name: str) -> None:
 
 
 # What a correction can change. Each is replaced, never changed in place, so that it can be undone.
-_NAMED = ("candidates", "option_descriptions", "option_submitters", "candidate_users", "options")
+_NAMED = ("candidates", "option_descriptions", "option_submitters", "candidate_users", "options",
+          "date_options")
 
 
 def _correction_undo(election: Election, submissions: list[OptionSubmission]):
@@ -406,12 +463,31 @@ def _approved_suggestions(election: Election, name: str) -> list[OptionSubmissio
     ]
 
 
-def rename_option(election: Election, name: str, new: str):
+def _move_date(election: Election, name: str, new: str | None, timestamp: int = 0) -> None:
+    """Keep the date of an option under its new name, or forget it."""
+    times = dict(election.date_options.get("times", {}))
+    times.pop(name, None)
+    if new is not None:
+        times[new] = timestamp
+    election.date_options = election.date_options | {"times": times}
+
+
+def rename_option(
+    election: Election, name: str, new: str, language: str = "en", typed_in: str | None = None
+):
     """Rename an option before voting opens. Everything kept under its name follows.
 
     Return a function that undoes it, and the suggestions whose message must be updated.
     """
     _check_still_there(election, name)
+    timestamp = None
+    if election.date_options:  # the new name must be a date too
+        new, timestamp = dates.parse_date(new, election.date_options["zone"], language, typed_in)
+        if election.starts_at is not None and election.starts_at >= timestamp:
+            raise v.BallotError(_OPENS_TOO_LATE)
+        times = election.date_options.get("times", {})
+        if any(times.get(option) == timestamp for option in election.candidates if option != name):
+            raise v.BallotError("That option is already in the poll or waiting for approval.")
     new = v.parse_candidate_name(new)
     key = v.name_key(new)
     others = [option for option in election.candidates if option != name]
@@ -427,6 +503,8 @@ def rename_option(election: Election, name: str, new: str):
         })
     for submission in submissions:
         submission.name = new
+    if timestamp is not None:
+        _move_date(election, name, new, timestamp)
     return undo, submissions
 
 
@@ -462,6 +540,8 @@ def remove_option(election: Election, name: str, manager_id: str):
     for submission in submissions:
         submission.review_status = "rejected"
         submission.reviewed_by = manager_id
+    if election.date_options:
+        _move_date(election, name, None)
     return undo, submissions
 
 
@@ -513,6 +593,20 @@ def undo_close(election: Election) -> None:
     election.pending_results_page = None
 
 
+_OPENS_TOO_LATE = "Voting must open before the first date."
+
+
+def check_before_dates(election: Election, opening: float) -> None:
+    """Refuse to open the vote of a poll about dates once one of them has passed."""
+    if election.date_options:
+        _check_before(election.date_options, opening)
+
+
+def _check_before(date_options: dict, opening: float) -> None:
+    if opening >= min(date_options.get("times", {}).values(), default=math.inf):
+        raise v.BallotError(_OPENS_TOO_LATE)
+
+
 def edit_election(
     election: Election,
     *,
@@ -550,12 +644,15 @@ def edit_election(
     if reminder_minutes is not None or duration_minutes is not None:
         _check_reminder(reminder, duration)
 
+    if starts_at is not None:
+        check_before_dates(election, starts_at)
+
     if title is not None:
         election.title = title
     if starts_at is not None:
         election.starts_at = starts_at
         election.status = "scheduled"
-    if reminder != election.reminder_minutes:
+    if reminder and reminder != election.reminder_minutes:  # a removed one was still posted
         election.reminded_for = None
     election.reminder_minutes = reminder
     if duration_minutes is not None:
@@ -632,6 +729,25 @@ def withdraw_ballot(election: Election, user_id: str):
             election.ballot_order = order
 
     return undo
+
+
+# With fewer people, numbers about combinations of options tell too much about each of them.
+MIN_PEOPLE_FOR_PAIRS = 5
+
+
+def pairs_are_public(election: Election, ballots: list[tuple[str, object]]) -> bool:
+    """Tell whether everyone may see which two options suit the most people (#215). If not, only
+    those who can publish the ballots may.
+
+    `ballots` are the counted ballots with their voters. This counts the people who cast them: a
+    proxy holder, or someone who votes again in a test poll, knows what all their ballots say.
+    Ballots that choose nothing don't count, since they hide nobody."""
+    people = {
+        election.procurations[voter] if proxy_ballot_is_cast(election, voter) else voter
+        for voter, ballot in ballots
+        if not v.is_blank(ballot) and v.suitable_options(election.ballot_kind, ballot)
+    }
+    return len(people) >= MIN_PEOPLE_FOR_PAIRS
 
 
 def published_ballots_of(
@@ -979,7 +1095,7 @@ def ballots_csv(data: dict, *, labels: tuple[str, str, str], delimiter: str = ",
     """Write the ballots of `bot.export_data` for a spreadsheet, one row per ballot.
 
     Each option has a column: its rank (tied options share it), its grade, or 1 and 0. It is
-    empty if the ballot leaves the option out. `labels` name the first columns.
+    empty if the ballot leaves the option out, so a blank ballot has empty cells only. `labels` name the first columns.
     """
     poll, ballots = data["poll"], data["ballots"]
     named = any("voter_id" in entry for entry in ballots)
@@ -1006,6 +1122,8 @@ def _not_a_formula(name: str) -> str:
 
 
 def _ballot_cells(kind: str, ballot, options: list[str]) -> list:
+    if v.is_blank(ballot):
+        return [""] * len(options)
     if kind == "ranking":
         ranks = {name: rank for rank, level in enumerate(ballot, 1) for name in level}
         return [ranks.get(name, "") for name in options]

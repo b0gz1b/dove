@@ -122,7 +122,7 @@ const DoveBuilder = (() => {
     const values = {};
 
     values.title = text(state.title);
-    const reserved = new RegExp(`(?:^| )(${data.settings.join("|")}|eligible_role):`, "i")
+    const reserved = new RegExp(`(?:^| )(${data.settings.join("|")}|eligible_role|time_zone|more_settings):`, "i")
       .exec(values.title);
     if (!values.title) fail("title_missing");
     else if (values.title.length > limits.title_length) {

@@ -54,7 +54,7 @@ def _poll_with_unknown_fields(path):
     election.pending_options = election.option_submissions[1:]
     asyncio.run(store.save(election))
     metadata = _saved_metadata(path, election.id)
-    metadata["quorum"] = {"voters": 12345}
+    metadata["from_the_future"] = {"voters": 12345}
     for submission in metadata["option_submissions"] + metadata["pending_options"]:
         submission["emoji"] = f"secret-{submission['id']}"
     _execute(path, "UPDATE elections SET metadata = ?", json.dumps(metadata))
@@ -184,6 +184,22 @@ def test_store_loads_elections_saved_before_proxy_limits(tmp_path):
     assert reopened.procurations == {"100": "300", "200": "300"}
 
 
+def test_store_loads_elections_saved_before_the_further_settings(tmp_path):
+    path = str(tmp_path / "elections.db")
+    store = Store(path)
+    election = _create_election(store)
+    defaults = {"mention_role": False, "blank_ballots": False, "quorum": None,
+                "role_members": None}
+    with sqlite3.connect(path) as connection:
+        metadata = json.loads(connection.execute("SELECT metadata FROM elections").fetchone()[0])
+        for name in defaults:
+            del metadata[name]
+        connection.execute("UPDATE elections SET metadata = ?", (json.dumps(metadata),))
+
+    reopened = Store(path).get(election.id)
+    assert {name: getattr(reopened, name) for name in defaults} == defaults
+
+
 def test_polls_closed_before_retries_existed_are_not_published_again(tmp_path):
     path = str(tmp_path / "elections.db")
     store = Store(path)
@@ -268,7 +284,7 @@ def test_fields_of_newer_versions_are_kept_for_the_next_save(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         store = Store(path)
 
-    assert "quorum" in caplog.text and "emoji" in caplog.text
+    assert "from_the_future" in caplog.text and "emoji" in caplog.text
     assert "12345" not in caplog.text and "secret" not in caplog.text
     election = store.get(election_id)
     assert election.title == "Choose"
@@ -282,7 +298,7 @@ def test_fields_of_newer_versions_are_kept_for_the_next_save(tmp_path, caplog):
 
     saved = _saved_metadata(path, election_id)
     assert saved["title"] == "Changed"
-    assert saved["quorum"] == {"voters": 12345}
+    assert saved["from_the_future"] == {"voters": 12345}
     assert saved["pending_options"] == []
     assert [(item["emoji"], item["review_status"]) for item in saved["option_submissions"]] == [
         ("secret-1", "approved"),
@@ -304,7 +320,7 @@ def test_unknown_fields_of_json_data_are_kept_too(tmp_path):
         "pending_options": [
             {"id": 1, "name": "Gamma", "description": "", "user_id": "100", "emoji": "x"}
         ],
-        "quorum": 5,
+        "from_the_future": 5,
     }
     path.write_text(json.dumps({"next_id": 2, "elections": {"1": poll}}), encoding="utf-8")
 
@@ -313,7 +329,7 @@ def test_unknown_fields_of_json_data_are_kept_too(tmp_path):
     asyncio.run(store.save())
 
     saved = _saved_metadata(path, 1)
-    assert (saved["title"], saved["quorum"]) == ("Changed", 5)
+    assert (saved["title"], saved["from_the_future"]) == ("Changed", 5)
     assert saved["pending_options"][0]["emoji"] == "x"
     assert saved["option_submissions"][0]["emoji"] == "x"
 

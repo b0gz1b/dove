@@ -35,8 +35,9 @@ LIMITS = {
     "message_length": 2000,  # a longer text can't be pasted in Discord without Nitro
 }
 
-# The settings of the command that the builder can write, in the command's order. `eligible_role`
-# is left out: a role can only be picked in Discord.
+# The settings of the command that the builder can write, in the command's order. `eligible_role`,
+# `time_zone` and `more_settings` are left out: a role can only be picked in Discord, and dates and
+# further settings are typed in a form.
 SETTINGS = ("title", "rule", "candidates", "open_submissions", "k", "points", "max_grade",
             "duration_minutes", "public_ballots", "dummy", "start_at", "manual_start",
             "max_suggestions", "reminder_minutes")

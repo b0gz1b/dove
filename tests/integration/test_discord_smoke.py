@@ -455,6 +455,19 @@ async def _run_smoke(token, guild_id, database_path):
             await ballot_bot.ballots.callback(identified, mode_election_id, identified=True)
             assert f"<@{mode_voter_id}>" in client._smoke_messages[-1].content
 
+            if ballot_kind == "approval":
+                asked = _SmokeInteraction(client, channel, guild_id, 51000 + index)
+                await ballot_bot.results.callback(asked, mode_election_id)
+                shown = await channel.fetch_message(client._smoke_messages[-1].id)
+                pair_button = f"results:pair:{mode_election_id}"
+                for message, expected in ((result_messages[0], False), (shown, True)):
+                    ids = [b.custom_id for row in message.components for b in row.children]
+                    assert (pair_button in ids) is expected
+                await ballot_bot.PairButton(mode_election_id).callback(asked)
+                _, pair_answer = asked.followup_messages[-1]
+                assert pair_answer["ephemeral"] is True
+                assert "**1 of 1**" in pair_answer["embed"].description
+
             if ballot_kind == "ranking":
                 comparison = _SmokeInteraction(client, channel, guild_id, 53000 + index)
                 await ballot_bot.results.callback(comparison, mode_election_id, compare=True)

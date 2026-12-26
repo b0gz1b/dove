@@ -1168,6 +1168,7 @@ def test_setup_hook_registers_option_review_dynamic_items(monkeypatch):
         bot.RejectOptionButton,
         bot.CountButton,
         bot.WithdrawButton,
+        bot.PairButton,
         bot.WithdrawSuggestionButton,
         bot.CorrectButton,
     )
@@ -1866,7 +1867,7 @@ def test_starting_a_poll_cancels_an_outdated_refresh(tmp_path, monkeypatch):
     async def edit(**kwargs):
         if not in_flight.is_set():
             in_flight.set()
-            await real_sleep(0.05)
+            await real_sleep(1)  # longer than saving takes on a busy computer
         shown.append([item.item.custom_id for item in kwargs["view"].children])
 
     channel = MagicMock(fetch_message=AsyncMock(return_value=MagicMock(edit=edit)))
@@ -1876,7 +1877,7 @@ def test_starting_a_poll_cancels_an_outdated_refresh(tmp_path, monkeypatch):
         bot.schedule_refresh(interaction.client, election)
         await in_flight.wait()
         await bot.start.callback(interaction, election.id)
-        await real_sleep(0.1)
+        await real_sleep(1.1)
 
     asyncio.run(run())
 
@@ -2022,7 +2023,7 @@ def test_test_polls_are_labelled_on_the_poll_and_its_results(tmp_path, monkeypat
 def test_database_path_is_read_from_the_env_file(tmp_path):
     (tmp_path / ".env").write_text("BALLOTBOT_DB=custom.db\n")
     root = os.path.dirname(bot.__file__)
-    for name in ("bot.py", "i18n.py", "services.py", "store.py", "tie_search.py", "voting.py"):
+    for name in ("bot.py", "dates.py", "i18n.py", "services.py", "store.py", "tie_search.py", "voting.py"):
         shutil.copy(os.path.join(root, name), tmp_path)
     environment = {
         key: value for key, value in os.environ.items()

@@ -5,6 +5,7 @@ No Discord code in here, so it can be tested on its own.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
 import re
 import unicodedata
@@ -536,11 +537,25 @@ def _resolve(token: str, candidates: list[str]) -> str:
     raise BallotError(f"There is no option “{_quote(token)}”.")
 
 
+def blank_ballot() -> dict:
+    """Return the ballot of someone who takes part without choosing, whatever the poll's kind.
+
+    It is never counted. No other ballot looks like it: grades name at least two options.
+    """
+    return {"blank": True}
+
+
+def is_blank(ballot) -> bool:
+    return isinstance(ballot, dict) and ballot == blank_ballot()
+
+
 def in_poll_order(kind: str, ballot, candidates: list[str]):
     """Write a ballot without the order in which its options were typed.
 
     That order means nothing for the count, but it could tell whose ballot it is.
     """
+    if is_blank(ballot):
+        return ballot
     position = {c: i for i, c in enumerate(candidates)}
 
     def ordered(names):
@@ -584,6 +599,14 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
         if not listed_only:
             levels.append(rest)
     return in_poll_order("ranking", levels, candidates)
+
+
+# Words for the grades 0 to 5 of a poll whose options have `grade_words`, worst first
+GRADE_WORDS = {
+    "en": ("Reject", "Poor", "Fairly good", "Good", "Very good", "Excellent"),
+    "fr": ("À rejeter", "Passable", "Assez bien", "Bien", "Très bien", "Excellent"),
+}
+BEST_WORD = len(GRADE_WORDS["en"]) - 1
 
 
 def _loose_key(name: str) -> str:
@@ -1191,6 +1214,73 @@ def without_options(kind: str, data: Any, removed: set[str]) -> Any:
     if kind == "grades":
         return {c: grade for c, grade in data.items() if c not in removed}
     return [c for c in data if c not in removed]
+
+
+# ----------------------------------------------------------------------------
+# The two options that suit the most people (issue #215, the Chamberlin-Courant rule)
+# ----------------------------------------------------------------------------
+def can_pair(rule_key: str, candidates: list[str]) -> bool:
+    """Tell whether looking for two options makes sense. Plurality and veto ballots say too
+    little, and with two options there is only one pair. In a full ranking of three options,
+    every pair has one of the first two."""
+    kind = RULES[rule_key].ballot
+    return kind not in ("single", "veto") and len(candidates) > (3 if kind == "ranking" else 2)
+
+
+def suitable_options(kind: str, data: Any) -> set[str]:
+    """Return the options that suit the voter of a ballot: those approved, ranked first or
+    second, or given the voter's best grade.
+
+    An option is second if only one is ranked above it, so after two options tied for first,
+    nothing is. The lowest grade given to every option suits nobody."""
+    if kind == "ranking":
+        suitable, above = set(), 0
+        for level in data:
+            if above > 1:
+                break
+            suitable.update(level)
+            above += len(level)
+        return suitable
+    if kind == "grades":
+        best = max(data.values(), default=0)
+        return {c for c, grade in data.items() if grade == best > 0}
+    return set(data)
+
+
+@dataclass
+class PairResult:
+    voters: int                    # ballots counted
+    suited: int                    # those that the best pairs suit
+    pairs: list[tuple[str, str]]   # every pair that suits that many, in the poll's order
+    every_pair: bool               # True if all pairs do equally well
+    leading: tuple[str, str] | None = None  # first two of the ranking, if no tie hides them
+    leading_suited: int = 0
+
+
+def best_pairs(kind: str, raw_ballots: list, candidates: list[str], order: list[list[str]],
+               rules_version: int = CURRENT_RULES) -> PairResult:
+    """Find the pairs of options of which at least one suits the most voters.
+
+    `order` is the ranking of the poll, to compare with its first two options."""
+    if kind == "ranking" and rules_version < 1:
+        raw_ballots = [assume_left_out(ballot) for ballot in raw_ballots]
+    suitable = [suitable_options(kind, ballot) for ballot in raw_ballots]
+    counts = {
+        pair: sum(not options.isdisjoint(pair) for options in suitable)
+        for pair in itertools.combinations(candidates, 2)
+    }
+    most = max(counts.values())
+    pairs = [pair for pair, count in counts.items() if count == most]
+    result = PairResult(len(raw_ballots), most, pairs, len(pairs) == len(counts))
+    first = []
+    for level in order:
+        first += level
+        if len(first) >= 2:
+            break
+    if len(first) == 2:
+        result.leading = tuple(sorted(first, key=candidates.index))
+        result.leading_suited = counts[result.leading]
+    return result
 
 
 def first_choices(raw_ballots: list, candidates: list[str],

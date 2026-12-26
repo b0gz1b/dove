@@ -4,7 +4,7 @@ English | [Français](README.fr.md)
 
 [![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![License](https://img.shields.io/github/license/b0gz1b/dove?label=License)](LICENSE)
 
-**Discord Options & Voting Engine** is a Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Messages are available in English and French, per server.
+**Discord Options & Voting Engine** is a Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Polls are in English or French, as each server chooses, and private answers follow each member's Discord language.
 
 **[Add DOVE to your server](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, or [host it yourself](#running-the-bot).
 
@@ -49,13 +49,13 @@ Create a poll with `/election create`: give a title and a method, then type 2 to
 
 Before voting opens, the creator and members with **Manage Server** can correct the options with the **Correct options** button of the poll: choose an option, then rename it, remove it, or remove its description. A renamed option keeps its description and who suggested it; a removed suggestion stays in `option_recap` as rejected. Nothing can be corrected once voting opens or a ballot exists.
 
-To run a similar poll again, open the menu of a poll's message and choose **Apps > Copy this poll**. A form proposes its title and options, and submitting it creates a poll in the same channel with the same method and settings: `k`, `points`, `max_grade`, duration, reminder, who can vote, whether ballots can be published with names, test poll, collecting options and its limit of suggestions, and draft. Descriptions of options kept under the same name are copied. Ballots, proxies, suggestions, options suggested by members, names and the start time are not, and the new poll uses the current rules. Polls created by earlier versions may not have kept their duration: you are told when something couldn't be copied. It works on finished polls, for anyone who can see the poll and write in the channel. **If your server limits who can use `/election`** (Server Settings > Integrations), set the same limit on **Copy this poll**: Discord treats it as a separate command.
+To run a similar poll again, open the menu of a poll's message and choose **Apps > Copy this poll**. A form proposes its title and options, and submitting it creates a poll in the same channel with the same method and settings: `k`, `points`, `max_grade`, duration, reminder, who can vote, mention of the role (if you could mention it yourself), whether ballots can be published with names, test poll, quorum, blank ballots, collecting options and its limit of suggestions, and draft. Descriptions of options kept under the same name are copied. Ballots, proxies, suggestions, options suggested by members, names and the start time are not, and the new poll uses the current rules. Polls created by earlier versions may not have kept their duration: you are told when something couldn't be copied. It works on finished polls, for anyone who can see the poll and write in the channel. **If your server limits who can use `/election`** (Server Settings > Integrations), set the same limit on **Copy this poll**: Discord treats it as a separate command.
 
 Optional settings of `/election create`:
 
 | Setting | Effect |
 |---|---|
-| `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods |
+| `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods. Without `max_grade`, Range voting goes up to 10 and Majority Judgment uses words |
 | `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens. `/election edit` on an open poll counts from the moment you use it, so the poll can then last longer |
 | `reminder_minutes` | Posts a reminder this long before closing |
 | `start_at` | Opens voting at an ISO 8601 time with a timezone, such as `2030-01-31T18:00+00:00` |
@@ -64,6 +64,8 @@ Optional settings of `/election create`:
 | `eligible_role` | Only members with this role can vote or give a proxy. A proxy holder doesn't need the role to vote for someone who has it. The role is checked when a ballot is cast, including by proxy; ballots already cast stay valid |
 | `public_ballots` | Allows ballots to be published with names |
 | `dummy` | Test poll: one person can cast several ballots, up to 100 including those cast by proxy |
+| `time_zone` | Makes a poll about dates, with Approval voting: type one date and time per line, such as `2027-01-09 20:00`, `9 January 2027 8pm` or `samedi 9 janvier 2027 à 20h`, in the time zone given, such as `Europe/Paris`. Each option is named after its written date and time zone, and the poll and its results also show it in each reader's own time. Dates in the past and hours that clocks skip or repeat are refused |
+| `more_settings` | Shows the options form with further settings, even if you gave `candidates`. It can set a quorum and allow blank ballots. With `eligible_role`, it also offers to mention that role when voting opens and with the reminder, if you could mention the role yourself. DOVE then needs the **Mention @everyone, @here, and All Roles** permission, unless anyone can mention the role |
 
 ### Commands
 
@@ -82,11 +84,17 @@ Commands marked with * are limited to the poll creator and members with **Manage
 | Manage your data | `/privacy export`, `erase` |
 
 - **Editing:** once voting is open, only the closing time and the reminder can change.
+- **Languages:** `/settings language` sets the language of polls, results and direct messages. Private answers and forms are in the member's Discord language if it is English or French, and in the server's otherwise.
 - **Finding your ballot:** a closed poll keeps the **My ballot** button, which privately gives the number of your ballot in the published list and in the export. It lets you spot a mistake, but doesn't prove that the bot is honest.
+- **Blank ballots:** if the poll allows them, the voting screen also offers to cast a blank ballot, for people who want to take part without choosing. Blank ballots are included in the number of ballots, and the results say how many there are. They are published and exported like the others, but the method never counts them.
+- **Word grades:** in Majority Judgment, voters choose a word for each option: Excellent, Very good, Good, Fairly good, Poor or Reject. The results show the median word of each option and how many people gave each grade, however few ballots there are. The words are saved and exported as numbers, from 5 (Excellent) to 0 (Reject). Set `max_grade` to grade with numbers instead.
+- **Quorum:** a poll can need a minimum number of ballots, shown on the poll. Blank ballots and ballots cast by proxy are included. If there are fewer, the results start by saying so and are marked as indicative. The poll doesn't reopen by itself.
+- **Turnout:** in a poll limited to a role, the results compare the ballots with the number of members who had the role when the poll closed. It is an estimate: bots with the role are included, and people can get or lose the role during the poll. It is left out of test polls, and when Discord doesn't give the number.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
 - **Rounds:** for Instant-Runoff, Coombs, Baldwin, Nanson and Kim-Roush, the **Show the count** button under the results shows each round privately: what was counted, who was eliminated, and whether the tie-break was needed. Anyone who can see the poll can use it, however few ballots it has.
 - **Withdrawn options:** if an option is no longer possible after the vote, the poll creator and people with **Manage Server** can use the **An option is no longer possible** button under the results. They choose one or more options, preview privately the count without them (same ballots, method, rules and tie-break draw), then can publish it in the poll's channel. The official result doesn't change. Not available for Plurality, Veto, k-Approval or custom points.
-- **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again, and a CSV file of the ballots for a spreadsheet: tied options share a rank, and an option left out has an empty cell. Ballots published with names say which were cast by proxy, without naming the holder. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
+- **Two activities:** the **Two activities?** button under the answer to `/election results` privately suggests the two options that suit the most people together, when a group can split in two. An option suits a voter who approved it, ranked it first or second, or gave it their best grade. Pairs that do equally well are all mentioned, and the result doesn't change. If fewer than 5 people cast ballots that choose something (someone voting for others counts once), only the poll creator and people with **Manage Server** can use it. It needs at least 3 options, or 4 for rankings, and isn't available for Plurality or Veto.
+- **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again, and a CSV file of the ballots for a spreadsheet: tied options share a rank, an option left out has an empty cell, and a blank ballot has empty cells only. Ballots published with names say which were cast by proxy, without naming the holder. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
 - **Proxies:** the holder casts a separate ballot for each person they represent, and must be able to see the poll. By default, a person can hold only one proxy per poll. A voter can't change who holds theirs: they can only revoke it, and then can't give another. If the holder declines it, they can choose someone else. `/settings proxies` changes both limits.
 
 ## Running the bot
@@ -100,7 +108,7 @@ To run your own instead, follow the steps below.
 ### Discord application
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and copy its bot token.
-2. Invite it with the `bot` and `applications.commands` scopes and these permissions: **View Channel**, **Send Messages**, **Embed Links**, **Read Message History**, and **Send Messages in Threads** if you use polls in threads. No privileged intent is needed.
+2. Invite it with the `bot` and `applications.commands` scopes and these permissions: **View Channel**, **Send Messages**, **Embed Links**, **Read Message History**, and **Send Messages in Threads** if you use polls in threads. To mention roles that not everyone can mention, it also needs **Mention @everyone, @here, and All Roles**. No privileged intent is needed.
 
 ### Configuration
 
