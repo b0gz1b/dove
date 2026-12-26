@@ -16,7 +16,6 @@ Each numbered line is one pull request unless it says otherwise.
 
 ### Features
 
-25. #210, after #168.
 27. #212, alone: it touches many messages.
 
 ### Later, without a date

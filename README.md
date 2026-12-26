@@ -55,7 +55,7 @@ Optional settings of `/election create`:
 
 | Setting | Effect |
 |---|---|
-| `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods |
+| `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods. Without `max_grade`, Range voting goes up to 10 and Majority Judgment uses words |
 | `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens. `/election edit` on an open poll counts from the moment you use it, so the poll can then last longer |
 | `reminder_minutes` | Posts a reminder this long before closing |
 | `start_at` | Opens voting at an ISO 8601 time with a timezone, such as `2030-01-31T18:00+00:00` |
@@ -86,6 +86,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 - **Editing:** once voting is open, only the closing time and the reminder can change.
 - **Finding your ballot:** a closed poll keeps the **My ballot** button, which privately gives the number of your ballot in the published list and in the export. It lets you spot a mistake, but doesn't prove that the bot is honest.
 - **Blank ballots:** if the poll allows them, the voting screen also offers to cast a blank ballot, for people who want to take part without choosing. Blank ballots are included in the number of ballots, and the results say how many there are. They are published and exported like the others, but the method never counts them.
+- **Word grades:** in Majority Judgment, voters choose a word for each option: Excellent, Very good, Good, Fairly good, Poor or Reject. The results show the median word of each option and how many people gave each grade, however few ballots there are. The words are saved and exported as numbers, from 5 (Excellent) to 0 (Reject). Set `max_grade` to grade with numbers instead.
 - **Quorum:** a poll can need a minimum number of ballots, shown on the poll. Blank ballots and ballots cast by proxy are included. If there are fewer, the results start by saying so and are marked as indicative. The poll doesn't reopen by itself.
 - **Turnout:** in a poll limited to a role, the results compare the ballots with the number of members who had the role when the poll closed. It is an estimate: bots with the role are included, and people can get or lose the role during the poll. It is left out of test polls, and when Discord doesn't give the number.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.

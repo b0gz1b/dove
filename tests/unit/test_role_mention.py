@@ -41,6 +41,9 @@ def _caller(*, member=True, app=True, mentionable=False, default=False):
         mentionable=mentionable, is_default=lambda: default
     )
     interaction.sent = channel.send
+    interaction.guild.get_channel_or_thread = lambda _: MagicMock(
+        permissions_for=lambda _: interaction.permissions
+    )
     return interaction
 
 
@@ -204,7 +207,6 @@ def test_the_reminder_mentions_the_role(store, mention):
 def test_a_copy_mentions_the_role_only_if_the_person_could(store, allowed):
     e = _poll(store, mention_role=True)
     interaction = _caller(member=allowed)
-    interaction.guild.get_channel_or_thread.return_value = None
     poll, _, missing = services.copy_poll(e)
     asyncio.run(bot._submit_options(interaction, "A\nB", poll=poll, missing=missing))
     assert store.elections[2].mention_role is allowed
@@ -265,3 +267,30 @@ def test_a_second_reminder_needs_the_permission_to_mention(store, allowed, remin
     assert e.mention_role is (allowed or not reminded)
     text = interaction.followup.send.await_args.args[0]
     assert ("won't mention the role" in text) is not e.mention_role
+
+
+@pytest.mark.parametrize("removal", [{"reminder_minutes": 0}, {"duration_minutes": 0}])
+def test_removing_the_reminder_first_does_not_get_around_that(store, removal):
+    e = _poll(store, mention_role=True)
+    e.closes_at, e.reminder_minutes = time.time() + 3600, 5
+    e.reminded_for = e.closes_at
+    asyncio.run(bot.edit.callback(_caller(member=False), e.id, **removal))
+    asyncio.run(bot.edit.callback(
+        _caller(member=False), e.id, duration_minutes=10, reminder_minutes=9
+    ))
+    assert e.reminder_minutes == 9 and services.reminder_is_due(e, e.closes_at - 60)
+    assert not e.mention_role
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_the_permission_is_that_of_the_channel_of_the_poll(store, allowed):
+    e = _poll(store, mention_role=True)
+    e.closes_at, e.reminder_minutes = time.time() + 3600, 5
+    e.reminded_for = e.closes_at
+    interaction = _caller(member=not allowed)  # in the channel where the command is typed
+    asked = []
+    interaction.guild.get_channel_or_thread = lambda number: asked.append(number) or MagicMock(
+        permissions_for=lambda _: discord.Permissions(mention_everyone=allowed)
+    )
+    asyncio.run(bot.edit.callback(interaction, e.id, reminder_minutes=6))
+    assert e.mention_role is allowed and asked == [10]

@@ -55,7 +55,7 @@ Réglages facultatifs de `/election create` :
 
 | Réglage | Effet |
 |---|---|
-| `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes |
+| `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes. Sans `max_grade`, le vote par notes va jusqu'à 10 et le jugement majoritaire utilise des mentions |
 | `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote. Sur un sondage ouvert, `/election edit` compte à partir du moment où la commande est utilisée : le sondage peut alors durer plus longtemps |
 | `reminder_minutes` | Publie un rappel ce nombre de minutes avant la clôture |
 | `start_at` | Ouvre le vote à une date ISO 8601 avec fuseau horaire, comme `2030-01-31T18:00+00:00` |
@@ -86,6 +86,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 - **Modification :** une fois le vote ouvert, seuls l'heure de clôture et le rappel peuvent changer.
 - **Retrouver son bulletin :** un sondage clos garde le bouton **Mon bulletin**, qui donne en privé le numéro de votre bulletin dans la liste publiée et dans l'export. Cela permet de repérer une erreur, mais ne prouve pas que le bot est honnête.
 - **Vote blanc :** si le sondage l'autorise, l'écran de vote propose aussi de voter blanc, pour participer sans choisir. Les bulletins blancs sont compris dans le nombre de bulletins, et les résultats indiquent combien il y en a. Ils sont publiés et exportés comme les autres, mais la méthode ne les compte jamais.
+- **Mentions :** au jugement majoritaire, on choisit une mention pour chaque option : Excellent, Très bien, Bien, Assez bien, Passable ou À rejeter. Les résultats montrent la mention médiane de chaque option et combien de personnes ont donné chaque mention, même s'il y a peu de bulletins. Les mentions sont enregistrées et exportées sous forme de nombres, de 5 (Excellent) à 0 (À rejeter). Définissez `max_grade` pour noter plutôt avec des nombres.
 - **Quorum :** un sondage peut exiger un nombre minimal de bulletins, affiché sur le sondage. Les bulletins blancs et ceux déposés par procuration sont compris. S'il y en a moins, les résultats commencent par le signaler et sont présentés comme indicatifs. Le sondage ne rouvre pas de lui-même.
 - **Participation :** dans un sondage réservé à un rôle, les résultats comparent les bulletins au nombre de membres qui avaient ce rôle à la clôture. C'est une estimation : les bots ayant ce rôle sont compris, et des personnes peuvent recevoir ou perdre le rôle pendant le sondage. Elle est absente des sondages de test, et quand Discord ne donne pas ce nombre.
 - **Résultats :** ils n'apparaissent qu'après la clôture. Pour les classements, `compare` montre ce qu'auraient donné les autres méthodes applicables. Quand une méthode change, les sondages existants gardent les règles en vigueur à leur création ; `recompute` recompte un sondage avec les règles actuelles, sans changer son résultat officiel.

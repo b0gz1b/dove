@@ -600,6 +600,14 @@ def parse_ranking(text: str, candidates: list[str], strict_only: bool = False,
     return in_poll_order("ranking", levels, candidates)
 
 
+# Words for the grades 0 to 5 of a poll whose options have `grade_words`, worst first
+GRADE_WORDS = {
+    "en": ("Reject", "Poor", "Fairly good", "Good", "Very good", "Excellent"),
+    "fr": ("À rejeter", "Passable", "Assez bien", "Bien", "Très bien", "Excellent"),
+}
+BEST_WORD = len(GRADE_WORDS["en"]) - 1
+
+
 def _loose_key(name: str) -> str:
     """Like name_key, for a name typed with other spaces around colons or other final commas."""
     return re.sub(r"\s*:\s*", ":", name_key(name)).rstrip(",; ")

@@ -113,6 +113,10 @@ def _rule_blurb(spec: v.RuleSpec, guild_id: int | None,
     return blurb if rules_version >= 1 else blurb.removesuffix(v.NO_SUPPORT_NOTES[french])
 
 
+def _grade_word(e: Election, grade: int) -> str:
+    return v.GRADE_WORDS[i18n.language_for(store, e.guild_id)][grade]
+
+
 def _state_label(e: Election) -> str:
     """Name a poll's state in words, in the server's language."""
     collecting = _t(e.guild_id, "collecting options")
@@ -175,6 +179,12 @@ def _instructions(e: Election) -> str:
         if e.date_options:
             return _t(e.guild_id, "Pick every date that suits you.")
         return _t(e.guild_id, "Pick every option you approve of.")
+    if e.options.get("grade_words"):
+        return _t(
+            e.guild_id,
+            "Grade each option with a word, from **{worst}** to **{best}**.",
+            worst=_grade_word(e, 0), best=_grade_word(e, v.BEST_WORD),
+        )
     if k == "grades":
         return _t(
             e.guild_id,
@@ -329,7 +339,8 @@ def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> s
     return _t(guild_id, template, **{key: _num(guild_id, x) for key, x in values.items()})
 
 
-def _rank_lines(outcome: v.Outcome, guild_id: int | None, shown=_md) -> str:
+def _rank_lines(outcome: v.Outcome, guild_id: int | None, shown=_md, grade_word=None) -> str:
+    """Write the ranking. `grade_word` names a grade, if the poll uses words."""
     lines, pos = [], 1
     decimals = v.score_decimals((outcome.scores or {}).values())
     for level in outcome.order:
@@ -338,7 +349,12 @@ def _rank_lines(outcome: v.Outcome, guild_id: int | None, shown=_md) -> str:
         if outcome.scores:
             vals = {outcome.scores.get(c) for c in level}
             if len(vals) == 1 and None not in vals:
-                text = _score_text(outcome.score_unit, vals.pop(), guild_id, decimals)
+                score = vals.pop()
+                text = (
+                    _t(guild_id, "median grade: {grade}", grade=grade_word(int(score)))
+                    if grade_word
+                    else _score_text(outcome.score_unit, score, guild_id, decimals)
+                )
                 score = f" — {text}"
         tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
         lines.append(f"`{pos}.` {names}{tie}{score}")
@@ -465,9 +481,13 @@ def _result_chart(
         maximum = e.options.get("max_grade", 10)
         counts = {c: Fraction(outcome.scores[c]) for c in e.candidates}
         label = _t(e.guild_id, "Median grade (out of {max_grade})", max_grade=maximum)
+        if e.options.get("grade_words"):
+            label = _t(e.guild_id, "Median grade")
         scale = maximum
         values = {
-            candidate: f"{number(median)} / {maximum}"
+            candidate: _grade_word(e, int(median))
+            if e.options.get("grade_words")
+            else f"{number(median)} / {maximum}"
             for candidate, median in counts.items()
         }
     elif e.ballot_kind == "grades":
@@ -570,14 +590,28 @@ def _lower_places_notice(e: Election, outcome: v.Outcome) -> list[str]:
     return [_t(e.guild_id, "Some places below the winner were settled by random draw.")]
 
 
-def _missed_quorum(e: Election) -> str:
+def _grade_counts(e: Election, outcome: v.Outcome) -> list[str]:
+    """Say how many people gave each word to each option, best option and best word first."""
+    ballots, lines = _flatten_ballots(e), []
+    for name in (name for level in outcome.order for name in level):
+        given = [ballot[name] for ballot in ballots]
+        counts = ", ".join(
+            f"{_grade_word(e, grade)} ({given.count(grade)})" for grade in sorted(set(given))[::-1]
+        )
+        lines.append(f"**{_md(name)}**{_t(e.guild_id, ': ')}{counts}")
+    return lines
+
+
+def _missed_quorum(e: Election, *, result: bool = True) -> str:
     """Return the lines that open the results if too few people voted, or an empty text."""
     cast = len(effective_ballots(e))
     if not e.quorum or cast >= e.quorum:
         return ""
     return _t(
         e.guild_id,
-        "**Quorum not reached: {count} of {quorum}.** This result is only indicative.",
+        "**Quorum not reached: {count} of {quorum}.** This result is only indicative."
+        if result
+        else "**Quorum not reached: {count} of {quorum}.**",
         count=cast, quorum=e.quorum,
     ) + "\n"
 
@@ -616,7 +650,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         return discord.Embed(
             title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
-            description=_missed_quorum(e) + (
+            description=_missed_quorum(e, result=False) + (
                 _t(e.guild_id, "Every ballot is blank. Ballots: {count}.", count=voted)
                 if outcome.error == v.NO_BALLOTS and voted
                 else _t(e.guild_id, "Nobody voted.")
@@ -661,7 +695,9 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     )
     ranking_label = "Full ranking (indicative)" if quorum else "Full ranking"
     shown = functools.partial(_option_text, e)
-    ranking = _rank_lines(outcome, e.guild_id, shown).splitlines()
+    words = e.options.get("grade_words")
+    grade_word = functools.partial(_grade_word, e) if words else None
+    ranking = _rank_lines(outcome, e.guild_id, shown, grade_word).splitlines()
     if outcome.ranking_note:
         ranking.append(_t(e.guild_id, outcome.ranking_note))
     _add_chunked_lines(
@@ -685,6 +721,11 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     _add_chunked_lines(
         em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
     )
+    if words:
+        _add_chunked_lines(
+            em, _t(e.guild_id, "Grades given"), _grade_counts(e, outcome),
+            _t(e.guild_id, "Grades given (continued)"),
+        )
     em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_line(e), inline=True)
     em.add_field(name=_t(e.guild_id, "Ballots"), value=_ballot_total(e), inline=True)
     turnout = _turnout(e)
@@ -1158,6 +1199,8 @@ def describe_ballot(e: Election, data, name=_md) -> str:
         return _t(e.guild_id, "Approved: {choices}", choices=approved)
     if k == "grades":
         colon = _t(e.guild_id, ": ")
+        if e.options.get("grade_words"):
+            data = {c: _grade_word(e, grade) for c, grade in data.items()}
         return "\n".join(f"• {name(c)}{colon}**{g}**" for c, g in data.items())
     ranking = " > ".join(" = ".join(f"**{name(c)}**" for c in level) for level in data)
     missing = v.left_out(data, e.candidates)
@@ -1643,16 +1686,181 @@ def _menu_saved_text(e: Election, ballot, name: str | None) -> str:
     )
 
 
-class RankingView(_Menu):
-    """A ranking built by picking the options one at a time. Nothing is saved before **Save**."""
+def _unsaved_note(e: Election, *, own: bool, had_ballot: bool) -> str:
+    """Say under a draft that it isn't saved yet, and what saves it."""
+    adds = e.dummy and own
+    if e.blank_ballots:
+        return _t(
+            e.guild_id,
+            "Nothing is saved until you press **Save** or **Cast a blank ballot**, which add "
+            "another ballot."
+            if adds
+            else "The saved ballot doesn't change until you press **Save** or **Cast a blank "
+            "ballot**."
+            if had_ballot
+            else "Nothing is saved until you press **Save** or **Cast a blank ballot**.",
+        )
+    return _t(
+        e.guild_id,
+        "Nothing is saved until you press **Save**, which adds another ballot."
+        if adds
+        else "The saved ballot doesn't change until you press **Save**."
+        if had_ballot
+        else "Nothing is saved until you press **Save**.",
+    )
 
-    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+
+class _DraftMenu(_Menu):
+    """A ballot prepared in a menu. Nothing is saved before **Save**."""
+
+    def __init__(self, e: Election, current, ballot_owner: str | None, menu):
         super().__init__(e.guild_id)
         self.election_id = e.id
         self.ballot_owner = ballot_owner
         self.menu = menu
         self.had_ballot = bool(current)
         self.busy = False  # saving, or saved: the draft must not change or be saved twice
+
+    def _button(self, label, callback, row, style=discord.ButtonStyle.secondary):
+        item = discord.ui.Button(label=label, style=style, row=row)
+        item.callback = callback
+        self.add_item(item)
+        return item
+
+    async def _change(self, interaction: discord.Interaction, change=lambda: None):
+        if self.busy:
+            return await interaction.response.defer()
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        change()
+        self._refresh(e)
+        await interaction.response.edit_message(content=self.content(e), view=self)
+
+    async def on_abstain(self, interaction: discord.Interaction):
+        if self.busy:
+            return await self._change(interaction)
+        await self._save(interaction, v.blank_ballot)
+
+    async def _save(self, interaction: discord.Interaction, read_ballot):
+        e = await _poll_or_reply(interaction, self.election_id)
+        if e is None:
+            return
+        ballot = read_ballot()
+        self.busy = True
+        saved = False
+        try:
+            saved = await _save_ballot(interaction, e, ballot, self.ballot_owner)
+        finally:
+            self.busy = saved
+        if saved:
+            self.stop()
+            name = _represented(self.ballot_owner, self.menu)
+            await interaction.response.edit_message(
+                content=_menu_saved_text(e, ballot, name), view=None
+            )
+            await _update_proxy_menu(self.ballot_owner, self.menu)
+
+
+class WordGradesView(_DraftMenu):
+    """Grade the options one at a time, by clicking a word."""
+
+    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+        super().__init__(e, current, ballot_owner, menu)
+        self.candidates = list(e.candidates)
+        current = {} if v.is_blank(current) else current or {}
+        self.grades = {c: current[c] for c in self.candidates if c in current}
+        self.option = next(iter(self._left()), self.candidates[0])  # the one being graded
+        self.select = discord.ui.Select(row=0)
+        self.select.callback = self.on_select
+        self.add_item(self.select)
+        self.word_buttons = {
+            grade: self._button(
+                _grade_word(e, grade), functools.partial(self.on_grade, grade=grade),
+                1 if v.BEST_WORD - grade < 3 else 2,
+            )
+            for grade in range(v.BEST_WORD, -1, -1)
+        }
+        self.save_button = self._button(
+            _t(e.guild_id, "Save"), self.on_save, 3, discord.ButtonStyle.success
+        )
+        if e.blank_ballots:
+            self.add_item(_abstain_button(e, self.on_abstain, 3))
+        self._refresh(e)
+
+    def _left(self) -> list[str]:
+        return [c for c in self.candidates if c not in self.grades]
+
+    def _refresh(self, e: Election):
+        self.select.options = [
+            discord.SelectOption(
+                label=f"{i + 1}. {c}"[:100], value=str(i), default=c == self.option,
+                description=_grade_word(e, self.grades[c]) if c in self.grades else None,
+            )
+            for i, c in enumerate(self.candidates)
+        ]
+        for grade, button in self.word_buttons.items():
+            chosen = self.grades.get(self.option) == grade
+            button.style = discord.ButtonStyle.primary if chosen else discord.ButtonStyle.secondary
+        self.save_button.disabled = bool(self._left())
+
+    def content(self, e: Election) -> str:
+        text = self._content(e, lambda c: f" {_md(c)}")
+        return text if len(text) <= 1900 else self._content(e, lambda c: "")
+
+    def _content(self, e: Election, shown) -> str:
+        """Write the draft. `shown` writes an option after its number, which the menu also has."""
+        lines = []
+        name = _represented(self.ballot_owner, self.menu)
+        if name is not None:
+            lines.append(_t(e.guild_id, "Ballot for {name}", name=_md(name)))
+        for i, c in enumerate(self.candidates, 1):
+            grade = f"**{_grade_word(e, self.grades[c])}**" if c in self.grades else "…"
+            lines.append(f"`{i}.`{shown(c)}{_t(e.guild_id, ': ')}{grade}")
+        lines.append(
+            _t(e.guild_id, "Choose a grade for **{option}**:", option=_md(self.option))
+            if self._left()
+            else _t(e.guild_id, "Every option has a grade. To change one, choose it in the menu.")
+        )
+        lines.append(
+            _unsaved_note(e, own=self.ballot_owner is None, had_ballot=self.had_ballot)
+        )
+        return "\n".join(lines)
+
+    async def on_select(self, interaction: discord.Interaction):
+        option = self.candidates[int(self.select.values[0])]
+        await self._change(interaction, lambda: setattr(self, "option", option))
+
+    async def on_grade(self, interaction: discord.Interaction, *, grade: int):
+        def change():
+            self.grades[self.option] = grade
+            left = self._left()
+            place = self.candidates.index(self.option)
+            after = [c for c in left if self.candidates.index(c) > place]
+            self.option = next(iter(after or left), self.option)
+
+        await self._change(interaction, change)
+
+    async def on_save(self, interaction: discord.Interaction):
+        if self.busy or self._left():
+            return await self._change(interaction)
+        await self._save(interaction, lambda: {c: self.grades[c] for c in self.candidates})
+
+    def expire(self) -> dict:
+        return {
+            "content": _t(
+                self.guild_id,
+                "This menu has expired: the grades on it weren't saved. Open it again to vote.",
+            ),
+            "view": None,
+        }
+
+
+class RankingView(_DraftMenu):
+    """A ranking built by picking the options one at a time."""
+
+    def __init__(self, e: Election, current, ballot_owner: str | None = None, menu=None):
+        super().__init__(e, current, ballot_owner, menu)
         spec = v.RULES[e.rule_key]
         self.draft = v.RankingDraft(
             e.candidates,
@@ -1663,12 +1871,7 @@ class RankingView(_Menu):
         self.select = discord.ui.Select(placeholder=_t(e.guild_id, "Your next choice"), row=0)
         self.select.callback = self.on_select
 
-        def button(label, callback, row, style=discord.ButtonStyle.secondary):
-            item = discord.ui.Button(label=label, style=style, row=row)
-            item.callback = callback
-            self.add_item(item)
-            return item
-
+        button = self._button
         self.tie_button = None
         if not spec.strict_only:
             self.tie_button = button(
@@ -1738,29 +1941,8 @@ class RankingView(_Menu):
                     else "Options you don't rank come last.",
                 )
             )
-        if e.blank_ballots:
-            lines.append(
-                _t(
-                    e.guild_id,
-                    "Nothing is saved until you press **Save** or **Cast a blank ballot**, which "
-                    "add another ballot."
-                    if e.dummy and self.ballot_owner is None
-                    else "The saved ballot doesn't change until you press **Save** or **Cast a "
-                    "blank ballot**."
-                    if self.had_ballot
-                    else "Nothing is saved until you press **Save** or **Cast a blank ballot**.",
-                )
-            )
-            return "\n".join(lines)
         lines.append(
-            _t(
-                e.guild_id,
-                "Nothing is saved until you press **Save**, which adds another ballot."
-                if e.dummy and self.ballot_owner is None
-                else "The saved ballot doesn't change until you press **Save**."
-                if self.had_ballot
-                else "Nothing is saved until you press **Save**.",
-            )
+            _unsaved_note(e, own=self.ballot_owner is None, had_ballot=self.had_ballot)
         )
         return "\n".join(lines)
 
@@ -1787,16 +1969,6 @@ class RankingView(_Menu):
         self.start_over_button.disabled = not self.draft.ranking
         self.save_button.disabled = not self.draft.can_save
 
-    async def _change(self, interaction: discord.Interaction, change=lambda: None):
-        if self.busy:
-            return await interaction.response.defer()
-        e = await _poll_or_reply(interaction, self.election_id)
-        if e is None:
-            return
-        change()
-        self._refresh(e)
-        await interaction.response.edit_message(content=self.content(e), view=self)
-
     async def on_select(self, interaction: discord.Interaction):
         option = self.draft.candidates[int(self.select.values[0])]
         await self._change(interaction, lambda: self.draft.add(option))
@@ -1814,30 +1986,6 @@ class RankingView(_Menu):
         if self.busy or not self.draft.can_save:
             return await self._change(interaction)
         await self._save(interaction, self.draft.ballot)
-
-    async def on_abstain(self, interaction: discord.Interaction):
-        if self.busy:
-            return await self._change(interaction)
-        await self._save(interaction, v.blank_ballot)
-
-    async def _save(self, interaction: discord.Interaction, read_ballot):
-        e = await _poll_or_reply(interaction, self.election_id)
-        if e is None:
-            return
-        ballot = read_ballot()
-        self.busy = True
-        saved = False
-        try:
-            saved = await _save_ballot(interaction, e, ballot, self.ballot_owner)
-        finally:
-            self.busy = saved
-        if saved:
-            self.stop()
-            name = _represented(self.ballot_owner, self.menu)
-            await interaction.response.edit_message(
-                content=_menu_saved_text(e, ballot, name), view=None
-            )
-            await _update_proxy_menu(self.ballot_owner, self.menu)
 
     async def on_type(self, interaction: discord.Interaction):
         if self.busy:
@@ -2867,10 +3015,11 @@ class ProxyBallotView(_Menu):
                 view=ApprovalView(e, current, ballot_owner, self).sent_by(interaction),
                 ephemeral=True,
             )
-        elif k == "grades":
+        elif k == "grades" and not e.options.get("grade_words"):
             await interaction.response.send_modal(GradesModal(e, current, ballot_owner, self))
         else:
-            view = RankingView(e, current, ballot_owner, self).sent_by(interaction)
+            menu = WordGradesView if k == "grades" else RankingView
+            view = menu(e, current, ballot_owner, self).sent_by(interaction)
             await interaction.response.send_message(
                 view.content(e), view=view, ephemeral=True
             )
@@ -3121,10 +3270,11 @@ class VoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ballot:vo
                 view=ApprovalView(e, current).sent_by(interaction),
                 ephemeral=True,
             )
-        elif k == "grades":
+        elif k == "grades" and not e.options.get("grade_words"):
             await interaction.response.send_modal(GradesModal(e, current))
         else:
-            view = RankingView(e, current).sent_by(interaction)
+            menu = WordGradesView if k == "grades" else RankingView
+            view = menu(e, current).sent_by(interaction)
             await interaction.response.send_message(
                 view.content(e), view=view, ephemeral=True
             )
@@ -4236,7 +4386,7 @@ RULE_CHOICES = _localized_rule_choices()
     open_submissions="Let members suggest options / Laisser les membres proposer des options",
     k="[k-Approval only] number of top choices / [Approbation k] nombre de choix",
     points="[Positional only] points per rank, e.g. 5,3,1 / Points par rang",
-    max_grade="[Range / Majority Judgment] highest grade (default 10) / Note maximale",
+    max_grade="[Range / Majority Judgment] highest grade, not words / Note maximale",
     duration_minutes="How long voting lasts, in minutes / Durée du vote en minutes",
     public_ballots="Allow publishing ballots with names / Autoriser la publication des bulletins avec les noms",
     dummy="Test poll: people can vote several times / Sondage de test : votes multiples autorisés",
@@ -5360,7 +5510,11 @@ async def edit(
         if e.mention_role and reminded and changed and e.reminder_minutes:
             # The reminder is posted again: that would let them mention a role they can't mention.
             role = interaction.guild.get_role(e.eligible_role_id)
-            if not _can_mention(role, interaction.permissions):
+            # In the poll's channel, which may not be this one
+            channel = interaction.guild.get_channel_or_thread(e.channel_id)
+            if channel is None or not _can_mention(
+                role, channel.permissions_for(interaction.user)
+            ):
                 e.mention_role, silenced = False, True
         await store.save(e)
     await _refresh_poll_message(interaction.client, e)
@@ -5887,6 +6041,11 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
         example = _t(guild_id, "Vote against one option.")
     elif spec.ballot == "approval":
         example = _t(guild_id, "Approve as many options as you like.")
+    elif spec.key == "majority_judgment":
+        example = _t(
+            guild_id,
+            "Choose a word for every option, such as “Good”. Some polls use numbers instead.",
+        )
     elif spec.ballot == "grades":
         example = _t(guild_id, "Grade every option, from 0 to the poll's maximum.")
     else:
@@ -5922,12 +6081,18 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
         "grades": f"`Option A{colon}8\nOption B{colon}5`",
         "ranking": "`1 > 2 = 3`" if not spec.strict_only else "`1 > 2 > 3`",
     }[spec.ballot]
+    if spec.key == "majority_judgment":
+        words = v.GRADE_WORDS[i18n.language_for(store, guild_id)]
+        sample = f"`Option A{colon}{words[4]}\nOption B{colon}{words[2]}`"
     em.add_field(name=_t(guild_id, "Example"), value=sample, inline=False)
     if spec.needs:
         option_text = {
             "k": "Set `k` when you create the poll.",
             "points": "Set `points` when you create the poll, for example `5,3,1`.",
-            "max_grade": "Set `max_grade` when you create the poll.",
+            "max_grade": "Set `max_grade` when you create the poll to grade with numbers instead "
+            "of words."
+            if spec.key == "majority_judgment"
+            else "Set `max_grade` when you create the poll.",
         }
         em.add_field(
             name=_t(guild_id, "Settings"),
@@ -6059,6 +6224,9 @@ def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
             "ballot": e.ballot_kind,
             "options": e.candidates,
             "settings": e.options,
+            # The words behind the grades 0, 1, 2…
+            **({"grade_words": v.GRADE_WORDS[i18n.language_for(store, e.guild_id)]}
+               if e.options.get("grade_words") else {}),
             "test_poll": e.dummy,
             "blank_ballots": e.blank_ballots,
             "quorum": e.quorum,

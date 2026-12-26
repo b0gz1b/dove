@@ -70,7 +70,8 @@ def test_proxy_ballots_are_included(store):
 def test_without_a_result(store, ballots):
     e = _poll(store)
     e.ballots = ballots
-    assert f"Quorum not reached: {len(ballots)} of 3" in _results(e).description
+    text = _results(e).description
+    assert f"Quorum not reached: {len(ballots)} of 3" in text and "indicative" not in text
 
 
 def test_a_new_count_without_an_option_says_so_too(store):

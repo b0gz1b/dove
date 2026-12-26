@@ -53,7 +53,7 @@ def build_rule_options(
     count: int,
     k: int | None,
     points: str | None,
-    max_grade: int,
+    max_grade: int | None,
 ) -> dict:
     options: dict = {}
     if "k" in spec.needs:
@@ -66,8 +66,15 @@ def build_rule_options(
             raise v.BallotError("This method needs `points`, like `5,3,1`.")
         options["points"] = v.parse_points(points, count)
     if "max_grade" in spec.needs:
-        options["max_grade"] = max_grade
+        options |= _grade_scale(spec, max_grade)
     return options
+
+
+def _grade_scale(spec: v.RuleSpec, max_grade: int | None) -> dict:
+    """Majority Judgment uses words unless a highest grade is chosen. They are saved as numbers."""
+    if max_grade is None and spec.key == "majority_judgment":
+        return {"max_grade": v.BEST_WORD, "grade_words": True}
+    return {"max_grade": 10 if max_grade is None else max_grade}
 
 
 def _check_reminder(reminder_minutes: int | None, duration_minutes: float | None) -> None:
@@ -143,7 +150,7 @@ def check_settings_before_options(
         duration_minutes=duration_minutes, start_at=start_at, manual_start=manual_start,
         reminder_minutes=reminder_minutes, time_zone=time_zone,
     )
-    build_rule_options(v.RULES[rule_key], 25, k, points, max_grade or 10)
+    build_rule_options(v.RULES[rule_key], 25, k, points, max_grade)
 
 
 async def create_election(
@@ -182,9 +189,6 @@ async def create_election(
     quorum = parse_quorum(quorum)
     spec = v.RULES[rule_key]
     date_options = {}
-    if max_grade is None:
-        max_grade = 10
-
     if open_submissions:
         # Members add more options; `start_election` checks the final number.
         if option_lines is not None:
@@ -195,9 +199,11 @@ async def create_election(
         options = {
             "pending_k": k,
             "pending_points": points,
-            "pending_max_grade": max_grade,
             "duration_minutes": duration_minutes,
         }
+        scale = _grade_scale(spec, max_grade)
+        options["pending_max_grade"] = scale.pop("max_grade")
+        options |= scale
     else:
         if time_zone is not None:
             if candidates or option_lines is None:
@@ -314,7 +320,7 @@ def copy_poll(election: Election) -> tuple[dict, list[str], list[str]]:
             while scale and not scale[-1]:  # zeros are added back to suit the number of options
                 scale.pop()
             points = ",".join(map(str, scale))
-    if "max_grade" in spec.needs:
+    if "max_grade" in spec.needs and not saved.get("grade_words"):
         max_grade = saved.get("max_grade") or saved.get("pending_max_grade")
 
     duration, unknown = _planned_duration(election)
@@ -380,7 +386,8 @@ def start_election(election: Election, *, now: float | None = None):
             len(election.candidates),
             election.options.get("pending_k"),
             election.options.get("pending_points"),
-            election.options.get("pending_max_grade", 10),
+            None if election.options.get("grade_words")
+            else election.options.get("pending_max_grade", 10),
         )
     elif election.status in ("draft", "scheduled"):
         duration = election.options.get("duration_minutes")
@@ -642,7 +649,7 @@ def edit_election(
     if starts_at is not None:
         election.starts_at = starts_at
         election.status = "scheduled"
-    if reminder != election.reminder_minutes:
+    if reminder and reminder != election.reminder_minutes:  # a removed one was still posted
         election.reminded_for = None
     election.reminder_minutes = reminder
     if duration_minutes is not None:

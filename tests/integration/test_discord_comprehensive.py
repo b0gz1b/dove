@@ -195,17 +195,19 @@ async def _run_comprehensive(token, guild_id, database_path):
         mj_poll = await mj_creator.original_response()
         messages.append(mj_poll)
 
-        for voter_id, grades in [
-            (63101, "A: 8\nB: 5\nC: 2"),
-            (63102, "A: 7\nB: 6\nC: 3"),
-            (63103, "A: 4\nB: 9\nC: 5"),
-        ]:
+        for voter_id, grades in [(63101, (4, 3, 1)), (63102, (3, 3, 2)), (63103, (2, 5, 3))]:
             voter = _SmokeInteraction(client, channel, guild_id, voter_id)
             await ballot_bot.VoteButton(mj_id).callback(voter)
-            modal = voter.response.modals[-1]
-            modal.field._value = grades
-            await modal.on_submit(_SmokeInteraction(client, channel, guild_id, voter_id))
-        assert len(mj_election.ballots) == 3
+            content, answer = voter.response.messages[-1]
+            menu = answer["view"]
+            if voter_id == 63101:  # answers aren't sent by these stand-ins: Discord must accept it
+                messages.append(await channel.send(content, view=menu))
+            for grade in grades:
+                await menu.on_grade(
+                    _SmokeInteraction(client, channel, guild_id, voter_id), grade=grade
+                )
+            await menu.on_save(_SmokeInteraction(client, channel, guild_id, voter_id))
+        assert mj_election.ballots["63103"] == {"A": 2, "B": 5, "C": 3}
 
         await ballot_bot.close.callback(_SmokeInteraction(client, channel, guild_id, 63001), mj_id)
         assert mj_election.status == "closed"
