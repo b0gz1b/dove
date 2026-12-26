@@ -1,12 +1,12 @@
 """Signing in to the web dashboard, against an imitation of Discord."""
 
 import asyncio
-import re
 import base64
 import hashlib
 import html
 import itertools
 import logging
+import re
 
 import pytest
 from aiohttp import CookieJar
