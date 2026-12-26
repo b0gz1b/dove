@@ -1298,7 +1298,18 @@ def _abstain_button(e: Election, callback, row: int | None = None) -> discord.ui
 class _ChoiceMenu(_Menu):
     """A menu that saves a ballot as soon as options are picked."""
 
+    abstaining = False  # a double click must not cast two ballots in a test poll
+
     async def on_abstain(self, interaction: discord.Interaction):
+        if self.abstaining:
+            return await interaction.response.defer()
+        self.abstaining = True
+        try:
+            await self._abstain(interaction)
+        finally:
+            self.abstaining = self.is_finished()  # it stops once the ballot is saved
+
+    async def _abstain(self, interaction: discord.Interaction):
         e = await _poll_or_reply(interaction, self.election_id)
         if e is None:
             return
@@ -1461,6 +1472,7 @@ class CorrectView(_Menu):
         self.election_id = e.id
         self.form = form
         self.text = text
+        self.abstain = False  # whether a blank ballot sent from here couldn't be saved
         self.ballot_owner = ballot_owner
         self.menu = menu
         self.opened = []  # forms showing the text
@@ -1493,7 +1505,7 @@ class CorrectView(_Menu):
         await interaction.response.send_modal(form)
 
     def forget(self):
-        self.text = None
+        self.text, self.abstain = None, False
         for form in self.opened:
             form.field.default = None
             form.field._value = None  # discord.py keeps a second copy
@@ -1726,6 +1738,20 @@ class RankingView(_Menu):
                     else "Options you don't rank come last.",
                 )
             )
+        if e.blank_ballots:
+            lines.append(
+                _t(
+                    e.guild_id,
+                    "Nothing is saved until you press **Save** or **Cast a blank ballot**, which "
+                    "add another ballot."
+                    if e.dummy and self.ballot_owner is None
+                    else "The saved ballot doesn't change until you press **Save** or **Cast a "
+                    "blank ballot**."
+                    if self.had_ballot
+                    else "Nothing is saved until you press **Save** or **Cast a blank ballot**.",
+                )
+            )
+            return "\n".join(lines)
         lines.append(
             _t(
                 e.guild_id,
@@ -1870,8 +1896,7 @@ class GradesModal(_Form):
         self.correcting = correcting
         self.add_item(_numbered_options(e))
         colon = _t(e.guild_id, ": ")
-        blank = v.is_blank(current)
-        if blank:
+        if v.is_blank(current):
             current = None
         lines = [f"{c}{colon}{current[c] if current and c in current else ''}" for c in e.candidates]
         self.field = discord.ui.TextInput(
@@ -1890,7 +1915,9 @@ class GradesModal(_Form):
         self.add_item(self.field)
         self.abstain = None
         if e.blank_ballots:
-            self.abstain = discord.ui.Checkbox(default=blank)
+            # Not ticked after a blank ballot: the grades typed over it would be ignored. Only
+            # ticked if this form was just sent that way, and the ballot couldn't be saved.
+            self.abstain = discord.ui.Checkbox(default=correcting is not None and correcting.abstain)
             self.add_item(discord.ui.Label(
                 text=_t(e.guild_id, "Cast a blank ballot"),
                 description=_t(e.guild_id, "If you tick this, your grades aren't used."),
@@ -1904,6 +1931,7 @@ class GradesModal(_Form):
         typed = self.field.value
         if self.correcting is not None:
             self.correcting.text = typed  # keep the latest text, in case the save fails
+            self.correcting.abstain = self.abstain is not None and self.abstain.value
         try:
             if self.abstain is not None and self.abstain.value:
                 grades = v.blank_ballot()

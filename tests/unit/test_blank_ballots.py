@@ -89,7 +89,7 @@ def test_vote_blank_then_change_it(store, rule):
 
     screen = _screen(e)  # opens with nothing chosen
     if isinstance(screen, bot.GradesModal):
-        assert screen.abstain.default and screen.field.default == "Alpha: \nBeta: \nGamma: "
+        assert not screen.abstain.default and screen.field.default == "Alpha: \nBeta: \nGamma: "
         screen.field._value, screen.abstain._value = "Alpha: 1\nBeta: 3\nGamma: 0", False
         asyncio.run(screen.on_submit(_voter()))
         assert e.ballots == {"100": BALLOTS["grades"]}
@@ -189,8 +189,9 @@ def test_blank_ballots_of_a_test_poll_add_up(store):
     assert bot.tally(e).winners == ["Beta"]
 
 
-def test_the_ranking_menu_is_not_saved_twice(store):
-    e = _poll(store, dummy=True)
+@pytest.mark.parametrize("rule", ["plurality", "approval", "borda"])
+def test_a_double_click_casts_one_ballot(store, rule):
+    e = _poll(store, rule, dummy=True)
     menu = _screen(e)
 
     async def twice():
@@ -227,3 +228,27 @@ def test_no_real_ballot_looks_blank():
         assert not v.is_blank(ballot)
     assert v.is_blank(json.loads(json.dumps(v.blank_ballot())))
     assert v.blank_ballot() is not v.blank_ballot()  # each ballot is its own object
+
+
+def test_the_tick_survives_a_failed_save(store, monkeypatch):
+    e = _poll(store, "range")
+    form = _screen(e)
+    form.field._value = "nonsense"
+    refused = _voter()
+    asyncio.run(form.on_submit(refused))
+    menu = refused.response.send_message.await_args.kwargs["view"]
+
+    def correct():
+        opened = _voter()
+        asyncio.run(menu.on_correct(opened))
+        return opened.response.send_modal.await_args.args[0]
+
+    form = correct()
+    assert not form.abstain.default
+    form.field._value, form.abstain._value = "nonsense", True
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "save", AsyncMock(side_effect=OSError("disk full")))
+        asyncio.run(form.on_submit(_voter()))
+    assert not e.ballots
+    form = correct()
+    assert form.abstain.default and form.field.default == "nonsense"
