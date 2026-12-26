@@ -19,6 +19,9 @@
 <a href="{{ links[code] }}" lang="{{ code }}" hreflang="{{ code }}">{{ name }}</a>
 {% endif %}
 {% endfor %}
+{% if privacy_policy %}
+<a href="{{ privacy_policy }}" rel="noreferrer">{{ t("Privacy policy") }}</a>
+{% endif %}
 {% if session %}
 <span>{{ t("Signed in as {name}", name=session.account.name) }}</span>
 <form method="post" action="/sign-out">

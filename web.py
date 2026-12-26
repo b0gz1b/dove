@@ -54,6 +54,7 @@ CONNECTION_TIMEOUT = 30  # seconds in all, from opening a connection to the end 
 FORM_TIMEOUT = 5  # seconds to send a form
 MAX_FORM_SIZE = 16 * 1024  # bytes
 BALLOTS_ON_A_PAGE = 100
+FILE_TIMEOUT = 3  # seconds to wait for another file being written
 FILES = {"csv": "text/csv", "json": "application/json"}
 
 HEADERS = {
@@ -97,6 +98,13 @@ class BotFacts:
     server_ids: Callable[[], Collection[int] | None] = lambda: None
     server: Callable[[int], discord.Guild | None] = lambda number: None
     store: Callable[[], Store | None] = lambda: None
+    # Its address, if one is given in Discord's developer portal
+    privacy_policy: Callable[[], str | None] = lambda: None
+
+
+def is_wanted(environ: Mapping[str, str] = os.environ) -> bool:
+    """Tell whether whoever runs the bot asked for the website, even if its settings are wrong."""
+    return bool(environ.get("WEB_BASE_URL", "").strip())
 
 
 def read_settings(environ: Mapping[str, str]) -> Settings | None:
@@ -170,6 +178,7 @@ _SESSIONS = web.AppKey("sessions", sign_in.Sessions)
 _ATTEMPTS = web.AppKey("attempts", sign_in.Attempts)
 _DISCORD = web.AppKey("discord", sign_in.Discord)
 _ANSWERS = web.AppKey("answers", access.Answers)
+_WRITING = web.AppKey("writing", asyncio.Lock)  # held while a file is written, one at a time
 
 
 def _cookie_name(request: web.Request, name: str) -> str:
@@ -208,6 +217,11 @@ def _time_left(timestamp: float) -> tuple[str, int]:
     return ("hours", minutes // 60) if minutes >= 120 else ("minutes", minutes)
 
 
+def _privacy_policy(request: web.Request) -> str:
+    address = request.app[_FACTS].privacy_policy() or ""
+    return address if address.startswith("https://") else ""
+
+
 def render(
     request: web.Request, page: str, *, status: int = 200, here: URL = URL("/"), **values
 ) -> web.Response:
@@ -228,7 +242,7 @@ def render(
         # Discord doesn't tell a website the person's time zone.
         moment=lambda timestamp: dates.label(timestamp, "UTC", language),
         day=lambda timestamp: dates.day_label(timestamp, "UTC", language),
-        time_left=_time_left,
+        time_left=_time_left, privacy_policy=_privacy_policy(request),
         number=lambda value, decimals=2, trim=True: i18n.local_number(
             v.format_number(value, decimals=decimals, trim=trim), language
         ),
@@ -283,6 +297,8 @@ async def _start_visit(
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
     if visit is None:
         raise web.HTTPNotFound
+    if not services.website_is_on(facts.store(), server):
+        return _error(request, HTTPStatus.FORBIDDEN, "turned off")
     return visit
 
 
@@ -445,19 +461,22 @@ async def ballots(request: web.Request) -> web.Response:
     if isinstance(found, web.Response):
         return found
     visit, e = found
+    store = request.app[_FACTS].store()
+    page = max(1, _number(request.query.get("page", "")) or 1)
+    last = max(1, math.ceil(counting.count_effective_ballots(e) / BALLOTS_ON_A_PAGE))
+    page = min(page, last)
+    start = (page - 1) * BALLOTS_ON_A_PAGE
     try:
-        published = await poll_page.published_ballots(request.app[_FACTS].store(), e)
+        count, published = await poll_page.published_ballots(
+            store, e, slice(start, start + BALLOTS_ON_A_PAGE)
+        )
     except poll_page.NotSaved:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
-    last = max(1, math.ceil(len(published) / BALLOTS_ON_A_PAGE))
-    page = min(max(1, _number(request.query.get("page", "")) or 1), last)
-    start = (page - 1) * BALLOTS_ON_A_PAGE
     here = _address(e) / "ballots"
     return render(
         request, "ballots.html", here=here.with_query(page=page) if page > 1 else here,
         server=visit.guild, only_server=len(session_of(request).account.server_ids) == 1,
-        address=str(_address(e)), e=e, count=len(published), first=start + 1,
-        ballots=published[start:start + BALLOTS_ON_A_PAGE], part=page, last=last,
+        address=str(_address(e)), e=e, count=count, first=start + 1, ballots=published, part=page, last=last,
         left_out=v.left_out, is_blank=v.is_blank, grade_words=v.GRADE_WORDS[language_of(request)],
     )
 
@@ -476,15 +495,23 @@ async def poll_file(request: web.Request) -> web.Response:
     result, _ = await _count(e, poll_page.result_of, store)
     if result is None:  # the page of the poll says why
         return _redirect(str(_address(e)))
+    writing = request.app[_WRITING]
     try:
-        files = await poll_page.files_of(
-            store, e, result.outcome, identified=identified, language=language_of(request)
+        async with asyncio.timeout(FILE_TIMEOUT):
+            await writing.acquire()
+    except TimeoutError:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "busy")
+    try:
+        content = await poll_page.file_of(
+            store, e, result.outcome, kind, identified=identified, language=language_of(request)
         )
     except poll_page.NotSaved:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
-    name = f"dove-poll-{e.id}.{kind}"
+    finally:
+        writing.release()
+    name = counting.export_name(e, kind)
     return web.Response(
-        body=files[name], content_type=FILES[kind], charset="utf-8",
+        body=content, content_type=FILES[kind], charset="utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
@@ -630,6 +657,7 @@ def make_app(
     app[_ATTEMPTS] = sign_in.Attempts()
     app[_DISCORD] = sign_in.Discord()
     app[_ANSWERS] = access.Answers()
+    app[_WRITING] = asyncio.Lock()
     app[_PAGES] = load_pages()
     app[_STYLE] = (PAGES / "style.css").read_text(encoding="utf-8")
     app.on_response_prepare.append(_add_headers)
@@ -676,6 +704,17 @@ class Website:
         self._facts = facts
         self._runner: web.AppRunner | None = None
         self._listener: asyncio.Server | None = None
+
+    @property
+    def address(self) -> str | None:
+        """Where it is. None: it is off, or it couldn't start."""
+        return self._runner.app[_SETTINGS].base_url if self._runner else None
+
+    def address_of(self, e: Election) -> str | None:
+        """Return the address of a poll, unless the website doesn't show it."""
+        if self.address is None or not services.website_is_on(self._facts.store(), e.guild_id):
+            return None
+        return f"{self.address}{_address(e)}"
 
     async def start(self, environ: Mapping[str, str] = os.environ) -> None:
         runner = None

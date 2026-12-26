@@ -13,6 +13,8 @@
 <span class="muted">{{ tn(server.open, "{count} open poll", "{count} open polls") }}</span>
 {% elif server.unsure %}
 <span class="muted">{{ t("Discord isn't answering") }}</span>
+{% elif server.turned_off %}
+<span class="muted">{{ t("Polls not shown on this website") }}</span>
 {% else %}
 <span class="muted">{{ t("No open poll") }}</span>
 {% endif %}

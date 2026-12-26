@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import random
 import re
+import threading
 import time
 
 import discord
@@ -795,5 +796,32 @@ def test_long_lists_of_ballots_are_cut_into_pages(tmp_path, monkeypatch):
         for wrong in ("0", "-1", "x", "", "9" * 30):
             assert "Page 1 of 3" in await site.page(PAGE + "/ballots?page=" + wrong)
         assert "Page 3 of 3" in await site.page(PAGE + "/ballots?page=99")
+
+    _run(tmp_path, scenario, _guild(manager=True))
+
+
+def test_files_are_written_one_at_a_time_away_from_the_bot(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "FILE_TIMEOUT", 0.05)
+    write, go, threads = counting._write_export, threading.Event(), []
+
+    def slow(*args):
+        threads.append(threading.current_thread())
+        go.wait(5)
+        return write(*args)
+
+    monkeypatch.setattr(counting, "_write_export", slow)
+
+    async def scenario(site):
+        await _poll(site.store, "Next book", **_voted())
+        first = asyncio.create_task(_get(site, "/files/json"))
+        while not threads:
+            await asyncio.sleep(0.01)
+        _, content = await _get(site, "/files/csv", 503)
+        assert b"DOVE is preparing other files" in content
+        assert "won" in await site.page(PAGE)  # the bot goes on
+        go.set()
+        await first
+        await _get(site, "/files/csv")
+        assert len(threads) == 2 and threading.main_thread() not in threads
 
     _run(tmp_path, scenario, _guild(manager=True))
