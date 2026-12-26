@@ -1866,7 +1866,7 @@ def test_starting_a_poll_cancels_an_outdated_refresh(tmp_path, monkeypatch):
     async def edit(**kwargs):
         if not in_flight.is_set():
             in_flight.set()
-            await real_sleep(0.05)
+            await real_sleep(1)  # longer than saving takes on a busy computer
         shown.append([item.item.custom_id for item in kwargs["view"].children])
 
     channel = MagicMock(fetch_message=AsyncMock(return_value=MagicMock(edit=edit)))
@@ -1876,7 +1876,7 @@ def test_starting_a_poll_cancels_an_outdated_refresh(tmp_path, monkeypatch):
         bot.schedule_refresh(interaction.client, election)
         await in_flight.wait()
         await bot.start.callback(interaction, election.id)
-        await real_sleep(0.1)
+        await real_sleep(1.1)
 
     asyncio.run(run())
 
