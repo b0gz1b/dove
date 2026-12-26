@@ -1346,8 +1346,10 @@ def _erase_from(election: Election, user_id: str) -> bool:
             return json.dumps([kind, renamed(voter), occurrence])
         return renamed(key)
 
+    changed = user_id in election.ballots
+    if changed:  # only this one: assigning `ballots` would save every ballot again
+        election.ballots[alias] = election.ballots.pop(user_id)
     replacements = {
-        "ballots": {renamed(voter): ballot for voter, ballot in election.ballots.items()},
         "ballot_order": election.ballot_order and [order_key(k) for k in election.ballot_order],
         "procurations": {
             renamed(giver): renamed(holder) for giver, holder in election.procurations.items()
@@ -1371,7 +1373,6 @@ def _erase_from(election: Election, user_id: str) -> bool:
         },
         "creator_id": 0 if str(election.creator_id) == user_id else election.creator_id,
     }
-    changed = False
     for name, value in replacements.items():
         if getattr(election, name) != value:
             setattr(election, name, value)

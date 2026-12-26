@@ -39,7 +39,7 @@ def _client_and_channel():
     message = MagicMock()
     message.edit = AsyncMock()
     channel = MagicMock()
-    channel.fetch_message = AsyncMock(return_value=message)
+    channel.get_partial_message = MagicMock(return_value=message)
     channel.send = AsyncMock()
     client = MagicMock()
     client.get_channel.return_value = channel

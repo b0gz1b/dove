@@ -47,6 +47,7 @@ def _interaction(user_id):
     interaction.edit_original_response = AsyncMock()
     channel = interaction.client.get_channel.return_value
     channel.fetch_message = AsyncMock(return_value=AsyncMock())
+    channel.get_partial_message.return_value = AsyncMock()
     return interaction
 
 

@@ -68,7 +68,7 @@ def shown(monkeypatch):
         return SimpleNamespace(id=700)
 
     channel = MagicMock(send=post)
-    channel.fetch_message = AsyncMock(return_value=SimpleNamespace(edit=post))
+    channel.get_partial_message = MagicMock(return_value=SimpleNamespace(edit=post))
     real_sleep = asyncio.sleep
     monkeypatch.setattr(bot.asyncio, "sleep", lambda _: real_sleep(0))
     return SimpleNamespace(channel=channel, texts=texts)

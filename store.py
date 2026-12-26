@@ -402,6 +402,10 @@ class Store:
         """Try again to save what the last saves couldn't."""
         await self._save(set())
 
+    async def save_settings(self):
+        """Save the server settings, without reading the polls to look for changes."""
+        await self._save(set())
+
     async def _save(self, election_ids: set[int]):
         async with self._lock:
             # A poll deleted in the meantime must not come back.
@@ -563,4 +567,4 @@ class Store:
 
     async def set_guild_setting(self, guild_id: int, key: str, value):
         self.guild_settings.setdefault(str(guild_id), {})[key] = value
-        await self._save(set())
+        await self.save_settings()

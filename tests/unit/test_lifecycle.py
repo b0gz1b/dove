@@ -140,12 +140,7 @@ def _client():
     message = MagicMock()
     message.edit = AsyncMock(side_effect=_yield)
     channel = MagicMock()
-
-    async def fetch_message(_):
-        await _yield()
-        return message
-
-    channel.fetch_message = fetch_message
+    channel.get_partial_message.return_value = message
     channel.send = AsyncMock(side_effect=_yield)
     client = MagicMock()
     client.get_channel.return_value = channel
