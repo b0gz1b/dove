@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sqlite3
 from contextlib import closing
 
@@ -26,8 +27,9 @@ def test_copy_includes_changes_still_in_the_wal(database):
         writer.commit()
         assert (database.parent / "elections.json-wal").stat().st_size
         copy = backup.back_up(database, NOW)
-    assert copy.stat().st_mode & 0o777 == 0o600
-    assert copy.parent.stat().st_mode & 0o777 == 0o700
+    if os.name != "nt":  # Windows has no such permissions
+        assert copy.stat().st_mode & 0o777 == 0o600
+        assert copy.parent.stat().st_mode & 0o777 == 0o700
     assert list(copy.parent.iterdir()) == [copy]
     with closing(sqlite3.connect(copy)) as connection:
         assert connection.execute("SELECT title FROM polls").fetchall() == [("Lunch",), ("Dinner",)]

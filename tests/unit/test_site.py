@@ -142,7 +142,7 @@ console.log(JSON.stringify(states.map((state) => builder.build(data, state))));
 def build(states):
     done = subprocess.run(
         [NODE, "-e", _RUNNER, str(SITE / "data.js"), str(SITE / "builder.js")],
-        input=json.dumps(states), capture_output=True, text=True, check=True, timeout=60,
+        input=json.dumps(states), capture_output=True, encoding="utf-8", check=True, timeout=60,
     )
     return json.loads(done.stdout)
 
