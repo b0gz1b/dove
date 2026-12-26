@@ -6,6 +6,23 @@ import voting as v
 
 
 _FR = {
+    "Polls for your Discord server": "Des sondages pour votre serveur Discord",
+    "DOVE is a Discord bot for polls with many voting methods.": "DOVE est un bot Discord de sondages, avec de nombreuses méthodes de vote.",
+    "This website is new: it doesn't show your polls yet. For now, use DOVE in Discord.": "Ce site est nouveau : il n'affiche pas encore vos sondages. Pour l'instant, utilisez DOVE dans Discord.",
+    "Sign in with Discord": "Se connecter avec Discord",
+    "DOVE will see your Discord name and your list of servers. It can't read your messages or post as you.": "DOVE verra votre nom Discord et la liste de vos serveurs. Il ne peut ni lire vos messages, ni publier à votre place.",
+    "Signed in as {name}": "Connecté en tant que {name}",
+    "Sign out": "Se déconnecter",
+    "You aren't signed in": "Vous n'êtes pas connecté",
+    "This sign-in was too old, already used or incomplete. Please try again.": "Cette connexion était trop ancienne, déjà utilisée ou incomplète. Veuillez réessayer.",
+    "Signing in doesn't work right now": "La connexion ne marche pas pour l'instant",
+    "Please try again in a minute.": "Réessayez dans une minute.",
+    "Error": "Erreur",
+    "This page doesn't exist": "Cette page n'existe pas",
+    "It may have been removed, or you may not have access to it.": "Elle a peut-être été supprimée, ou vous n'y avez peut-être pas accès.",
+    "Something went wrong": "Un problème est survenu",
+    "Please try again later.": "Réessayez plus tard.",
+    "Go to the home page": "Aller à la page d'accueil",
     "No options yet.": "Aucune option pour l'instant.",
     "List the options, or turn on `open_submissions` to let members suggest them.": "Indiquez les options, ou activez `open_submissions` pour laisser les membres en proposer.",
     "Write the start time like `2026-12-25T18:00+00:00`.": "Écrivez l'heure de début sous la forme `2026-12-25T18:00+00:00`.",

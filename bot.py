@@ -35,6 +35,7 @@ import dates
 import i18n
 import services
 import voting as v
+import web
 from access import DISCORD_ERRORS
 from counting import (
     ballot_keys,
@@ -4333,6 +4334,10 @@ class BallotBot(commands.Bot):
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self._shutdown_task: asyncio.Task | None = None
+        self.website = web.Website(web.BotFacts(
+            application_id=lambda: self.application_id,
+            server_ids=lambda: {guild.id for guild in self.guilds} if self.is_ready() else None,
+        ))
 
     def _on_sigterm(self):
         if self._shutdown_task is None:
@@ -4344,6 +4349,7 @@ class BallotBot(commands.Bot):
         # Stay under Docker's 10 s stop timeout.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 8
+        await self.website.stop()  # first, so that nobody starts something there
         while (
             _notice_tasks or _closing_tasks or any(lock.locked() for lock in _close_locks.values())
         ) and loop.time() < deadline:
@@ -4351,6 +4357,10 @@ class BallotBot(commands.Bot):
         # No await since the check above: auto_close can't start or close a poll we'd then cut off.
         self.auto_close.cancel()
         await self.close()
+
+    async def close(self):
+        await self.website.stop()  # when the bot stops without a SIGTERM
+        await super().close()
 
     async def setup_hook(self):
         # Without a handler, the kernel ignores SIGTERM for PID 1 (the container's command).
@@ -4393,6 +4403,7 @@ class BallotBot(commands.Bot):
             )
         _mark_messages_outdated()
         self.auto_close.start()
+        await self.website.start()
 
     async def on_ready(self):
         log.info("Logged in as %s (%d active elections)", self.user, len(store.open_elections()))
@@ -6574,6 +6585,7 @@ async def privacy_erase(interaction: discord.Interaction):
         return text
 
     async def erase(click: discord.Interaction) -> str:
+        bot.website.forget(click.user.id)
         await _saves_settled()
         changed = services.erase_member(store, str(click.user.id))
         try:
