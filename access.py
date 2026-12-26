@@ -32,6 +32,52 @@ def can_manage(
     return member.id == e.creator_id or bool(permissions and permissions.manage_guild)
 
 
+def can_create(channel, permissions: discord.Permissions) -> bool:
+    """Tell whether these permissions allow someone to create a poll in a channel they can see.
+
+    A server's Integrations settings aren't read: they restrict `/election` separately.
+    """
+    if isinstance(channel, discord.Thread):
+        can_write = permissions.send_messages_in_threads and (
+            not channel.locked or permissions.manage_threads
+        )
+    else:
+        can_write = permissions.send_messages
+    return permissions.use_application_commands and can_write
+
+
+async def can_create_without_command(member: discord.Member, channel) -> bool | None:
+    """Tell whether someone could create a poll in a channel with a command. None: Discord
+    couldn't say, so refuse.
+
+    Discord itself checks a command. Here, fetch the member just before, as for `can_see`.
+    """
+    if not isinstance(channel, discord.abc.Messageable) or channel.guild.id != member.guild.id:
+        return False
+    try:
+        seen = can_see_channel(channel, member)
+        # Also takes a timeout into account. Raises if the parent of a thread isn't cached.
+        if seen is False or not can_create(channel, channel.permissions_for(member)):
+            return False
+        if seen is None:
+            await channel.fetch_member(member.id)  # NotFound if not in the private thread
+        return True
+    except (discord.NotFound, discord.Forbidden):
+        return False
+    except DISCORD_ERRORS as exc:
+        log.warning("Couldn't check who can create a poll in channel %s: %s", channel.id, exc)
+        return None
+
+
+def can_mention(role: discord.Role | None, permissions: discord.Permissions) -> bool:
+    """Say if someone with these permissions could mention this role. @everyone never counts."""
+    return (
+        role is not None
+        and not role.is_default()
+        and (role.mentionable or permissions.mention_everyone)
+    )
+
+
 def can_see_channel(channel, member: discord.Member) -> bool | None:
     """Tell whether someone can see a poll's channel. None: only Discord can tell."""
     if channel is None:
@@ -82,49 +128,3 @@ async def can_see(
     except DISCORD_ERRORS as exc:
         log.warning("Couldn't check who can see election %s: %s", e.id, exc)
         return None
-
-
-def can_create(channel, permissions: discord.Permissions) -> bool:
-    """Tell whether these permissions allow someone to create a poll in a channel they can see.
-
-    A server's Integrations settings aren't read: they restrict `/election` separately.
-    """
-    if isinstance(channel, discord.Thread):
-        can_write = permissions.send_messages_in_threads and (
-            not channel.locked or permissions.manage_threads
-        )
-    else:
-        can_write = permissions.send_messages
-    return permissions.use_application_commands and can_write
-
-
-async def can_create_without_command(member: discord.Member, channel) -> bool | None:
-    """Tell whether someone could create a poll in a channel with a command. None: Discord
-    couldn't say, so refuse.
-
-    Discord itself checks a command. Here, fetch the member just before, as for `can_see`.
-    """
-    if not isinstance(channel, discord.abc.Messageable) or channel.guild.id != member.guild.id:
-        return False
-    try:
-        seen = can_see_channel(channel, member)
-        # Also takes a timeout into account. Raises if the parent of a thread isn't cached.
-        if seen is False or not can_create(channel, channel.permissions_for(member)):
-            return False
-        if seen is None:
-            await channel.fetch_member(member.id)  # NotFound if not in the private thread
-        return True
-    except (discord.NotFound, discord.Forbidden):
-        return False
-    except DISCORD_ERRORS as exc:
-        log.warning("Couldn't check who can create a poll in channel %s: %s", channel.id, exc)
-        return None
-
-
-def can_mention(role: discord.Role | None, permissions: discord.Permissions) -> bool:
-    """Say if someone with these permissions could mention this role. @everyone never counts."""
-    return (
-        role is not None
-        and not role.is_default()
-        and (role.mentionable or permissions.mention_everyone)
-    )
