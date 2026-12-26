@@ -6,8 +6,10 @@ It returns facts. The pages put them into words.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -23,7 +25,7 @@ log = logging.getLogger("ballotbot")
 
 PAGE = 10  # finished polls on a page
 MAX_REQUESTS = 30  # to Discord for one page about a server
-MAX_REQUESTS_IN_LIST = 5  # the same, for each server of the list of servers
+MAX_REQUESTS_IN_LIST = 2  # the same, for each server of the list of servers
 COUNT_TIMEOUT = 3  # seconds to wait for the results before showing the page without them
 MAX_SEARCH = 100  # characters
 SHOWN = ("all", "waiting", "open", "finished", "mine")
@@ -31,10 +33,6 @@ SHOWN = ("all", "waiting", "open", "finished", "mine")
 
 class Unavailable(Exception):
     """Discord didn't say whether this person is in the server."""
-
-
-class _TooManyRequests(Exception):
-    pass
 
 
 class Visit:
@@ -53,16 +51,16 @@ class Visit:
     async def _ask(self, key: tuple, request):
         if not self._answers.has(key):
             if not self._requests:
-                raise _TooManyRequests
+                raise access.TooManyRequests
             self._requests -= 1
-        return await self._answers.ask(key, request)
+        return await self._answers.ask(key, request, self.member.id)
 
     async def can_see(self, e: Election) -> bool:
         try:
             seen = await access.can_see(
                 self.guild, self.member, e, self.member.guild_permissions, self._ask
             )
-        except _TooManyRequests:
+        except access.TooManyRequests:
             seen = None
         if seen is None:
             self.incomplete = True
@@ -92,10 +90,12 @@ async def start_visit(
     try:
         # Not the cache: without the members intent, its roles can be out of date.
         member = await answers.ask(
-            ("member", guild.id, user_id), lambda: guild.fetch_member(user_id)
+            ("member", guild.id, user_id), lambda: guild.fetch_member(user_id), user_id
         )
     except discord.NotFound:
         return None
+    except access.TooManyRequests:
+        raise Unavailable from None
     except access.DISCORD_ERRORS as error:
         log.warning("Couldn't check a member for the website: %s", type(error).__name__)
         raise Unavailable from None
@@ -157,7 +157,8 @@ class FinishedPoll:
     voted: str  # "voted", "proxy voted" or ""
 
 
-_counting: dict[int, asyncio.Task] = {}
+# The website counts one poll at a time, so that a poll that closes never waits for many of them.
+_running: asyncio.Task | None = None
 
 
 def _summary(e: Election, outcome: v.Outcome) -> Result:
@@ -177,13 +178,14 @@ def _summary(e: Election, outcome: v.Outcome) -> Result:
     return Result("winner" if len(outcome.winners) == 1 else "tie", outcome.winners)
 
 
-async def _count(store: Store, e: Election) -> Result:
+def _summary_key(e: Election) -> tuple:
     # A closure that couldn't be saved is undone, and the next one has another time and seed.
-    key = ("summary", e.closed_at, e.tie_break_seed)
-    if key not in e._counts:
-        await store.load_ballots(e)
-        e._counts[key] = _summary(e, await counting.count_closed(e))
-    return e._counts[key]
+    return "summary", e.closed_at, e.tie_break_seed
+
+
+async def _count(store: Store, e: Election) -> None:
+    await store.load_ballots(e)
+    e._counts[_summary_key(e)] = _summary(e, await counting.count_closed(e))
 
 
 def is_published(e: Election) -> bool:
@@ -191,26 +193,41 @@ def is_published(e: Election) -> bool:
     return e.pending_results_page is None
 
 
+def _log_failure(number: int, task: asyncio.Task) -> None:
+    # Even if the page is gone: asyncio would log the message, which could quote a ballot.
+    if not task.cancelled() and task.exception():
+        log.error("Couldn't count election %d for the website: %s",
+                  number, type(task.exception()).__name__)
+
+
+async def _result(store: Store, e: Election, deadline: float) -> Result:
+    """Return how a poll ended, or "counting" if that isn't known at the `deadline`."""
+    global _running
+    mine = None
+    while _summary_key(e) not in e._counts:
+        if mine and mine.done():
+            return Result("failed")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return Result("counting")
+        if _running and not _running.done():
+            await asyncio.wait({_running}, timeout=left)  # this doesn't cancel it
+        elif counting.is_busy():
+            await asyncio.sleep(min(left, 0.05))
+        else:
+            mine = _running = asyncio.create_task(_count(store, e))
+            mine.add_done_callback(functools.partial(_log_failure, e.id))
+    return e._counts[_summary_key(e)]
+
+
 async def _results(store: Store, polls: list[Election]) -> dict[int, Result]:
-    """Return the results that are ready soon enough. The other counts go on for the next visit."""
-    tasks = {}
-    for e in polls:
-        if e.status == "closed" and is_published(e):
-            if e.id not in _counting:
-                _counting[e.id] = asyncio.create_task(_count(store, e))
-                _counting[e.id].add_done_callback(lambda _, number=e.id: _counting.pop(number))
-            tasks[e.id] = _counting[e.id]
-    if tasks:
-        await asyncio.wait(tasks.values(), timeout=COUNT_TIMEOUT)
-    results = {}
-    for number, task in tasks.items():
-        if not task.done():
-            continue
-        error = task.exception()
-        if error:  # one damaged poll must not hide the others; the message could quote a ballot
-            log.error("Couldn't count election %d for the website: %s", number, type(error).__name__)
-        results[number] = Result("failed") if error else task.result()
-    return results
+    """Return how polls ended. Once the time is up, a count already started goes on for the next
+    visit, and no other starts."""
+    deadline = time.monotonic() + COUNT_TIMEOUT
+    return {
+        e.id: await _result(store, e, deadline)
+        for e in polls if e.status == "closed" and is_published(e)
+    }
 
 
 def _ended(e: Election) -> tuple[float, int]:

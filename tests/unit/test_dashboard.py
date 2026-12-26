@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import gc
 import html
 import re
 import time
@@ -29,6 +30,7 @@ SITE = web.Settings("http://localhost:8080")
 def _own_locks(monkeypatch):
     # A lock that was waited for belongs to one event loop, and each test runs its own.
     monkeypatch.setattr(dashboard.counting, "_count_locks", {})
+    monkeypatch.setattr(dashboard, "_running", None)
 
 
 def _error(kind, code):
@@ -279,6 +281,61 @@ def test_a_page_makes_few_requests_to_discord(tmp_path):
     _run(tmp_path, scenario, guild)
 
 
+def test_many_servers_make_few_requests_in_a_minute(tmp_path):
+    asked, now, most = [], 0, 0
+
+    async def answer(result):
+        nonlocal now, most
+        asked.append(result)
+        now += 1
+        most = max(most, now)
+        await asyncio.sleep(0.001)
+        now -= 1
+        return result
+
+    guilds = [_guild(number, f"Server {number}") for number in range(1, 41)]
+    async def channel(number):
+        return await answer(_channel(number))
+
+    for guild in guilds:
+        async def member(number, found=guild.member):
+            return await answer(found)
+
+        guild.fetch_member.side_effect = member
+        guild.fetch_channel.side_effect = channel
+
+    async def scenario(site):
+        for guild in guilds:
+            for number in range(8):
+                await _poll(site.store, "Poll", guild=guild.id, channel=1000 * guild.id + number)
+        assert len(_titles(await site.page("/"))) == 40  # each membership is checked first
+        assert "Discord isn't answering" in await site.page("/")
+        assert "may be missing" in await site.page("/servers/40")
+        assert len(asked) == access.Answers.MAX_PER_PERSON
+        assert most == access.Answers.MAX_AT_ONCE
+
+    _run(tmp_path, scenario, *guilds)
+
+
+def test_the_limit_is_for_each_person_and_ends_after_a_minute(monkeypatch):
+    monkeypatch.setattr(access.Answers, "KEEP", 0.05)
+    monkeypatch.setattr(access.Answers, "MAX_PER_PERSON", 2)
+
+    async def scenario():
+        answers = access.Answers()
+        for channel in (1, 2, 1):  # an answer that is reused doesn't count
+            await answers.ask(("channel", channel), AsyncMock(), ME)
+        with pytest.raises(access.TooManyRequests):
+            await answers.ask(("channel", 3), AsyncMock(), ME)
+        await answers.ask(("channel", 3), AsyncMock(), 8)
+        await asyncio.sleep(0.1)
+        await answers.ask(("channel", 4), AsyncMock(), ME)
+        await asyncio.sleep(0.1)
+        assert answers._made == {}  # nothing is kept about visitors
+
+    asyncio.run(scenario())
+
+
 def test_only_deleted_channels_are_remembered_longer(monkeypatch):
     monkeypatch.setattr(access.Answers, "KEEP", 0.05)
 
@@ -289,7 +346,7 @@ def test_only_deleted_channels_are_remembered_longer(monkeypatch):
         for _ in range(2):
             for number, request in ((1, deleted), (2, closed)):
                 with pytest.raises(discord.HTTPException):
-                    await answers.ask(("channel", number), request)
+                    await answers.ask(("channel", number), request, ME)
             await asyncio.sleep(0.1)
         assert (deleted.await_count, closed.await_count) == (1, 2)
 
@@ -303,7 +360,7 @@ def test_people_who_ask_at_once_share_a_request_that_can_time_out(monkeypatch):
         answers = access.Answers()
         slow = AsyncMock(side_effect=functools.partial(asyncio.sleep, 5))
         results = await asyncio.gather(
-            *(answers.ask(("member", 1, ME), slow) for _ in range(3)), return_exceptions=True
+            *(answers.ask(("member", 1, ME), slow, ME) for _ in range(3)), return_exceptions=True
         )
         assert [type(result) for result in results] == [TimeoutError] * 3
         assert slow.await_count == 1
@@ -317,7 +374,7 @@ def test_erasing_data_forgets_the_answers_about_someone():
         answers = access.Answers()
         keys = [("member", 1, ME), ("thread", 5, ME), ("member", 1, 8), ("channel", ME)]
         for key in keys:
-            await answers.ask(key, AsyncMock())
+            await answers.ask(key, AsyncMock(), ME)
         answers.forget(ME)
         assert [answers.has(key) for key in keys] == [False, False, True, True]
 
@@ -455,6 +512,62 @@ def test_a_slow_count_does_not_hold_the_page_nor_start_twice(tmp_path, monkeypat
         assert calls == [1]
 
     _run(tmp_path, scenario, _guild())
+
+
+def test_a_count_that_fails_after_the_page_is_gone_logs_no_message(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 0.02)
+
+    async def fail(e):
+        await asyncio.sleep(0.1)
+        raise ValueError("secret ballot")
+
+    monkeypatch.setattr(dashboard.counting, "count_closed", fail)
+
+    async def scenario(site):
+        await _poll(site.store, "Damaged", status="closed", ballots={"8": "Dune"})
+        assert "The result isn't ready yet" in await site.page()
+        await asyncio.sleep(0.15)
+        dashboard._running = None
+        gc.collect()
+
+    _run(tmp_path, scenario, _guild())
+    assert "Couldn't count election 1" in caplog.text and "secret ballot" not in caplog.text
+
+
+def test_the_website_counts_one_poll_at_a_time_after_the_bot(tmp_path, monkeypatch):
+    monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 0.1)
+    release, count = asyncio.Event(), dashboard.counting.count_closed
+    started = []
+
+    async def slow(e):
+        started.append(e.id)
+        await release.wait()
+        return await count(e)
+
+    monkeypatch.setattr(dashboard.counting, "count_closed", slow)
+
+    async def scenario(site):
+        for guild in (1, 2):
+            for number in range(15):
+                await _poll(site.store, f"Poll {number}", guild=guild, status="closed",
+                            ballots={"8": "Dune"})
+        # The bot is counting: the website waits, then gives up.
+        lock = dashboard.counting._count_locks.setdefault(3, asyncio.Lock())
+        async with lock:
+            assert (await site.page()).count("The result isn't ready yet") == 10
+        assert started == []
+        for path in ("/servers/1", "/servers/2", "/servers/1?q=poll+3"):
+            assert "The result isn't ready yet" in await site.page(path)
+        assert len(started) == 1
+        # Nothing else was left waiting.
+        release.set()
+        await asyncio.sleep(0.05)
+        assert len(started) == 1
+        monkeypatch.setattr(dashboard, "COUNT_TIMEOUT", 5)
+        assert (await site.page()).count("Winner: Dune") == 10
+        assert len(started) == 10
+
+    _run(tmp_path, scenario, _guild(1), _guild(2))
 
 
 def test_a_damaged_poll_does_not_hide_the_others(tmp_path, monkeypatch, caplog):

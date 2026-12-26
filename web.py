@@ -6,13 +6,13 @@ who visits: no access log, no address.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import hmac
 import logging
 import math
 import os
 import re
-import secrets
 import time
 import traceback
 from collections.abc import Callable, Collection, Mapping
@@ -48,8 +48,11 @@ PAGES = Path(__file__).parent / "pages"
 LANGUAGES = {"en": "English", "fr": "Français"}
 # Seconds left to answer the requests in progress when the bot stops. Docker allows 10 in all.
 STOP_TIMEOUT = 2
-# Seconds to accept DOVE on Discord's page.
-SIGN_IN_TIMEOUT = 600
+# The website shares its process, and the files it may open, with the bot.
+MAX_CONNECTIONS = 64
+CONNECTION_TIMEOUT = 30  # seconds in all, from opening a connection to the end of the answer
+FORM_TIMEOUT = 5  # seconds to send a form
+MAX_FORM_SIZE = 16 * 1024  # bytes
 BALLOTS_ON_A_PAGE = 100
 FILES = {"csv": "text/csv", "json": "application/json"}
 
@@ -164,6 +167,7 @@ _STYLE = web.AppKey("style", str)
 _SETTINGS = web.AppKey("settings", Settings)
 _FACTS = web.AppKey("facts", BotFacts)
 _SESSIONS = web.AppKey("sessions", sign_in.Sessions)
+_ATTEMPTS = web.AppKey("attempts", sign_in.Attempts)
 _DISCORD = web.AppKey("discord", sign_in.Discord)
 _ANSWERS = web.AppKey("answers", access.Answers)
 
@@ -492,16 +496,12 @@ async def start_sign_in(request: web.Request) -> web.Response:
     client_id = request.app[_FACTS].application_id()
     if client_id is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
-    state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
-    language = _chosen_language(request)
     server, poll = (_number(request.query.get(name, "")) for name in ("server", "poll"))
-    response = _redirect(
-        sign_in.authorize_url(client_id, request.app[_SETTINGS].callback, state, verifier)
-    )
-    _set_cookie(
-        request, response, "sign-in",
-        f"{state}.{verifier}.{language}.{server or ''}.{poll or ''}", SIGN_IN_TIMEOUT,
-    )
+    attempt, cookie = request.app[_ATTEMPTS].start(_chosen_language(request), server, poll)
+    response = _redirect(sign_in.authorize_url(
+        client_id, request.app[_SETTINGS].callback, attempt.state, attempt.verifier
+    ))
+    _set_cookie(request, response, "sign-in", cookie, sign_in.ATTEMPT_AGE)
     return response
 
 
@@ -514,14 +514,12 @@ async def finish_sign_in(request: web.Request) -> web.Response:
 
 async def _finish_sign_in(request: web.Request) -> web.Response:
     app = request.app
-    state, _, rest = _cookie(request, "sign-in").partition(".")
-    verifier, _, rest = rest.partition(".")
-    language, _, rest = rest.partition(".")
-    server, _, poll = rest.partition(".")
-    if not (state and verifier and _same(state, request.query.get("state", ""))):
+    try:
+        attempt = app[_ATTEMPTS].check(_cookie(request, "sign-in"), request.query.get("state", ""))
+    except sign_in.Refused:
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
     if request.query.get("error") == "access_denied":  # they chose Cancel
-        return _redirect(f"/?lang={language}" if language in LANGUAGES else "/")
+        return _redirect(f"/?lang={attempt.language}" if attempt.language else "/")
     code = request.query.get("code")
     if not code:
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
@@ -529,22 +527,22 @@ async def _finish_sign_in(request: web.Request) -> web.Response:
     if client_id is None or shared is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
     try:
+        app[_DISCORD].take_turn()
+        app[_ATTEMPTS].use(attempt)
         account = await app[_DISCORD].account(
-            client_id, app[_SETTINGS].callback, code, verifier, shared
+            client_id, app[_SETTINGS].callback, code, attempt.verifier, shared
         )
     except sign_in.Refused:
         return _error(request, HTTPStatus.BAD_REQUEST, "sign-in")
     except sign_in.Unavailable as error:
         log.warning("A sign-in to the website failed: %s", error)
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
-    if language not in LANGUAGES:
-        language = account.language or "en"
+    language = attempt.language or account.language or "en"
     app[_SESSIONS].close(_cookie(request, "session"))
-    server, poll = _number(server), _number(poll)
-    # The page they opened before signing in. Only numbers, so that it can't lead elsewhere.
-    page = f"/servers/{server}" if server in account.server_ids else "/"
-    if page != "/" and poll is not None:
-        page += f"/polls/{poll}"
+    # The page they opened before signing in
+    page = f"/servers/{attempt.server}" if attempt.server in account.server_ids else "/"
+    if page != "/" and attempt.poll is not None:
+        page += f"/polls/{attempt.poll}"
     response = _redirect(page)
     _set_cookie(
         request, response, "session", app[_SESSIONS].open(account, language), sign_in.MAX_AGE
@@ -562,7 +560,11 @@ def form(handler):
         session = session_of(request)
         if session is None:  # it expired while the page was open
             return _redirect("/")
-        token = (await request.post()).get("token")
+        try:
+            async with asyncio.timeout(FORM_TIMEOUT):
+                token = (await request.post()).get("token")
+        except TimeoutError:
+            raise web.HTTPRequestTimeout from None
         if not isinstance(token, str) or not _same(token, session.form_token):
             raise web.HTTPForbidden
         return await handler(request)
@@ -611,15 +613,19 @@ async def _show_errors(request: web.Request, handler) -> web.StreamResponse:
 
 async def _add_headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers.update(HEADERS)
+    # One request per connection, so that CONNECTION_TIMEOUT never cuts a second one.
+    response.headers["Connection"] = "close"
+    response.force_close()
 
 
 def make_app(
     settings: Settings = Settings("http://localhost:8080"), facts: BotFacts = BotFacts()
 ) -> web.Application:
-    app = web.Application(middlewares=[_show_errors])
+    app = web.Application(middlewares=[_show_errors], client_max_size=MAX_FORM_SIZE)
     app[_SETTINGS] = settings
     app[_FACTS] = facts
     app[_SESSIONS] = sign_in.Sessions()
+    app[_ATTEMPTS] = sign_in.Attempts()
     app[_DISCORD] = sign_in.Discord()
     app[_ANSWERS] = access.Answers()
     app[_PAGES] = load_pages()
@@ -638,12 +644,36 @@ def make_app(
     return app
 
 
+class _Refused(asyncio.Protocol):
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        transport.abort()
+
+
+def _limited(server: web.Server) -> Callable[[], asyncio.Protocol]:
+    """Limit how many connections are open and how long each lasts, which aiohttp doesn't do."""
+    loop = asyncio.get_running_loop()
+
+    def drop(connection: web.RequestHandler) -> None:
+        if connection.transport is not None:
+            connection.transport.abort()
+
+    def connect() -> asyncio.Protocol:
+        if len(server.connections) >= MAX_CONNECTIONS:
+            return _Refused()
+        connection = server()
+        loop.call_later(CONNECTION_TIMEOUT, drop, connection)
+        return connection
+
+    return connect
+
+
 class Website:
     """Starts and stops with the bot. Neither can raise an error."""
 
     def __init__(self, facts: BotFacts = BotFacts()):
         self._facts = facts
         self._runner: web.AppRunner | None = None
+        self._listener: asyncio.Server | None = None
 
     async def start(self, environ: Mapping[str, str] = os.environ) -> None:
         runner = None
@@ -655,7 +685,10 @@ class Website:
                 make_app(settings, self._facts), access_log=None, logger=_silent, shutdown_timeout=STOP_TIMEOUT
             )
             await runner.setup()
-            await web.TCPSite(runner, settings.host, settings.port).start()
+            # Accept few connections at a time: they are only counted once open.
+            self._listener = await asyncio.get_running_loop().create_server(
+                _limited(runner.server), settings.host, settings.port, backlog=16
+            )
         except Exception as error:
             log.error("The website didn't start, but the bot works without it: %s", error)
             if runner is not None:
@@ -672,6 +705,9 @@ class Website:
 
     async def stop(self) -> None:
         runner, self._runner = self._runner, None
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            listener.close()
         if runner is not None:
             await self._clean_up(runner)
 
