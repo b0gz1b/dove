@@ -32,7 +32,7 @@ When running the whole test suite with pytest, pass `-m "not integration"`.
 
 ## Code rules
 
-- Put logic in `voting.py` (methods, ballots, tallies), `services.py` (poll workflows) or `store.py` (data and SQLite), so it can be tested without Discord. `bot.py` holds Discord views, embeds and commands.
+- Put logic in `voting.py` (methods, ballots, tallies), `services.py` (poll workflows), `counting.py` (which ballots count, the count and the export) or `store.py` (data and SQLite), so it can be tested without Discord. `access.py` tells what a server member may see and do, for the bot and for the planned web dashboard. `bot.py` holds Discord views, embeds and commands.
 - New `Election` fields need defaults, and data saved by older versions must still load. Add a test in `tests/unit/test_store.py`.
 - The English text of a message is its translation key. When you change a message, update its French entry in `_FR` in `i18n.py`. `BallotError` messages with a variable part go in `ballot_error()`.
 - In messages, say "poll" and "option", never "election" or "candidate", in plain words.

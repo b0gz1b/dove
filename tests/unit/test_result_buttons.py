@@ -9,6 +9,7 @@ from test_count_details import EXAMPLE
 from test_election_features import _election, _interaction
 
 import bot
+import counting
 import i18n
 from store import Store
 
@@ -318,7 +319,7 @@ def test_outdated_choices_are_not_counted(store, monkeypatch):
 
     async def run():
         view = bot.WithdrawView(e)
-        lock = bot._count_locks.setdefault(e.guild_id, asyncio.Lock())
+        lock = counting._count_locks.setdefault(e.guild_id, asyncio.Lock())
         async with lock:  # another count is running
             tasks = []
             for index in "012":

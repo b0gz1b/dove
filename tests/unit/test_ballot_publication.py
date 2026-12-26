@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import bot
+import counting
 from store import Store
 
 
@@ -55,7 +56,7 @@ def test_anonymous_publication_uses_and_persists_randomized_order(tmp_path, monk
                 user_id for user_id in values if user_id not in desired
             ]
 
-    monkeypatch.setattr(bot.secrets, "SystemRandom", ControlledRandom)
+    monkeypatch.setattr(counting.secrets, "SystemRandom", ControlledRandom)
     store = Store(str(tmp_path / "elections.db"))
     forward = _election(store, {"v1": "Alpha", "v2": "Beta", "v3": "Gamma"})
     reverse = _election(store, {"v3": "Gamma", "v2": "Beta", "v1": "Alpha"})
@@ -85,7 +86,7 @@ def test_closing_persists_order_and_identified_export_requires_public_setting(
         def shuffle(self, values):
             values.reverse()
 
-    monkeypatch.setattr(bot.secrets, "SystemRandom", ControlledRandom)
+    monkeypatch.setattr(counting.secrets, "SystemRandom", ControlledRandom)
     store = Store(str(tmp_path / "elections.db"))
     election = _election(store, {"v1": "Alpha", "v2": "Beta"})
     election.status = "open"
