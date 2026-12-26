@@ -137,7 +137,8 @@ const DoveBuilder = (() => {
     if (open) values.open_submissions = "True";
     if (visible.has("k")) {
       values.k = readNumber(data, state, "k", fail);
-      if ((values.k ?? 1) >= count) fail("k_too_big", { count });
+      if (state.method === "phragmen" && !text(state.k)) fail("k_missing");
+      else if ((values.k ?? 1) >= count) fail("k_too_big", { count });
     }
     if (visible.has("points")) {
       values.points = readPoints(data, text(state.points), count, fail);

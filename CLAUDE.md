@@ -1,6 +1,6 @@
 # DOVE
 
-Discord bot for polls with 23 voting methods. Tallies are computed by `whalrus`. Production runs Python 3.13.
+Discord bot for polls with 24 voting methods. Tallies are computed by `whalrus`, except Phragmén (`phragmen.py`). Production runs Python 3.13.
 
 `ROADMAP.md` says what to work on next and what needs a decision from the owner.
 

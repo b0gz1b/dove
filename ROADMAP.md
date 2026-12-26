@@ -25,8 +25,6 @@ Only when the bot reaches these sizes:
 
 ### Later, without a date
 
-#219.
-
 After 1.0: the other phases of #231, the web dashboard, in the order of the issue. Its groundwork comes after #164 and #166, and creating polls from the web after #165 and #189.
 
 ### Version 1.0
@@ -50,6 +48,7 @@ The owner chose these on 24 December 2026. Follow them instead of the "For the o
 
 Chosen on 25 December 2026:
 
+- **Several winners (#219), chosen on 26 December 2026:** Phragmén's sequential method on approval ballots. A tie that changes who is elected is announced, with what the draw gives; approvals and earlier rounds never settle it. Ties that change nothing aren't mentioned.
 - **Two activities (#215), chosen on 26 December 2026:** if fewer than 5 people cast ballots that choose something, only people who can publish the ballots can use it. The button is only under `/election results`, not under the results posted at closing, and not for rankings of 3 options.
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
 - **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
@@ -75,14 +74,13 @@ Defaults suggested by the audit, which the owner has not reviewed one by one:
 ## 3. Decisions only the owner can make
 
 - **#184:** review the suggested methods, their reasons and drawbacks: `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`. The web guide in `site/` uses them too. Publishing it needs GitHub Pages to be enabled, then the `Publish the guide` workflow to be run by hand.
-- **#219:** which method to start with.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 
 ## 4. Voting rules (#116, #117)
 
 - The owner's choices: split votes tied for first (IRV, two-round), no Bucklin support for options left out, median removal for Majority Judgment, "at or below the average" for Nanson, Coombs stops at a majority of first choices, Schulze keeps margins.
 - Each poll stores the `rules_version` it was created with, and `voting.py` keeps every version. To change a method again, raise `CURRENT_RULES` and list the method in `_CHANGED_RULES`. Never change how an existing version counts.
-- `tests/unit/test_voting_examples.py` has examples worked out by hand for all 23 methods, and `tests/unit/test_rule_versions.py` covers the cases where the versions differ.
+- `tests/unit/test_voting_examples.py` has examples worked out by hand for all 24 methods, and `tests/unit/test_rule_versions.py` covers the cases where the versions differ.
 
 ## 5. After merging to `main`
 
@@ -96,6 +94,7 @@ Direct messages that are delivered, because the test members don't exist. `tests
 
 - `election.ballots` of a finished poll may read the database. In a loop over all polls, ask `Store.ballots_of` or `ballot_count` first, or every ballot comes back into memory.
 - `_MIGRATIONS` in `store.py` changes the format of the database. Once a new one is deployed, going back needs a backup, so add one only if older versions would misread the data.
+- DOVE has 24 methods, and Discord allows 25 choices in the menus that list them.
 - `/election` has 24 of the 25 subcommands Discord allows, and all but a few of the 8,000 characters. A unit test fails when either limit is passed. Put new commands in `/settings`, `/privacy` or a new group, and new settings of a poll in the form that `more_settings` opens (`OptionsForm`), which can have one more field.
 - The bot deletes polls by itself in two cases: the `/settings retention` period, and 30 days after a server removes the bot. Both go through `services.expired_elections`. Treat any change there as high risk, and test which polls are kept as well as which are deleted.
 

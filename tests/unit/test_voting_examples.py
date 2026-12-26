@@ -112,6 +112,8 @@ OTHER_EXAMPLES = [
     ("plurality", ["A", "B", "B", "C", "B", "A"], "B>A>C"),
     ("veto", ["A", "B", "B", "C", "B", "A"], "C>A>B"),
     ("approval", [["A", "B"], ["B"], ["B", "C"], ["A"], []], "B>A>C"),
+    # One seat, as `k` is left out: the option with the most approvals.
+    ("phragmen", [["A", "B"], ["B"], ["B", "C"], ["A"], []], "B>A=C"),
     ("range", GRADES, "A>B>C"),  # totals 29, 20, 13
     ("majority_judgment", GRADES, "B>A>C"),  # medians 5, 3, 1
 ]

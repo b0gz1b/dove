@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![Licence](https://img.shields.io/github/license/b0gz1b/dove?label=Licence)](LICENSE)
 
-**Discord Options & Voting Engine** est un bot Discord qui organise des sondages selon 23 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les sondages sont en français ou en anglais, au choix de chaque serveur, et les réponses privées suivent la langue Discord de chaque membre.
+**Discord Options & Voting Engine** est un bot Discord qui organise des sondages selon 24 méthodes de vote, de la pluralité à Schulze. Les membres votent avec des boutons et des formulaires, et les bulletins restent privés sauf s'ils sont publiés après la clôture. Le dépouillement est effectué localement par [whalrus](https://github.com/francois-durand/whalrus). Les sondages sont en français ou en anglais, au choix de chaque serveur, et les réponses privées suivent la langue Discord de chaque membre.
 
 **[Ajouter DOVE à votre serveur](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, ou [l'héberger vous-même](#héberger-le-bot).
 
@@ -27,7 +27,7 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 |---|---|
 | Choisir une option | Pluralité |
 | Voter contre une option | Veto (anti-pluralité) |
-| Approuver autant d'options que voulu | Approbation |
+| Approuver autant d'options que voulu | Approbation<br>**Plusieurs élus :** Phragmén |
 | Noter chaque option | Vote par notes, jugement majoritaire |
 | Classer les options | **Positionnelles :** Borda, k-approbation, barème personnalisé, Bucklin (instantanée), Bucklin (par tours)<br>**Élimination :** vote alternatif, deux tours, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet :** Condorcet, Copeland, Maximin, Schulze, Tideman (paires classées), Black, Dodgson simplifiée |
 
@@ -38,6 +38,8 @@ DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise �
 **Syntaxe des classements.** Dans ce formulaire, `2 > 1 = 3` place l'option 2 en tête et les options 1 et 3 ex æquo. Les options s'écrivent par numéro ou par nom, et `~` indique aussi une égalité. Les options omises sont ex æquo à la dernière place, sauf avec Bucklin (par tours), où elles ne reçoivent aucun soutien de ce bulletin. La k-approbation et le barème personnalisé exigent un classement complet, sans égalité.
 
 **Égalités.** Si une méthode aboutit à plusieurs gagnants, ils sont annoncés ex æquo. Le vote alternatif, les deux tours, Coombs, Baldwin et la méthode de Tideman doivent parfois aussi départager des options pendant le dépouillement. Dans ce cas, DOVE tire une graine aléatoire à l'ouverture du vote et favorise les options dans l'ordre croissant de `sha256(graine + "\0" + nom)`, encodé en UTF-8. La graine est enregistrée, donc le résultat ne change pas. Le sondage affiche son SHA-256 dès le début et la graine elle-même après la clôture : chacun peut vérifier le départage, et que la graine n'a pas été tirée de nouveau après les votes (`printf %s GRAINE | sha256sum`). La personne qui héberge le bot peut lire la graine pendant le vote. Les sondages ouverts par une version plus ancienne tirent la leur à la clôture. Les résultats signalent lorsqu'un tel départage a décidé du gagnant. Avec la méthode de Tideman, ce sont les duels qu'il faut ordonner : les duels de même force sont pris dans l'ordre de leur vainqueur, l'option favorisée par le départage en premier. Les duels qui ont le même vainqueur sont pris dans l'ordre inverse de leur perdant. Un duel à égalité parfaite est compté aussi, une fois dans chaque sens.
+
+**Plusieurs élus.** La méthode de Phragmén attribue le nombre de sièges donné par `k`, à partir de bulletins d'approbation. Chaque siège coûte 1, partagé entre tous ceux qui ont approuvé l'option qui l'obtient, et va à l'option dont les partisans auraient alors payé le moins chacun. Si 60 personnes approuvent un groupe d'options et 40 un autre, 5 sièges se répartissent en 3 et 2. Si une égalité change les options élues, DOVE annonce quelles options sont à égalité et pour combien de sièges, avec ce que donne le tirage au sort décrit ci-dessus, au cas où il faudrait trancher. Si elle n'y change rien, rien n'est dit. S'il y a trop d'égalités à vérifier, le tirage au sort les départage et les résultats le signalent.
 
 **Ex æquo dans un bulletin.** Avec le vote alternatif et les deux tours, un bulletin qui place en tête plusieurs options encore en lice répartit sa voix à parts égales entre elles. Un bulletin qui place à égalité toutes les options encore en lice ne compte pas dans ce tour. Avec Coombs et Kim-Roush, un bulletin qui place plusieurs options à la dernière place répartit son vote contre à parts égales entre elles.
 
@@ -57,7 +59,7 @@ Réglages facultatifs de `/election create` :
 
 | Réglage | Effet |
 |---|---|
-| `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes. Sans `max_grade`, le vote par notes va jusqu'à 10 et le jugement majoritaire utilise des mentions |
+| `k`, `points`, `max_grade` | Paramètres de la k-approbation, du barème personnalisé et des méthodes par notes. Avec Phragmén, `k` est le nombre d'élus et il est obligatoire. Sans `max_grade`, le vote par notes va jusqu'à 10 et le jugement majoritaire utilise des mentions |
 | `duration_minutes` | Clôture automatiquement le sondage, au plus 30 jours après l'ouverture du vote. Sur un sondage ouvert, `/election edit` compte à partir du moment où la commande est utilisée : le sondage peut alors durer plus longtemps |
 | `reminder_minutes` | Publie un rappel ce nombre de minutes avant la clôture |
 | `start_at` | Ouvre le vote à une date ISO 8601 avec fuseau horaire, comme `2030-01-31T18:00+00:00` |
@@ -94,6 +96,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 - **Participation :** dans un sondage réservé à un rôle, les résultats comparent les bulletins au nombre de membres qui avaient ce rôle à la clôture. C'est une estimation : les bots ayant ce rôle sont compris, et des personnes peuvent recevoir ou perdre le rôle pendant le sondage. Elle est absente des sondages de test, et quand Discord ne donne pas ce nombre.
 - **Résultats :** ils n'apparaissent qu'après la clôture. Pour les classements, `compare` montre ce qu'auraient donné les autres méthodes applicables. Quand une méthode change, les sondages existants gardent les règles en vigueur à leur création ; `recompute` recompte un sondage avec les règles actuelles, sans changer son résultat officiel.
 - **Tours :** pour le vote alternatif et les méthodes de Coombs, Baldwin, Nanson et Kim-Roush, le bouton **Voir le dépouillement** sous les résultats montre chaque tour en privé : ce qui a été compté, les options éliminées et le recours éventuel au départage. Toute personne pouvant voir le sondage peut l'utiliser, même s'il compte très peu de bulletins.
+- **Sièges :** avec Phragmén, le même bouton montre comment chaque siège a été attribué.
 - **Options retirées :** si une option n'est plus possible après le vote, le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent utiliser le bouton **Une option n'est plus possible** sous les résultats. Ils choisissent une ou plusieurs options, voient en privé le dépouillement sans elles (mêmes bulletins, méthode, règles et tirage au sort), puis peuvent le publier dans le salon du sondage. Le résultat officiel ne change pas. Indisponible pour la pluralité, le veto, la k-approbation et le barème personnalisé.
 - **Deux activités :** le bouton **Deux activités ?** sous la réponse à `/election results` suggère en privé les deux options qui, ensemble, conviennent au plus de monde, quand un groupe peut se séparer en deux. Une option convient à une personne qui l'a approuvée, l'a classée première ou deuxième, ou lui a donné sa meilleure note. Les paires qui se valent sont toutes mentionnées, et le résultat ne change pas. Si moins de 5 personnes ont déposé des bulletins exprimant un choix (une personne qui vote pour d'autres compte une fois), seuls le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent l'utiliser. Il faut au moins 3 options, ou 4 pour les classements. Indisponible pour la pluralité et le veto.
 - **Publication :** `ballots` publie les bulletins s'il est utilisé dans le salon du sondage ; ailleurs, vous seul les voyez. `results` suit la même règle, mais le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent publier les résultats partout. Enfin, `export` envoie un fichier JSON contenant tout ce qu'il faut pour refaire le dépouillement, et un fichier CSV des bulletins pour un tableur : les options ex æquo ont le même rang, une option non classée a une cellule vide, et un bulletin blanc n'a que des cellules vides. Les bulletins publiés avec les noms indiquent lesquels ont été déposés par procuration, sans nommer le mandataire. Les deux omettent les noms sauf avec `identified`, que le sondage doit autoriser par `public_ballots`.
@@ -310,6 +313,7 @@ make build   # construit l'image dove:local
 | Fichier | Rôle |
 |---|---|
 | `voting.py` | Registre des méthodes, lecture des bulletins et dépouillement |
+| `phragmen.py` | Dépouille la méthode de Phragmén, avec plusieurs élus |
 | `tie_search.py` | Cherche les tirages au sort qui auraient changé un résultat |
 | `services.py` | Déroulement des sondages, indépendant de Discord |
 | `store.py` | Modèle de données et persistance SQLite |

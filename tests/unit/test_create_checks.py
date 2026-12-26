@@ -104,7 +104,11 @@ def test_a_poll_without_suggestions_still_needs_two_options(store):
 
 
 USED_BY = {
-    "k": ({"k": 1}, "k-Approval", "Vote par k-approbation"),
+    "k": (
+        {"k": 1},
+        "k-Approval, Phragmén (several winners)",
+        "Vote par k-approbation, Phragmén (plusieurs élus)",
+    ),
     "points": (
         {"points": "5,3"},
         "Positional scoring (custom points)",

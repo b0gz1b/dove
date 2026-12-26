@@ -201,6 +201,7 @@ def test_the_bot_accepts_a_command_for_the_whole_table(store):
 def test_the_bot_accepts_every_setting_of_every_method(store):
     settings = {
         "kapproval": {"k": "2"}, "positional": {"points": "5 3;1"},
+        "phragmen": {"k": "2"},
         "range": {"max_grade": "100"}, "majority_judgment": {"max_grade": "1"},
     }
     variants = [
@@ -242,6 +243,8 @@ REFUSED = [
     ({"candidates": "Tea, " + "x" * 61}, "option_long"),
     ({"method": "kapproval", "k": "3"}, "k_too_big"),
     ({"method": "kapproval", "candidates": "Tea", "k": "25", "open_submissions": True}, "number"),
+    ({"method": "phragmen"}, "k_missing"),
+    ({"method": "phragmen", "k": "3"}, "k_too_big"),
     ({"method": "positional"}, "points_missing"),
     ({"method": "positional", "points": "5,x"}, "points_whole"),
     ({"method": "positional", "points": ","}, "points_empty"),

@@ -110,7 +110,7 @@ def test_offered_only_where_the_organiser_allows_it(store, rule):
 
 @pytest.mark.parametrize("rule", v.RULES)
 def test_blank_ballots_never_reach_the_method(store, rule):
-    settings = {"k": 2} if rule == "kapproval" else {}
+    settings = {"k": 2} if rule in ("kapproval", "phragmen") else {}
     if rule == "positional":
         settings = {"points": "3,1"}
     e = _poll(store, rule, **settings)

@@ -57,6 +57,8 @@ def build_rule_options(
 ) -> dict:
     options: dict = {}
     if "k" in spec.needs:
+        if k is None and spec.key == "phragmen":  # 1 would be Approval voting
+            raise v.BallotError("This method needs `k`, the number of winners.")
         kk = k or 1
         if kk >= count:
             raise v.BallotError(f"`k` must be smaller than the number of options ({count}).")

@@ -53,7 +53,7 @@ def test_every_offered_method_creates_a_poll(store, rule_key):  # noqa: F811
 def test_methods_that_need_a_setting_are_not_offered(store):  # noqa: F811
     form = _form(_convert(_native()))
     offered = {option.value for option in form.method.options}
-    assert set(v.RULES) - offered == {"kapproval", "positional"}
+    assert set(v.RULES) - offered == {"kapproval", "phragmen", "positional"}
     assert len(offered) <= 25 and form.method.required
     assert not any(option.default for option in form.method.options)
 
