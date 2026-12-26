@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ t("Polls for your Discord server") }}</h1>
+<p>{{ t("Find the polls that wait for your vote, and the results of finished ones.") }}</p>
+<p><a class="button" href="/sign-in?lang={{ language }}{% if server %}&amp;server={{ server }}{% endif %}">{{ t("Sign in with Discord") }}</a></p>
+<p>{{ t("DOVE will see your Discord name and your list of servers. It can't read your messages or post as you.") }}</p>
+{% endblock %}

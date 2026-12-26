@@ -1,0 +1,322 @@
+"""Which ballots of a poll count, their published order, the count and the export. No Discord code."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import functools
+import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+
+import i18n
+import services
+import voting as v
+from store import Election
+
+# Counting can take seconds. Each server gets one thread at most, so it can't hold up the others.
+_count_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="count")
+_count_locks: dict[int, asyncio.Lock] = {}
+
+
+# ---- ballots ----------------------------------------------------------------
+def effective_ballots(e: Election) -> list[tuple[str, object]]:
+    """Return each counted ballot with the voter identity it belongs to."""
+    result: list[tuple[str, object]] = []
+    delegated = set(e.procurations)
+
+    for voter, data in e.ballots.items():
+        if voter in delegated:
+            continue
+        result.extend((voter, ballot) for ballot in _expand_dummy_ballots(e, data))
+
+    for holder, delegated_ballots in getattr(e, "proxy_ballots", {}).items():
+        for giver, data in delegated_ballots.items():
+            if e.procurations.get(giver) != holder:
+                continue
+            # An empty list holds no ballot, except for approval: approving nothing is one.
+            if e.dummy and data == [] and e.ballot_kind != "approval":
+                continue
+            # Proxy payloads are already one delegated ballot. A ranked ballot
+            # is list-shaped, so do not split its tiers into separate ballots.
+            result.append((giver, data))
+
+    # Legacy assignments and ballots cast before proxy_ballots existed keep
+    # the giver's own ballot as its delegated ballot.
+    for giver, holder in e.procurations.items():
+        if giver in getattr(e, "proxy_ballots", {}).get(holder, {}):
+            continue
+        data = e.ballots.get(giver)
+        if data is None:
+            continue
+        result.extend((giver, ballot) for ballot in _expand_dummy_ballots(e, data))
+    return result
+
+
+def count_effective_ballots(e: Election) -> int:
+    """Return the number of `effective_ballots` without reading them all, as each vote needs it."""
+    if e.dummy:  # one person can cast several ballots
+        return len(effective_ballots(e))
+    count = e.ballot_count
+    for giver, holder in e.procurations.items():
+        own = giver in e.ballots
+        cast = giver in e.proxy_ballots.get(holder, {}) or e.ballots.get(giver) is not None
+        count += cast - own
+    return count
+
+
+def effective_ballot_for(e: Election, voter_id: str) -> object | None:
+    """Return the most recent ballot attributed to a voter in the effective ballot set."""
+    return next(
+        (ballot for voter, ballot in reversed(effective_ballots(e)) if voter == voter_id),
+        None,
+    )
+
+
+def _expand_dummy_ballots(e: Election, data: object) -> list:
+    if not e.dummy or not isinstance(data, list):
+        return [data]
+    if (
+        e.ballot_kind == "ranking"
+        and data
+        and all(
+            isinstance(tier, list) and all(isinstance(candidate, str) for candidate in tier)
+            for tier in data
+        )
+    ):
+        return [data]
+    return data
+
+
+def counted_ballots(e: Election) -> list:
+    """Return the ballots to count: those of `effective_ballots`, without the blank ones."""
+    return [data for _, data in effective_ballots(e) if not v.is_blank(data)]
+
+
+def ballot_keys(ballots: list[tuple[str, object]]) -> list[str]:
+    """Name each of `effective_ballots` as `Election.ballot_order` does. The names hold voters."""
+    counts: dict[str, int] = {}
+    for voter, _ in ballots:
+        counts[voter] = counts.get(voter, 0) + 1
+    occurrences: dict[str, int] = {}
+    keys = []
+    for voter, _ in ballots:
+        occurrence = occurrences.get(voter, 0)
+        occurrences[voter] = occurrence + 1
+        if counts[voter] == 1:
+            keys.append(voter)
+        else:
+            keys.append(json.dumps(["effective-ballot", voter, occurrence]))
+    return keys
+
+
+def ensure_ballot_order(e: Election) -> list[str]:
+    """Return the shuffled order in which the ballots are published, by their `ballot_keys`.
+
+    It is drawn the first time. Save the poll before showing anything in that order.
+    """
+    keys = ballot_keys(effective_ballots(e))
+    if e.ballot_order is None:
+        secrets.SystemRandom().shuffle(keys)
+        e.ballot_order = keys
+        return keys
+
+    present = set(keys)
+    order = [key for key in e.ballot_order if key in present]
+    included = set(order)
+    missing = [key for key in keys if key not in included]
+    if missing:
+        secrets.SystemRandom().shuffle(missing)
+        order.extend(missing)
+    if order != e.ballot_order:
+        e.ballot_order = order
+    return order
+
+
+# ---- count ------------------------------------------------------------------
+def ballots_to_count(e: Election, recompute: bool) -> tuple[list, int]:
+    """Return the ballots of a poll and the version of the rules that counts them."""
+    ballots = counted_ballots(e)
+    if not recompute:
+        return ballots, e.rules_version
+    if e.ballot_kind == "ranking" and e.rules_version < 1:
+        ballots = [v.assume_left_out(ballot) for ballot in ballots]
+    return ballots, v.CURRENT_RULES
+
+
+def _prepare_count(e: Election, recompute: bool):
+    """Return a function that counts a poll. It doesn't read the poll, so a thread can run it."""
+    ballots, rules_version = ballots_to_count(e, recompute)
+    return functools.partial(
+        v.evaluate,
+        e.rule_key,
+        e.ballot_kind,
+        ballots,
+        e.candidates,
+        e.options,
+        seed=e.tie_break_seed,
+        rules_version=rules_version,
+    )
+
+
+def tally(e: Election, *, recompute: bool = False) -> v.Outcome:
+    """Count a poll with its own rules, or with the current ones if `recompute`."""
+    return _prepare_count(e, recompute)()
+
+
+async def _count_once(e: Election, key: str, prepare, still_wanted=lambda: True):
+    """Run a slow count of a closed poll in a thread, or return the result of the last time.
+
+    `prepare` returns the function to run. It is called here, not in the thread, so that the poll
+    can't change while it reads the ballots. The result is shared between callers, so they must not change it.
+    `still_wanted` is asked after waiting for other counts: if it says no, return None.
+    """
+    # A closure that couldn't be saved is undone, and people can vote before the next one.
+    key = (e.closed_at, e.tie_break_seed, key)
+    async with _count_locks.setdefault(e.guild_id, asyncio.Lock()):
+        if key not in e._counts:
+            if not still_wanted():
+                return None
+            e._counts[key] = await asyncio.get_running_loop().run_in_executor(
+                _count_threads, prepare()
+            )
+        return e._counts[key]
+
+
+async def count_closed(e: Election, *, recompute: bool = False) -> v.Outcome:
+    """Count a closed poll without blocking the bot. See `tally`."""
+    return await _count_once(e, f"result:{recompute}", lambda: _prepare_count(e, recompute))
+
+
+async def count_without(
+    e: Election, removed: list[str], still_wanted=lambda: True
+) -> v.Outcome | None:
+    """Count a closed poll again without some options. None: fewer than two would be left."""
+    remaining = [c for c in e.candidates if c not in removed]
+    if len(remaining) < 2:
+        return None
+
+    def prepare():
+        ballots, rules_version = ballots_to_count(e, False)
+        return functools.partial(
+            v.evaluate,
+            e.rule_key,
+            e.ballot_kind,
+            [v.without_options(e.ballot_kind, ballot, set(removed)) for ballot in ballots],
+            remaining,
+            dict(e.options),
+            seed=e.tie_break_seed,
+            rules_version=rules_version,
+        )
+
+    return await _count_once(e, f"without:{json.dumps(sorted(removed))}", prepare, still_wanted)
+
+
+async def count_rounds(e: Election) -> list[v.CountRound]:
+    """Return the rounds of a closed poll's count. Empty: nobody voted."""
+    return await _count_once(e, "rounds", lambda: functools.partial(
+        v.count_rounds,
+        e.rule_key,
+        ballots_to_count(e, False)[0],
+        e.candidates,
+        e.options,
+        seed=e.tie_break_seed,
+        rules_version=e.rules_version,
+    ))
+
+
+async def compare_methods(e: Election, *, recompute: bool = False) -> dict[str, v.Outcome]:
+    """Count the rankings of a closed poll with every method that takes rankings and needs no
+    setting, and with its own. Empty: nobody voted."""
+    ballots, rules_version = ballots_to_count(e, recompute)
+    return await _count_once(e, f"compare:{recompute}", lambda: functools.partial(
+        v.compare_rankings,
+        ballots,
+        e.candidates,
+        seed=e.tie_break_seed,
+        rules_version=rules_version,
+        rule_key=e.rule_key,
+        options=dict(e.options),
+    ))
+
+
+async def best_pairs(e: Election) -> v.PairResult:
+    """Find the two options of a closed poll that suit the most people.
+
+    Not everyone may see them: ask `services.pairs_are_public` first.
+    """
+    ballots, rules_version = ballots_to_count(e, False)
+    outcome = await count_closed(e)
+    return await _count_once(e, "pairs", lambda: functools.partial(
+        v.best_pairs, e.ballot_kind, ballots, e.candidates, outcome.order, rules_version,
+    ))
+
+
+# ---- export -----------------------------------------------------------------
+def export_data(
+    e: Election, outcome: v.Outcome, *, identified: bool, language: str = "en"
+) -> dict:
+    """Return everything needed to count a closed poll again, in the published ballot order.
+
+    This can draw that order: see `ensure_ballot_order`. `services.check_can_publish` tells who
+    may have it, and with names."""
+    ballots = effective_ballots(e)
+    by_key = {
+        # Older ballots kept the order in which their options were typed.
+        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
+        for key, (voter, ballot) in zip(ballot_keys(ballots), ballots)
+    }
+    return {
+        "poll": {
+            "id": e.id,
+            "title": e.title,
+            "method": e.rule_key,
+            "ballot": e.ballot_kind,
+            "options": e.candidates,
+            "settings": e.options,
+            # The words behind the grades 0, 1, 2…
+            **({"grade_words": v.GRADE_WORDS[language]}
+               if e.options.get("grade_words") else {}),
+            "test_poll": e.dummy,
+            "blank_ballots": e.blank_ballots,
+            "quorum": e.quorum,
+            "role_members_at_closing": e.role_members,
+            "created_at": e.created_at,
+            "closed_at": e.closed_at,
+            "tie_break_seed": e.tie_break_seed,
+            "rules_version": e.rules_version,
+        },
+        "results": {
+            "winners": outcome.winners,
+            "ranking": outcome.order,
+            "scores": outcome.scores,
+            "rounds": [dataclasses.asdict(round_result) for round_result in outcome.rounds],
+            "decided_by_tie_break": outcome.tie_break_decided,
+            **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
+            "error": outcome.error,
+        },
+        "ballots": [
+            {
+                "voter_id": by_key[key][0],
+                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
+                "ballot": by_key[key][1],
+            }
+            if identified
+            else {"ballot": by_key[key][1]}
+            for key in ensure_ballot_order(e)
+        ],
+    }
+
+
+def export_files(
+    e: Election, outcome: v.Outcome, *, identified: bool, language: str
+) -> dict[str, bytes]:
+    """Return the files of `export_data` by name: JSON, and CSV for a spreadsheet."""
+    data = export_data(e, outcome, identified=identified, language=language)
+    labels = tuple(i18n.translate(language, text) for text in ("Ballot", "Voter", "By proxy"))
+    # What a spreadsheet expects where decimals are written with a comma
+    delimiter = ";" if language == "fr" else ","
+    return {
+        f"dove-poll-{e.id}.json": json.dumps(data, ensure_ascii=False, indent=2).encode(),
+        f"dove-poll-{e.id}.csv": services.ballots_csv(data, labels=labels, delimiter=delimiter),
+    }

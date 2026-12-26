@@ -2,10 +2,20 @@ import ast
 import itertools
 from pathlib import Path
 
+import jinja2
+
 import i18n
+import web
 
 ROOT = Path(i18n.__file__).parent
-TREES = {name: ast.parse((ROOT / name).read_text(encoding="utf-8")) for name in ("bot.py", "dates.py", "services.py", "voting.py")}
+TREES = {name: ast.parse((ROOT / name).read_text(encoding="utf-8")) for name in ("bot.py", "counting.py", "dates.py", "services.py", "voting.py")}
+# The texts of the web pages: t("...") and tn(count, "one", "many")
+PAGE_TEXTS = {
+    (page.name, text.value)
+    for page in web.PAGES.glob("*.html")
+    for call in web.load_pages().parse(page.read_text(encoding="utf-8")).find_all(jinja2.nodes.Call)
+    for text in {"t": call.args[:1], "tn": call.args[1:3]}.get(getattr(call.node, "name", None), ())
+}
 
 
 def _texts(node):
@@ -36,6 +46,8 @@ def test_every_message_has_a_french_translation():
     missing = {where: text for where, text in _arguments("_t", 1) if text not in i18n._FR}
 
     assert missing == {}
+    assert PAGE_TEXTS
+    assert {(page, text) for page, text in PAGE_TEXTS if text not in i18n._FR} == set()
 
 
 def test_every_validation_error_has_a_french_translation():
@@ -53,7 +65,7 @@ def test_translations_keep_the_placeholders_and_are_all_used():
     used = {
         node.value for tree in TREES.values() for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
-    } | {text for _, text in _arguments("_t", 1)}
+    } | {text for _, text in _arguments("_t", 1)} | {text for _, text in PAGE_TEXTS}
 
     for english, french in i18n._FR.items():
         assert sorted(_placeholders(english)) == sorted(_placeholders(french)), english

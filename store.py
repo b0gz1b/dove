@@ -490,12 +490,15 @@ class Store:
         if not election.has_ballots_in_memory:  # otherwise, they may have changed since
             election.put_back_ballots(saved)
 
-    def ballots_of(self, user_id: str) -> set[int]:
+    def ballots_of(self, user_id: str, among: list[Election] | None = None) -> set[int]:
         """Return the numbers of the finished polls where someone has a saved ballot.
+
+        `among` limits the search to some polls.
 
         Reading the ballots of each poll to find out would take them all back into memory.
         """
-        finished = [e.id for e in self.elections.values() if e.status in FINISHED]
+        polls = self.elections.values() if among is None else among
+        finished = [e.id for e in polls if e.status in FINISHED]
         with closing(self._connect()) as connection:
             return {
                 election_id

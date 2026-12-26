@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Your servers") }} · DOVE{% endblock %}
+{% block content %}
+<h1>{{ t("Your servers") }}</h1>
+{% if servers %}
+<ul class="rows">
+{% for server in servers %}
+<li><a href="/servers/{{ server.id }}">
+<strong>{{ server.name }}</strong>
+{% if server.waiting %}
+<b>{{ tn(server.waiting, "{count} poll waiting for your vote", "{count} polls waiting for your vote") }}</b>
+{% elif server.open %}
+<span class="muted">{{ tn(server.open, "{count} open poll", "{count} open polls") }}</span>
+{% elif server.unsure %}
+<span class="muted">{{ t("Discord isn't answering") }}</span>
+{% else %}
+<span class="muted">{{ t("No open poll") }}</span>
+{% endif %}
+</a></li>
+{% endfor %}
+</ul>
+{% else %}
+<p>{{ t("DOVE isn't in any of your servers.") }}</p>
+{% endif %}
+{% include "refresh.html" %}
+{% endblock %}

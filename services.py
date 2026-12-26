@@ -778,6 +778,23 @@ def pairs_are_public(election: Election, ballots: list[tuple[str, object]]) -> b
     return len(people) >= MIN_PEOPLE_FOR_PAIRS
 
 
+def check_can_publish(election: Election, identified: bool, *, is_manager: bool) -> None:
+    """Refuse to give a poll's ballots, or their voters' names if `identified`.
+
+    `is_manager` tells whether the person created the poll or manages the server.
+    """
+    if not is_manager:
+        raise v.BallotError(
+            "Only the poll creator or someone with **Manage Server** can publish ballots."
+        )
+    if identified and not election.public_ballots:
+        raise v.BallotError("This poll doesn't allow publishing names.")
+    if election.status == "cancelled":
+        raise v.BallotError("This poll was cancelled.")
+    if election.status != "closed":
+        raise v.BallotError("Ballots can only be published once the poll is closed.")
+
+
 def published_ballots_of(
     order: list[str], keys: list[str], ballots: list[tuple[str, object]], user_id: str
 ) -> list[tuple[int, object]]:
@@ -1119,7 +1136,7 @@ def note_present_guilds(election_store: Store, present: set[int], now: float) ->
 
 
 def ballots_csv(data: dict, *, labels: tuple[str, str, str], delimiter: str = ",") -> bytes:
-    """Write the ballots of `bot.export_data` for a spreadsheet, one row per ballot.
+    """Write the ballots of `counting.export_data` for a spreadsheet, one row per ballot.
 
     Each option has a column: its rank (tied options share it), its grade, or 1 and 0. It is
     empty if the ballot leaves the option out, so a blank ballot has empty cells only. `labels` name the first columns.
