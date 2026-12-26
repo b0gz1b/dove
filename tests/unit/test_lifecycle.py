@@ -8,6 +8,7 @@ import discord
 import pytest
 
 import bot
+import counting
 import services
 import voting
 from store import Store
@@ -22,7 +23,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "store", store)
     # A lock that was waited for is tied to its event loop, and poll numbers repeat across tests.
     monkeypatch.setattr(bot, "_close_locks", {})
-    monkeypatch.setattr(bot, "_count_locks", {})
+    monkeypatch.setattr(counting, "_count_locks", {})
     monkeypatch.setattr(bot, "_publish_retry_at", {})
     monkeypatch.setattr(bot, "READY_FILE", None)
     return store

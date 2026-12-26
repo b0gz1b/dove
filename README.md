@@ -315,8 +315,10 @@ make build   # build the container image as dove:local
 | `voting.py` | Voting method registry, ballot parsing and tallying |
 | `phragmen.py` | Counts Phragmén's method, with several winners |
 | `tie_search.py` | Looks for draws that would have changed a result |
+| `counting.py` | Which ballots count, their published order, the count in a thread, and the export |
 | `services.py` | Poll workflows, independent of Discord |
 | `store.py` | Data model and SQLite persistence |
+| `access.py` | Who can see, manage and vote in a poll |
 | `bot.py` | Discord commands, views and embeds |
 | `i18n.py` | English and French messages |
 | `site/` | Static guide and command builder. `site/data.js` is generated: run `python3 scripts/site_data.py` after changing methods, suggestions or their messages |

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import bot
+import counting
 from store import Store
 
 
@@ -26,7 +27,7 @@ async def _closed_poll(store, guild_id=1):
 def store(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.db"))
     monkeypatch.setattr(bot, "store", store)
-    monkeypatch.setattr(bot, "_count_locks", {})
+    monkeypatch.setattr(counting, "_count_locks", {})
     return store
 
 
@@ -34,7 +35,7 @@ def store(tmp_path, monkeypatch):
 def slow_tally(monkeypatch):
     """Make counts wait for `release`, and record the polls being counted."""
     slow = SimpleNamespace(release=threading.Event(), started=[])
-    prepare = bot._prepare_count
+    prepare = counting._prepare_count
 
     def prepare_slow(e, recompute):
         count = prepare(e, recompute)
@@ -46,7 +47,7 @@ def slow_tally(monkeypatch):
 
         return wait
 
-    monkeypatch.setattr(bot, "_prepare_count", prepare_slow)
+    monkeypatch.setattr(counting, "_prepare_count", prepare_slow)
     yield slow
     slow.release.set()
 
@@ -87,7 +88,7 @@ def test_threads_take_short_turns():
 def test_votes_are_saved_in_time_while_counts_keep_the_processor_busy(store, monkeypatch):
     stop = threading.Event()
     started = []
-    prepare = bot._prepare_count
+    prepare = counting._prepare_count
 
     def prepare_endless(e, recompute):
         count = prepare(e, recompute)
@@ -100,7 +101,7 @@ def test_votes_are_saved_in_time_while_counts_keep_the_processor_busy(store, mon
 
         return count_until_stopped
 
-    monkeypatch.setattr(bot, "_prepare_count", prepare_endless)
+    monkeypatch.setattr(counting, "_prepare_count", prepare_endless)
 
     async def scenario():
         options = [f"Option {i}" for i in range(8)]

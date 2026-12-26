@@ -315,8 +315,10 @@ make build   # construit l'image dove:local
 | `voting.py` | Registre des méthodes, lecture des bulletins et dépouillement |
 | `phragmen.py` | Dépouille la méthode de Phragmén, avec plusieurs élus |
 | `tie_search.py` | Cherche les tirages au sort qui auraient changé un résultat |
+| `counting.py` | Bulletins qui comptent, leur ordre de publication, dépouillement dans un thread et export |
 | `services.py` | Déroulement des sondages, indépendant de Discord |
 | `store.py` | Modèle de données et persistance SQLite |
+| `access.py` | Qui peut voir un sondage, le gérer et y voter |
 | `bot.py` | Commandes, vues et embeds Discord |
 | `i18n.py` | Messages en anglais et en français |
 | `site/` | Guide statique et générateur de commande. `site/data.js` est généré : lancez `python3 scripts/site_data.py` après avoir changé les méthodes, les suggestions ou leurs messages |

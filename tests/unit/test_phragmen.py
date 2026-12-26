@@ -195,13 +195,13 @@ def test_the_open_poll_explains_ties(poll):
 
 def test_counting_without_an_option(poll):
     e = poll([["A"]] * 3 + [["C"], ["D"]])
-    outcome = asyncio.run(bot._count_without(e, ["D"]))
+    outcome = asyncio.run(bot.count_without(e, ["D"]))
     assert outcome.winners == ["A", "C"]
     assert bot.withdrawal_preview(e, ["D"], outcome).description == (
         "Without **D**:\nElected (2): **A**, **C**.")
     assert "Elected (2): **A**, **C**." in bot.withdrawal_embed(e, ["D"], outcome).description
     # Everyone left empty ballots, once their only choice is gone
-    outcome = asyncio.run(bot._count_without(e, ["A", "C"]))
+    outcome = asyncio.run(bot.count_without(e, ["A", "C"]))
     assert "1 seat stays empty" in bot.withdrawal_preview(e, ["A", "C"], outcome).description
 
 
@@ -239,7 +239,7 @@ def test_long_names_fit_in_the_results(poll, language):
     assert len(outcome.seats.tied) == 25
     for page in bot._result_pages(bot.results_embed(e, outcome), e.guild_id):
         assert len(page.description or "") <= 4096 and len(page) <= 6000
-    outcome = asyncio.run(bot._count_without(e, names[:1]))
+    outcome = asyncio.run(bot.count_without(e, names[:1]))
     for embed in (bot.withdrawal_preview(e, names[:1], outcome),
                   bot.withdrawal_embed(e, names[:1], outcome)):
         assert len(embed.description) <= 4096

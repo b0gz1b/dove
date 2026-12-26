@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && mkdir -p /data \
     && chown 10001:10001 /data
 
-COPY --chown=10001:10001 backup.py bot.py dates.py i18n.py phragmen.py services.py store.py tie_search.py voting.py ./
+COPY --chown=10001:10001 access.py backup.py bot.py counting.py dates.py i18n.py phragmen.py services.py store.py tie_search.py voting.py ./
 USER 10001:10001
 
 # Fail the build if a module is missing, before the image can be published.
