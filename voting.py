@@ -1335,9 +1335,9 @@ QUESTIONS = (
         ("duels", "Find the option that beats every other one",
          "Trouver l'option qui bat toutes les autres"),
     )),
-    ("show", "Do you want to show how the count works?", "Montrer comment les votes sont comptés ?", (
-        ("yes", "Yes", "Oui"),
-        ("no", "No", "Non"),
+    ("show", "Should anyone be able to redo the count?", "Chacun doit-il pouvoir refaire le calcul ?", (
+        ("yes", "Yes, keep it simple", "Oui, il doit rester simple"),
+        ("no", "No, it can be more complex", "Non, il peut être plus complexe"),
     )),
 )
 
@@ -1571,7 +1571,7 @@ _ADVICE = {
         "Les résultats n'affichent pas les duels : on ne peut pas y suivre le comptage."),
 }
 
-# (ballot, priority) -> (suggestion, alternative) to show the count, then without showing it.
+# (ballot, priority) -> (suggestion, alternative) for a count anyone can redo, then for a more complex one.
 # A single pair means that the last answer changes nothing.
 _SUGGESTIONS = {
     ("pick", "easy"): [("plurality", "veto")],

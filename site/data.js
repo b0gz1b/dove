@@ -57,18 +57,18 @@ const DOVE_DATA = {
   },
   {
    "key": "show",
-   "en": "Do you want to show how the count works?",
-   "fr": "Montrer comment les votes sont comptés ?",
+   "en": "Should anyone be able to redo the count?",
+   "fr": "Chacun doit-il pouvoir refaire le calcul ?",
    "answers": [
     {
      "value": "yes",
-     "en": "Yes",
-     "fr": "Oui"
+     "en": "Yes, keep it simple",
+     "fr": "Oui, il doit rester simple"
     },
     {
      "value": "no",
-     "en": "No",
-     "fr": "Non"
+     "en": "No, it can be more complex",
+     "fr": "Non, il peut être plus complexe"
     }
    ]
   }
