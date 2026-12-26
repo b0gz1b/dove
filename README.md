@@ -316,6 +316,7 @@ make build   # build the container image as dove:local
 | `phragmen.py` | Counts Phragmén's method, with several winners |
 | `tie_search.py` | Looks for draws that would have changed a result |
 | `counting.py` | Which ballots count, their published order, the count in a thread, and the export |
+| `result_facts.py` | What to tell about a result: notices, ranking, chart and turnout |
 | `services.py` | Poll workflows, independent of Discord |
 | `store.py` | Data model and SQLite persistence |
 | `access.py` | Who can see, manage and vote in a poll |
