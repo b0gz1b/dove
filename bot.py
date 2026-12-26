@@ -3022,15 +3022,17 @@ class PairButton(
         await interaction.followup.send(embed=pairs_embed(e, found), ephemeral=True)
 
 
-def _results_view(e: Election, outcome: v.Outcome) -> dict:
-    """Return the arguments that put buttons under the results of a poll, if it gets any."""
+def _results_view(e: Election, outcome: v.Outcome, *, requested: bool = False) -> dict:
+    """Return the arguments that put buttons under the results of a poll, if it gets any.
+
+    `requested`: for `/election results`, not for the results posted when the poll closes."""
     view = discord.ui.View(timeout=None)
     if not outcome.error:
         if e.rule_key in v.ROUND_RULES:
             view.add_item(CountButton(e.id))
         if v.can_withdraw(e.rule_key):
             view.add_item(WithdrawButton(e.id))
-        if v.can_pair(e.rule_key, e.candidates):
+        if requested and v.can_pair(e.rule_key, e.candidates):
             view.add_item(PairButton(e.id))
     return {"view": view} if view.children else {}
 
@@ -6046,7 +6048,10 @@ async def _send_results(
     pages = _result_pages(results_embed(e, outcome, recompute=recompute), e.guild_id)
     for number, result_page in enumerate(pages, 1):
         # The buttons are about the official result, so a recount gets none.
-        buttons = _results_view(e, outcome) if number == len(pages) and not recompute else {}
+        buttons = (
+            _results_view(e, outcome, requested=True)
+            if number == len(pages) and not recompute else {}
+        )
         await interaction.followup.send(embed=result_page, ephemeral=private, **buttons)
     if compare:
         ballots, rules_version = _ballots_to_count(e, recompute)

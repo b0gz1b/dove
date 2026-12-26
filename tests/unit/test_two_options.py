@@ -148,19 +148,28 @@ def test_blank_ballots_neither_count_nor_hide_others(store):  # noqa: F811
 
 
 @pytest.mark.parametrize("rule_key, candidates, offered", [
-    ("irv", 3, True), ("kapproval", 3, True), ("approval", 3, True), ("range", 3, True),
-    ("plurality", 3, False), ("veto", 3, False), ("approval", 2, False),
+    ("irv", 4, True), ("kapproval", 4, True), ("approval", 3, True), ("range", 3, True),
+    ("irv", 3, False), ("kapproval", 3, False), ("approval", 2, False), ("range", 2, False),
+    ("plurality", 4, False), ("veto", 4, False),
 ])
 def test_the_button_is_offered_when_it_can_help(store, rule_key, candidates, offered):  # noqa: F811
-    e = _closed(store, rule_key=rule_key, candidates=list("ABC")[:candidates])
-    view = bot._results_view(e, v.Outcome(rule_key, ["A"], [["A"]], None)).get("view")
+    e = _closed(store, rule_key=rule_key, candidates=list("ABCD")[:candidates])
+    outcome = v.Outcome(rule_key, ["A"], [["A"]], None)
+    view = bot._results_view(e, outcome, requested=True).get("view")
     labels = [item.item.label for item in view.children] if view else []
     assert ("Two activities?" in labels) is offered
 
 
-def test_posted_results_have_the_button(store):  # noqa: F811
-    (call,) = _post(_games(store))
-    assert "Two activities?" in _labels(call)
+def test_only_the_results_command_has_the_button(store):  # noqa: F811
+    e = _games(store)
+    (posted,) = _post(e)
+    assert "Two activities?" not in _labels(posted)
+    for recompute in (False, True):
+        click = _click()
+        asyncio.run(bot.results.callback(click, e.id, recompute=recompute))
+        labels = _labels(click.followup.send.await_args)
+        assert ("Two activities?" in labels) is not recompute
+    assert "pair" not in str([item.custom_id for item in bot.poll_view(e).children])
     assert bot.PairButton.__discord_ui_compiled_template__.fullmatch("results:pair:12")
 
 

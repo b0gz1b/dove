@@ -1221,8 +1221,10 @@ def without_options(kind: str, data: Any, removed: set[str]) -> Any:
 # ----------------------------------------------------------------------------
 def can_pair(rule_key: str, candidates: list[str]) -> bool:
     """Tell whether looking for two options makes sense. Plurality and veto ballots say too
-    little, and with two options there is only one pair."""
-    return RULES[rule_key].ballot not in ("single", "veto") and len(candidates) > 2
+    little, and with two options there is only one pair. In a full ranking of three options,
+    every pair has one of the first two."""
+    kind = RULES[rule_key].ballot
+    return kind not in ("single", "veto") and len(candidates) > (3 if kind == "ranking" else 2)
 
 
 def suitable_options(kind: str, data: Any) -> set[str]:

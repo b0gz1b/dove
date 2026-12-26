@@ -455,6 +455,19 @@ async def _run_smoke(token, guild_id, database_path):
             await ballot_bot.ballots.callback(identified, mode_election_id, identified=True)
             assert f"<@{mode_voter_id}>" in client._smoke_messages[-1].content
 
+            if ballot_kind == "approval":
+                asked = _SmokeInteraction(client, channel, guild_id, 51000 + index)
+                await ballot_bot.results.callback(asked, mode_election_id)
+                shown = await channel.fetch_message(client._smoke_messages[-1].id)
+                pair_button = f"results:pair:{mode_election_id}"
+                for message, expected in ((result_messages[0], False), (shown, True)):
+                    ids = [b.custom_id for row in message.components for b in row.children]
+                    assert (pair_button in ids) is expected
+                await ballot_bot.PairButton(mode_election_id).callback(asked)
+                _, pair_answer = asked.followup_messages[-1]
+                assert pair_answer["ephemeral"] is True
+                assert "**1 of 1**" in pair_answer["embed"].description
+
             if ballot_kind == "ranking":
                 comparison = _SmokeInteraction(client, channel, guild_id, 53000 + index)
                 await ballot_bot.results.callback(comparison, mode_election_id, compare=True)
@@ -533,15 +546,6 @@ async def _run_smoke(token, guild_id, database_path):
         result_embed = result_interaction.followup_messages[-1][1]["embed"]
         assert any(field.name.startswith("Round 2") for field in result_embed.fields)
         assert "Beta" in result_embed.description
-        posted_buttons = [
-            button.custom_id for row in two_round_results[0].components for button in row.children
-        ]
-        assert f"results:pair:{two_round_id}" in posted_buttons
-        pair_interaction = _SmokeInteraction(client, channel, guild_id, 55003)
-        await ballot_bot.PairButton(two_round_id).callback(pair_interaction)
-        _, pair_answer = pair_interaction.followup_messages[-1]
-        assert pair_answer["ephemeral"] is True
-        assert "**9 of 9**" in pair_answer["embed"].description
 
         dummy_id = ballot_bot.store.next_id
         dummy_creator = _SmokeInteraction(client, channel, guild_id, 54001)
