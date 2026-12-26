@@ -118,7 +118,7 @@ def test_rankings_and_grades_say_what_suits(store):  # noqa: F811
 
 
 def test_nobody_chose_anything(store):  # noqa: F811
-    assert "nobody chose any" in _answer(_games(store, ballots=[[]] * 5))
+    assert "nobody chose any" in _answer(_games(store, ballots=[[]] * 5), _click(99))
 
 
 def test_answer_in_french(store):  # noqa: F811
@@ -138,7 +138,7 @@ def test_small_polls_only_answer_people_who_can_publish(
     call = _ask(e, _click(user_id, manage_guild=manage_guild))
     assert ("embed" in call.kwargs) is allowed
     if not allowed:
-        assert "fewer than 5 ballots" in call.args[0] and "Catan" not in call.args[0]
+        assert "Fewer than 5 people" in call.args[0] and "Catan" not in call.args[0]
 
 
 def test_blank_ballots_neither_count_nor_hide_others(store):  # noqa: F811
@@ -206,3 +206,29 @@ def test_longest_answer_fits(store):  # noqa: F811
             assert len(embed) <= 6000 and len(embed.description) <= 4096
             assert len(embed.title) <= 256
     assert "- et 266 de plus" in embed.description
+
+
+def test_ballots_cast_by_the_same_person_do_not_open_the_answer(store):  # noqa: F811
+    e = _games(store, ballots=[["Catan"], ["Codenames", "Azul"]])
+    e.procurations = {str(200 + i): "100" for i in range(3)}
+    e.proxy_ballots = {"100": {giver: ["Catan"] for giver in e.procurations}}
+    assert len(bot.effective_ballots(e)) == 5
+    assert "embed" not in _ask(e).kwargs and "embed" in _ask(e, _click(99)).kwargs
+
+
+def test_repeated_ballots_of_a_test_poll_do_not_open_the_answer(store):  # noqa: F811
+    e = _games(store, ballots=[[["Catan"]] * 4, [["Codenames", "Azul"]]], dummy=True)
+    assert len(bot.effective_ballots(e)) == 5
+    assert "embed" not in _ask(e).kwargs
+
+
+def test_ballots_that_choose_nothing_do_not_open_the_answer(store):  # noqa: F811
+    e = _games(store, ballots=[["Catan", "Azul"]] + [[]] * 4)
+    assert "embed" not in _ask(e).kwargs
+
+
+def test_a_proxy_holder_counts_as_one_person(store):  # noqa: F811
+    e = _games(store, ballots=[["Catan"]] * 4)
+    e.procurations = {"200": "300"}
+    e.proxy_ballots = {"300": {"200": ["Azul"]}}
+    assert "embed" in _ask(e).kwargs

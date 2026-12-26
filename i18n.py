@@ -529,7 +529,7 @@ _FR = {
     "They are also the first two in the ranking.": "Ce sont aussi les deux premières du classement.",
     "The first two in the ranking are one of these pairs.": "Les deux premières du classement forment l'une de ces paires.",
     "This is only a suggestion. The result of the poll doesn't change.": "Ce n'est qu'une suggestion. Le résultat du sondage ne change pas.",
-    "This poll has fewer than {count} ballots, not counting blank ones. The answer could reveal how people voted, so only the poll creator or someone with **Manage Server** can see it.": "Ce sondage compte moins de {count} bulletins, sans les bulletins blancs. La réponse pourrait révéler comment des personnes ont voté : seuls le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent la voir.",
+    "Fewer than {count} people cast ballots that choose something in this poll. The answer could reveal how they voted, so only the poll creator or someone with **Manage Server** can see it.": "Moins de {count} personnes ont déposé des bulletins exprimant un choix dans ce sondage. La réponse pourrait révéler comment elles ont voté : seuls le créateur du sondage et les personnes ayant **Gérer le serveur** peuvent la voir.",
 }
 
 

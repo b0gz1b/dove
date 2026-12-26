@@ -41,7 +41,7 @@ The owner chose these on 24 December 2026. Follow them instead of the "For the o
 
 Chosen on 25 December 2026:
 
-- **Two activities (#215), chosen on 26 December 2026:** with fewer than 5 ballots, not counting blank ones, only people who can publish the ballots can use it. The button is only under `/election results`, not under the results posted at closing, and not for rankings of 3 options.
+- **Two activities (#215), chosen on 26 December 2026:** if fewer than 5 people cast ballots that choose something, only people who can publish the ballots can use it. The button is only under `/election results`, not under the results posted at closing, and not for rankings of 3 options.
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
 - **Hosting it (#231):** the owner's instance sits behind their own reverse proxy. Don't require a particular proxy from people who host DOVE themselves.
 

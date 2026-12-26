@@ -731,14 +731,23 @@ def withdraw_ballot(election: Election, user_id: str):
     return undo
 
 
-# With fewer ballots, numbers about combinations of options tell too much about each of them.
-MIN_BALLOTS_FOR_PAIRS = 5
+# With fewer people, numbers about combinations of options tell too much about each of them.
+MIN_PEOPLE_FOR_PAIRS = 5
 
 
-def pairs_are_public(counted: int) -> bool:
+def pairs_are_public(election: Election, ballots: list[tuple[str, object]]) -> bool:
     """Tell whether everyone may see which two options suit the most people (#215). If not, only
-    those who can publish the ballots may. Blank ballots don't count: they hide nobody."""
-    return counted >= MIN_BALLOTS_FOR_PAIRS
+    those who can publish the ballots may.
+
+    `ballots` are the counted ballots with their voters. This counts the people who cast them: a
+    proxy holder, or someone who votes again in a test poll, knows what all their ballots say.
+    Ballots that choose nothing don't count, since they hide nobody."""
+    people = {
+        election.procurations[voter] if proxy_ballot_is_cast(election, voter) else voter
+        for voter, ballot in ballots
+        if not v.is_blank(ballot) and v.suitable_options(election.ballot_kind, ballot)
+    }
+    return len(people) >= MIN_PEOPLE_FOR_PAIRS
 
 
 def published_ballots_of(

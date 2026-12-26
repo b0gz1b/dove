@@ -3001,14 +3001,14 @@ class PairButton(
         if e is None:
             return
         ballots, rules_version = _ballots_to_count(e, False)
-        if not services.pairs_are_public(len(ballots)) and _publication_refusal(
+        if not services.pairs_are_public(e, effective_ballots(e)) and _publication_refusal(
             interaction, e, False
         ):
             return await interaction.followup.send(
-                _t(e.guild_id, "This poll has fewer than {count} ballots, not counting blank ones. "
-                               "The answer could reveal how people voted, so only the poll creator "
-                               "or someone with **Manage Server** can see it.",
-                   count=services.MIN_BALLOTS_FOR_PAIRS),
+                _t(e.guild_id, "Fewer than {count} people cast ballots that choose something in "
+                               "this poll. The answer could reveal how they voted, so only the "
+                               "poll creator or someone with **Manage Server** can see it.",
+                   count=services.MIN_PEOPLE_FOR_PAIRS),
                 ephemeral=True,
             )
         if not ballots:
