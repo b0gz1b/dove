@@ -675,7 +675,7 @@ async def main():
     i = fake_interaction(1)
     await B.rules.callback(i)
     rules_embed = i.response.send_message.call_args.kwargs["embed"]
-    assert len(rules_embed.fields) == len(v.RULES) == 23
+    assert len(rules_embed.fields) == len(v.RULES) == 24
     assert all(
         spec.wikipedia_url in field.value
         for spec, field in zip(v.RULES.values(), rules_embed.fields)

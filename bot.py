@@ -190,6 +190,10 @@ def _rule_line(e: Election) -> str:
         k = e.options.get("k") or e.options.get("pending_k")
         if k:
             line += f" (k = {k})"
+    if e.rule_key == "phragmen":
+        k = e.options.get("k") or e.options["pending_k"]
+        line = _tn(e.guild_id, k, "Phragmén ({count} winner)", "Phragmén ({count} winners)",
+                   count=k)
     if e.rule_key == "positional":
         points = e.options.get("points") or re.findall(r"\d+", e.options["pending_points"])
         line += _t(
@@ -354,7 +358,10 @@ def poll_embed(e: Election) -> discord.Embed:
         if e.public_ballots
         else " • Can be published without names",
     )
-    if v.breaks_ties_while_counting(e.rule_key):
+    seats = e.rule_key == "phragmen"
+    if seats:
+        footer += _t(e.guild_id, " • Ties for a seat are announced")
+    elif v.breaks_ties_while_counting(e.rule_key):
         footer += _t(
             e.guild_id,
             " • Ties during the count: alphabetical order"
@@ -363,10 +370,15 @@ def poll_embed(e: Election) -> discord.Embed:
             if services.is_not_started(e) or services.seed_fingerprint(e)
             else " • Ties during the count: random draw at closing",
         )
+    if seats or v.breaks_ties_while_counting(e.rule_key):
         fingerprint = services.seed_fingerprint(e)
         if fingerprint and e.status != "cancelled":  # never shown then
             value = _t(
                 e.guild_id,
+                "If a tie changes who is elected, the results say so, with what a random seed "
+                "would give. It was drawn when voting opened, and is shown when the poll closes. "
+                "Its SHA-256: `{fingerprint}`"
+                if seats else
                 "A random seed settles them. It was drawn when voting opened, and is shown when "
                 "the poll closes. Its SHA-256: `{fingerprint}`",
                 fingerprint=fingerprint,
@@ -693,6 +705,64 @@ def _ballot_total(e: Election) -> str:
     return total
 
 
+def _seats_lines(e: Election, outcome: v.Outcome, shown=None) -> list[str]:
+    """Say who is elected, for a method with several winners."""
+    seats, shown = outcome.seats, shown or _md
+    if seats.empty == seats.count:
+        return [_t(e.guild_id, "Nobody is elected: no option was approved.")]
+
+    def names(options: list[str]) -> str:
+        return ", ".join(f"**{shown(option)}**" for option in options)
+
+    lines = []
+    if seats.elected:
+        lines.append(_tn(e.guild_id, len(seats.elected), "Elected: {options}.",
+                         "Elected ({count}): {options}.", count=len(seats.elected),
+                         options=names(seats.elected)))
+    for tie in seats.ties:
+        text = _tn(e.guild_id, tie.seats, "Tied for {count} seat: {options}.",
+                   "Tied for {count} seats: {options}.", count=tie.seats,
+                   options=names(tie.options))
+        if not tie.any_of_them:
+            text += " " + _t(e.guild_id, "Not every combination of them is possible.")
+        lines.append(text)
+    if seats.tied and sum(map(len, lines)) + len(names(seats.drawn)) > 3000:
+        # Naming options twice could pass Discord's limit of 4096 characters.
+        lines.append(_t(e.guild_id, "If you need to decide now, **Show the count** under the "
+                                    "results tells what the draw gives."))
+    elif seats.tied:
+        lines.append(_draw_text(
+            e, "If you need to decide now, the random draw gives {options} (seed `{seed}`).",
+            "If you need to decide now, the alphabetical order gives {options}.",
+            options=names(seats.drawn),
+        ))
+    if seats.unchecked:
+        lines.append(_draw_text(
+            e, "There were too many ties to check whether they change who is elected. They were "
+               "settled by random draw (seed `{seed}`).",
+            "There were too many ties to check whether they change who is elected. They were "
+            "settled by alphabetical order.",
+        ))
+    if seats.empty:
+        lines.append(_tn(
+            e.guild_id, seats.empty, "{count} seat stays empty, as no other option was approved.",
+            "{count} seats stay empty, as no other option was approved.", count=seats.empty,
+        ))
+    return lines
+
+
+def _seats_note(e: Election, outcome: v.Outcome) -> list[str]:
+    """Explain why an option can be elected with fewer approvals than another that isn't."""
+    seats, approvals = outcome.seats, {c: int(n) for c, n in outcome.scores.items()}
+    others = [approvals[c] for c in e.candidates
+              if c in approvals and c not in seats.elected and c not in seats.tied]
+    chosen = [approvals[c] for c in (*seats.elected, *seats.tied)]
+    if not others or not chosen or min(chosen) >= max(others):
+        return []
+    return [_t(e.guild_id, "An option can be elected with fewer approvals than another: each seat "
+                           "goes to the option whose supporters have had the least so far.")]
+
+
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
     if outcome.error:
         voted = count_effective_ballots(e)
@@ -708,7 +778,10 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             ),
         )
     quorum = _missed_quorum(e)
-    if len(outcome.winners) == 1:
+    if outcome.seats:
+        head = "\n".join(_seats_lines(e, outcome, functools.partial(_option_text, e))
+                         + _seats_note(e, outcome))
+    elif len(outcome.winners) == 1:
         head = _t(
             e.guild_id, "Result: **{winner}**", winner=_option_text(e, outcome.winners[0])
         )
@@ -746,15 +819,16 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
     shown = functools.partial(_option_text, e)
     words = e.options.get("grade_words")
     grade_word = functools.partial(_grade_word, e) if words else None
-    ranking = _rank_lines(outcome, e.guild_id, shown, grade_word).splitlines()
-    if outcome.ranking_note:
-        ranking.append(_t(e.guild_id, outcome.ranking_note))
-    _add_chunked_lines(
-        em,
-        _t(e.guild_id, ranking_label),
-        ranking + _lower_places_notice(e, outcome),
-        _t(e.guild_id, "Full ranking (continued)"),
-    )
+    if not outcome.seats:  # nothing ranks the options that aren't elected
+        ranking = _rank_lines(outcome, e.guild_id, shown, grade_word).splitlines()
+        if outcome.ranking_note:
+            ranking.append(_t(e.guild_id, outcome.ranking_note))
+        _add_chunked_lines(
+            em,
+            _t(e.guild_id, ranking_label),
+            ranking + _lower_places_notice(e, outcome),
+            _t(e.guild_id, "Full ranking (continued)"),
+        )
     round_labels = {
         "first_round": "Round 1: first choices",
         "runoff": "Round 2: runoff between the top two",
@@ -790,7 +864,7 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
         ),
         inline=False,
     )
-    if len(outcome.winners) > 1:
+    if len(outcome.winners) > 1 and not outcome.seats:
         em.set_footer(text=_t(e.guild_id, "All tied winners are shown."))
     return em
 
@@ -2538,6 +2612,10 @@ class ProxyView(_Menu):
 # ---- under posted results --------------------------------------------------
 def _round_header(e: Election, count: v.CountRound, number) -> str:
     """Say what a round counted."""
+    if e.rule_key == "phragmen":
+        return _t(e.guild_id, "Each seat costs 1, shared by everyone who approved the option. "
+                              "What each of them would have paid in all if the option got this "
+                              "seat (the lowest gets it):")
     if count.majority or e.rule_key == "irv":
         return _t(e.guild_id, "First choices:")
     if e.rule_key == "coombs":
@@ -2550,16 +2628,24 @@ def _round_header(e: Election, count: v.CountRound, number) -> str:
               average=number(count.average))
 
 
-def _draw_text(e: Election, random: str, alphabetical: str) -> str:
+def _draw_text(e: Election, random: str, alphabetical: str, **values) -> str:
     """Say how a tie during the count was settled."""
     if e.tie_break_seed is None:
-        return _t(e.guild_id, alphabetical)
-    return _t(e.guild_id, random, seed=e.tie_break_seed)
+        return _t(e.guild_id, alphabetical, **values)
+    return _t(e.guild_id, random, seed=e.tie_break_seed, **values)
 
 
 def _round_outcome(e: Election, count: v.CountRound) -> list[str]:
     """Say what a round decided, naming at most two options to stay within Discord's limits."""
     lines = []
+    if e.rule_key == "phragmen":
+        if count.drawn:
+            lines.append(_draw_text(
+                e, "Tie for this seat. The random draw (seed `{seed}`) is followed here.",
+                "Tie for this seat. The alphabetical order is followed here."))
+        lines.append(_t(e.guild_id, "{option} gets the seat.",
+                        option=f"**{_md(count.winners[0])}**"))
+        return lines
     if count.drawn:
         lines.append(_draw_text(
             e, "Tie for last place, settled by random draw (seed `{seed}`).",
@@ -2597,7 +2683,8 @@ def round_embed(e: Election, rounds: list[v.CountRound], page: int) -> discord.E
     def number(value) -> str:
         return _num(e.guild_id, v.format_number(value, decimals=decimals))
 
-    worst_is_high = e.rule_key in v.LAST_PLACE_RULES and not count.majority
+    seats = e.rule_key == "phragmen"
+    worst_is_high = seats or e.rule_key in v.LAST_PLACE_RULES and not count.majority
     eliminated = {c for level in count.eliminated for c in level}
     ranked = sorted((c for c in e.candidates if c in count.scores),
                     key=lambda c: count.scores[c], reverse=not worst_is_high)
@@ -2610,7 +2697,8 @@ def round_embed(e: Election, rounds: list[v.CountRound], page: int) -> discord.E
         title=_fit_title(e.title, lambda title: _t(e.guild_id, "{title}: the count", title=title)),
         color=COLOR,
     )
-    name = _t(e.guild_id, "Round {round} of {count}", round=page + 1, count=len(rounds))
+    name = _t(e.guild_id, "Seat {round} of {count}" if seats else "Round {round} of {count}",
+              round=page + 1, count=len(rounds))
     _add_chunked_lines(embed, name, lines, name + _t(e.guild_id, " (continued)"))
     return embed
 
@@ -2761,6 +2849,9 @@ def withdrawal_preview(e: Election, removed: list[str], outcome: v.Outcome | Non
                                 "again.", option=f"**{_md(left)}**")]
     elif outcome.error:
         lines = [_t(e.guild_id, "The count failed: {error}", error=outcome.error)]
+    elif outcome.seats:
+        lines = [_t(e.guild_id, "Without {options}:", options=_bold_names(removed)),
+                 *_seats_lines(e, outcome)]
     elif len(outcome.winners) == 1:
         lines = [_t(e.guild_id, "Without {options}, the winner is {winner}.",
                     options=_bold_names(removed), winner=_bold_names(outcome.winners))]
@@ -2784,7 +2875,9 @@ def withdrawal_embed(e: Election, removed: list[str], outcome: v.Outcome) -> dis
                 options=_bold_names(removed))
     )
     result = (
-        _t(e.guild_id, "Result: **{winner}**", winner=_md(outcome.winners[0]))
+        "\n".join(_seats_lines(e, outcome))
+        if outcome.seats
+        else _t(e.guild_id, "Result: **{winner}**", winner=_md(outcome.winners[0]))
         if len(outcome.winners) == 1
         else _t(e.guild_id, "Tie between {winners}.", winners=_bold_names(outcome.winners))
     )
@@ -3029,7 +3122,8 @@ def _results_view(e: Election, outcome: v.Outcome, *, requested: bool = False) -
     `requested`: for `/election results`, not for the results posted when the poll closes."""
     view = discord.ui.View(timeout=None)
     if not outcome.error:
-        if e.rule_key in v.ROUND_RULES:
+        nobody = outcome.seats and outcome.seats.empty == outcome.seats.count
+        if v.shows_count(e.rule_key) and not nobody:
             view.add_item(CountButton(e.id))
         if v.can_withdraw(e.rule_key):
             view.add_item(WithdrawButton(e.id))
@@ -4608,17 +4702,17 @@ RULE_CHOICES = _localized_rule_choices()
     rule="Voting method / Méthode de vote",
     candidates="Comma-separated, or empty to type one per line / Virgules, ou vide : une par ligne",
     open_submissions="Let members suggest options / Laisser les membres proposer des options",
-    k="[k-Approval only] number of top choices / [Approbation k] nombre de choix",
+    k="[k-Approval] top choices, [Phragmén] winners / Choix comptés, ou élus",
     points="[Positional only] points per rank, e.g. 5,3,1 / Points par rang",
     max_grade="[Range / Majority Judgment] highest grade (empty: 10 / words) / Note max. (vide : 10 / mentions)",
     duration_minutes="How long voting lasts, in minutes / Durée du vote en minutes",
-    public_ballots="Allow publishing ballots with names / Autoriser la publication des bulletins avec les noms",
-    dummy="Test poll: people can vote several times / Sondage de test : votes multiples autorisés",
-    start_at="Start time, like 2026-12-25T18:00+00:00 / Heure de début, par ex. 2026-12-25T18:00+00:00",
+    public_ballots="Allow publishing ballots with names / Autoriser la publication avec les noms",
+    dummy="Test poll: people can vote several times / Test : votes multiples autorisés",
+    start_at="Start time, like 2026-12-25T18:00+00:00 / Heure de début",
     max_suggestions="Suggestions a member can have waiting for approval / Propositions en attente par membre",
-    eligible_role="Only members with this role can vote / Seuls les membres ayant ce rôle votent",
+    eligible_role="Only members with this role can vote / Seul ce rôle vote",
     reminder_minutes="Post a reminder this long before voting closes / Rappel, en minutes avant la clôture",
-    manual_start="Open voting later with /election start / Ouvrir le vote plus tard avec /election start",
+    manual_start="Open voting later with /election start / Ouvrir le vote plus tard",
     time_zone="For dates, e.g. Europe/Paris / Pour des dates",
     more_settings="More: quorum, blank ballots, role mention / Plus : quorum, vote blanc, mention",
 )
@@ -5412,7 +5506,7 @@ async def approve_option(interaction: discord.Interaction, election_id: int, sub
 @app_commands.describe(
     election_id="The poll number / Numéro du sondage",
     submission_id="The number shown by /election review_options / Numéro de la proposition",
-    member="Reject everything this member suggested / Refuser toutes les propositions d'un membre",
+    member="Reject everything this member suggested / Refuser toutes ses propositions",
     everything="Reject every suggestion / Refuser toutes les propositions",
 )
 @app_commands.autocomplete(
@@ -6085,7 +6179,7 @@ async def _delete_elections(*elections: Election, unless=lambda e: False):
 )
 @app_commands.describe(
     election_id="The poll number / Numéro du sondage",
-    compare="Compare other methods, for ranked ballots / Comparer d'autres méthodes de classement",
+    compare="Compare other methods, for ranked ballots / Comparer d'autres méthodes",
     recompute="Count again with the current rules / Recompter avec les règles actuelles",
 )
 @app_commands.autocomplete(election_id=_polls("closed"))
@@ -6337,6 +6431,7 @@ async def rules(interaction: discord.Interaction):
         "Positional": "Positionnelles",
         "Elimination": "Élimination",
         "Condorcet": "Condorcet",
+        "Several winners": "Plusieurs élus",
     }
     is_fr = _language(interaction.guild_id) == "fr"
     for spec in v.RULES.values():
@@ -6411,7 +6506,9 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
     em.add_field(name=_t(guild_id, "Example"), value=sample, inline=False)
     if spec.needs:
         option_text = {
-            "k": "Set `k` when you create the poll.",
+            "k": "Set `k`, the number of winners, when you create the poll."
+            if spec.key == "phragmen"
+            else "Set `k` when you create the poll.",
             "points": "Set `points` when you create the poll, for example `5,3,1`.",
             "max_grade": "Set `max_grade` when you create the poll to grade with numbers instead "
             "of words."
@@ -6426,6 +6523,9 @@ async def learn(interaction: discord.Interaction, rule: app_commands.Choice[str]
     ties = []
     if v.breaks_ties_while_counting(spec.key):
         ties.append("Ties during the count are settled by a random draw made when voting opens.")
+    if spec.key == "phragmen":
+        ties.append("If a tie changes who is elected, the options are announced as tied, with what "
+                    "a random draw made when voting opens gives.")
     if spec.key in ("irv", "two_round"):
         ties.append(
             "A ballot with several options tied first splits its vote equally between them."
@@ -6575,6 +6675,7 @@ def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
             "scores": outcome.scores,
             "rounds": [dataclasses.asdict(round_result) for round_result in outcome.rounds],
             "decided_by_tie_break": outcome.tie_break_decided,
+            **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
             "error": outcome.error,
         },
         "ballots": [

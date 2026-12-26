@@ -53,6 +53,7 @@ _ERRORS = {
                           "can't contain `> = ~ : ; ,`.", ("name", "characters")),
     "option_twice": ("**{name}** is listed twice.", ("name",)),
     "k_too_big": ("`k` must be smaller than the number of options ({count}).", ("count",)),
+    "k_missing": ("This method needs `k`, the number of winners.", ()),
     "points_missing": ("This method needs `points`, like `5,3,1`.", ()),
     "points_whole": ("Points must be whole numbers, like `5,3,1`.", ()),
     "points_empty": ("Give at least one number, like `5,3,1`.", ()),

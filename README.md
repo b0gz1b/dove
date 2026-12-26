@@ -4,7 +4,7 @@ English | [Français](README.fr.md)
 
 [![CI](https://github.com/b0gz1b/dove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/b0gz1b/dove/actions/workflows/release.yml) [![License](https://img.shields.io/github/license/b0gz1b/dove?label=License)](LICENSE)
 
-**Discord Options & Voting Engine** is a Discord bot that runs polls with 23 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Polls are in English or French, as each server chooses, and private answers follow each member's Discord language.
+**Discord Options & Voting Engine** is a Discord bot that runs polls with 24 voting methods, from plurality to Schulze. Members vote through buttons and forms, and ballots stay private unless they are published after the poll closes. Tallies are computed locally by [whalrus](https://github.com/francois-durand/whalrus). Polls are in English or French, as each server chooses, and private answers follow each member's Discord language.
 
 **[Add DOVE to your server](https://discord.com/oauth2/authorize?client_id=1582733083214483588)**, or [host it yourself](#running-the-bot).
 
@@ -27,7 +27,7 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 |---|---|
 | Pick one | Plurality |
 | One vote against | Veto (anti-plurality) |
-| Approve any number | Approval |
+| Approve any number | Approval<br>**Several winners:** Phragmén |
 | Grade every option | Range voting, Majority Judgment |
 | Rank the options | **Positional:** Borda, k-Approval, custom points, Bucklin (instant), Bucklin (by rounds)<br>**Elimination:** Instant-Runoff, Two-round, Coombs, Baldwin, Nanson, Kim-Roush<br>**Condorcet:** Condorcet, Copeland, Maximin, Schulze, Ranked Pairs, Black, Simplified Dodgson |
 
@@ -38,6 +38,8 @@ DOVE is in use but still young: until version 1.0, an update may change how it w
 **Ranking syntax.** In that form, `2 > 1 = 3` ranks option 2 first and ties options 1 and 3. Options can be written by number or by name, and `~` also marks a tie. Options left out are tied for last, except in Bucklin (by rounds), where they get no support from that ballot. k-Approval and custom points need every option ranked, without ties.
 
 **Ties.** If a method ends with several winners, they are announced as tied. Instant-Runoff, Two-round, Coombs, Baldwin and Ranked Pairs may also have to break ties during the count. For these, DOVE draws a random seed when voting opens and favours options in ascending order of `sha256(seed + "\0" + name)`, encoded in UTF-8. The seed is saved, so the result is stable. The poll shows its SHA-256 from the start and the seed itself once closed, so anyone can check the tie-break, and that the seed wasn't drawn again after the votes (`printf %s SEED | sha256sum`). Whoever runs the bot can read the seed during the vote. Polls opened by older versions draw theirs at closing. The results say when such a tie-break decided the winner. In Ranked Pairs, it is duels that are put in order: equally strong duels are taken in the order of their winner, the option favoured by the tie-break first. Duels with the same winner are taken in the reverse order of their loser. An exactly tied duel is included too, once in each direction.
+
+**Several winners.** Phragmén's method fills the number of seats given by `k`, from approval ballots. Each seat costs 1, shared by everyone who approved the option that gets it, and goes to the option whose supporters would then have paid the least each. With 60 people who approve one group of options and 40 another, 5 seats go 3 and 2. If a tie changes who is elected, DOVE announces which options are tied and for how many seats, with what the draw described above gives, in case a decision is needed. If it doesn't change who is elected, nothing is said. With too many ties to check, the draw settles them and the results say so.
 
 **Tied ranks in a ballot.** In Instant-Runoff and Two-round, a ballot with several remaining options tied first splits its vote equally between them. A ballot that ties every remaining option doesn't count in that round. In Coombs and Kim-Roush, a ballot with several options tied for last splits its vote against equally between them.
 
@@ -57,7 +59,7 @@ Optional settings of `/election create`:
 
 | Setting | Effect |
 |---|---|
-| `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods. Without `max_grade`, Range voting goes up to 10 and Majority Judgment uses words |
+| `k`, `points`, `max_grade` | Parameters of k-Approval, custom points, and the graded methods. For Phragmén, `k` is the number of winners and is required. Without `max_grade`, Range voting goes up to 10 and Majority Judgment uses words |
 | `duration_minutes` | Closes the poll automatically, up to 30 days after voting opens. `/election edit` on an open poll counts from the moment you use it, so the poll can then last longer |
 | `reminder_minutes` | Posts a reminder this long before closing |
 | `start_at` | Opens voting at an ISO 8601 time with a timezone, such as `2030-01-31T18:00+00:00` |
@@ -94,6 +96,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 - **Turnout:** in a poll limited to a role, the results compare the ballots with the number of members who had the role when the poll closed. It is an estimate: bots with the role are included, and people can get or lose the role during the poll. It is left out of test polls, and when Discord doesn't give the number.
 - **Results:** they appear only after closing. For ranked ballots, `compare` shows what the other applicable methods would have given. When a method changes, existing polls keep the rules they were created with; `recompute` counts a poll again with the current rules, without changing its official result.
 - **Rounds:** for Instant-Runoff, Coombs, Baldwin, Nanson and Kim-Roush, the **Show the count** button under the results shows each round privately: what was counted, who was eliminated, and whether the tie-break was needed. Anyone who can see the poll can use it, however few ballots it has.
+- **Seats:** for Phragmén, the same button shows how each seat was filled.
 - **Withdrawn options:** if an option is no longer possible after the vote, the poll creator and people with **Manage Server** can use the **An option is no longer possible** button under the results. They choose one or more options, preview privately the count without them (same ballots, method, rules and tie-break draw), then can publish it in the poll's channel. The official result doesn't change. Not available for Plurality, Veto, k-Approval or custom points.
 - **Two activities:** the **Two activities?** button under the answer to `/election results` privately suggests the two options that suit the most people together, when a group can split in two. An option suits a voter who approved it, ranked it first or second, or gave it their best grade. Pairs that do equally well are all mentioned, and the result doesn't change. If fewer than 5 people cast ballots that choose something (someone voting for others counts once), only the poll creator and people with **Manage Server** can use it. It needs at least 3 options, or 4 for rankings, and isn't available for Plurality or Veto.
 - **Publishing:** `ballots` posts the ballots when used in the poll's channel; anywhere else, only you see them. `results` follows the same rule, except that the poll creator and people with **Manage Server** can post results anywhere. Finally, `export` sends a JSON file with everything needed to count them again, and a CSV file of the ballots for a spreadsheet: tied options share a rank, an option left out has an empty cell, and a blank ballot has empty cells only. Ballots published with names say which were cast by proxy, without naming the holder. Both omit names unless `identified` is set, which the poll must allow through `public_ballots`.
@@ -310,6 +313,7 @@ make build   # build the container image as dove:local
 | File | Role |
 |---|---|
 | `voting.py` | Voting method registry, ballot parsing and tallying |
+| `phragmen.py` | Counts Phragmén's method, with several winners |
 | `tie_search.py` | Looks for draws that would have changed a result |
 | `services.py` | Poll workflows, independent of Discord |
 | `store.py` | Data model and SQLite persistence |

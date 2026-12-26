@@ -46,7 +46,9 @@ def test_every_rules_version_is_counted_twice(monkeypatch):
 def test_wrong_results_fail(monkeypatch, capsys, change):
     assert _run(monkeypatch, lambda outcome, args: dataclasses.replace(outcome, **change)) == 1
     out = capsys.readouterr().out
-    assert all(key in out for key in v.RULES)
+    # With several winners, it is right to have none for sure, when they are all tied.
+    wrong = set(v.RULES) - ({"phragmen"} if change == {"winners": []} else set())
+    assert all(key in out for key in wrong)
 
 
 def test_an_error_in_one_old_version_fails(monkeypatch, capsys):

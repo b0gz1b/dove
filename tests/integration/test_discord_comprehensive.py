@@ -87,6 +87,36 @@ async def _run_comprehensive(token, guild_id, database_path):
         assert "<@60101>" in client._smoke_messages[-1].content
 
         # ============================================================
+        # Test 1b: several winners, with a tie for the last seat
+        # ============================================================
+        seats_id = ballot_bot.store.next_id
+        seats_creator = _SmokeInteraction(client, channel, guild_id, 60001)
+        await ballot_bot.create.callback(
+            seats_creator,
+            title="Several winners test",
+            rule=ballot_bot.app_commands.Choice(name="Phragmén", value="phragmen"),
+            candidates="A, B, C, D",
+            k=2,
+        )
+        seats_election = ballot_bot.store.get(seats_id, guild_id)
+        messages.append(await seats_creator.original_response())
+        for voter_id, approved in [(60101, "A"), (60102, "A"), (60103, "C"), (60104, "D")]:
+            ballot_bot.services.put_ballot(seats_election, str(voter_id), [approved])
+        await ballot_bot.close.callback(
+            _SmokeInteraction(client, channel, guild_id, 60001), seats_id
+        )
+        posted = [
+            message async for message in channel.history(limit=20)
+            if message.embeds and message.embeds[0].title == "Several winners test: Results"
+        ]
+        assert len(posted) == 1
+        assert posted[0].embeds[0].description.startswith(
+            "Elected: **A**.\nTied for 1 seat: **C**, **D**."
+        )
+        labels = [button.label for row in posted[0].components for button in row.children]
+        assert "Show the count" in labels
+
+        # ============================================================
         # Test 2: Positional scoring (custom points)
         # ============================================================
         positional_id = ballot_bot.store.next_id
@@ -521,7 +551,7 @@ async def _run_comprehensive(token, guild_id, database_path):
         # ============================================================
         # Test 12: Learn command for various rules
         # ============================================================
-        for rule_key in ["plurality", "irv", "schulze", "majority_judgment", "kapproval"]:
+        for rule_key in ["plurality", "irv", "schulze", "majority_judgment", "kapproval", "phragmen"]:
             learn_interaction = _SmokeInteraction(client, channel, guild_id, 60001)
             await ballot_bot.learn.callback(
                 learn_interaction, ballot_bot.app_commands.Choice(name=rule_key, value=rule_key)

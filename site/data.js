@@ -862,6 +862,23 @@ const DOVE_DATA = {
     "name": "Méthode de Dodgson simplifiée",
     "blurb": "Approxime le nombre minimal d'échanges de rang nécessaires pour devenir gagnant de Condorcet."
    }
+  },
+  {
+   "key": "phragmen",
+   "choice": "Phragmén (plusieurs élus) / Phragmén (several winners)",
+   "ballot": "approval",
+   "needs": [
+    "k"
+   ],
+   "wikipedia": "https://en.wikipedia.org/wiki/Phragmen%27s_voting_rules",
+   "en": {
+    "name": "Phragmén (several winners)",
+    "blurb": "Fills several seats fairly. Each seat goes to the option whose supporters have had the least so far, so that each group gets about its share."
+   },
+   "fr": {
+    "name": "Phragmén (plusieurs élus)",
+    "blurb": "Attribue plusieurs sièges de façon équitable. Chaque siège va à l'option dont les partisans ont le moins obtenu jusque-là, pour que chaque groupe ait à peu près sa part."
+   }
   }
  ],
  "settings": [
@@ -941,6 +958,10 @@ const DOVE_DATA = {
   "k_too_big": {
    "en": "k must be smaller than the number of options ({count}).",
    "fr": "k doit être inférieur au nombre d'options ({count})."
+  },
+  "k_missing": {
+   "en": "This method needs k, the number of winners.",
+   "fr": "Cette méthode a besoin de k, le nombre d'élus."
   },
   "points_missing": {
    "en": "This method needs points, like 5,3,1.",

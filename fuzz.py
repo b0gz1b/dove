@@ -41,7 +41,13 @@ def problem_with(o, cands):
     """Say what is wrong with a result, or return None."""
     if o.error:
         return o.error[:90]
-    if not o.winners or len(set(o.winners)) != len(o.winners) or not set(o.winners) <= set(cands):
+    if o.seats:
+        named = o.seats.elected + o.seats.tied
+        if len(o.seats.elected) + len(o.seats.drawn) + o.seats.empty != o.seats.count:
+            return "the seats are not all accounted for"
+        if o.winners != o.seats.elected or len(set(named)) != len(named):
+            return "an option is elected twice, or is both elected and tied"
+    elif not o.winners or len(set(o.winners)) != len(o.winners) or not set(o.winners) <= set(cands):
         return "the winners are not options of the poll"
     if sorted(c for level in o.order for c in level) != sorted(cands):
         return "the ranking doesn't have every option once"

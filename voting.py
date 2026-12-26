@@ -9,6 +9,7 @@ import itertools
 import logging
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any, Callable
@@ -18,6 +19,7 @@ import whalrus as w
 from whalrus.utils.utils import cached_property  # Rule.delete_cache() only clears this kind
 from whalrus.utils.utils import NiceDict
 
+import phragmen
 import tie_search
 
 logging.getLogger().setLevel(logging.ERROR)  # whalrus warns about partial ballots
@@ -63,7 +65,8 @@ class RuleSpec:
     label: str
     ballot: str
     blurb: str
-    build: Callable[[list, set, dict], Any]  # (ballots, candidates, options) -> whalrus Rule
+    # (ballots, candidates, options) -> whalrus Rule. None: counted by phragmen.py
+    build: Callable[[list, set, dict], Any] | None
     group: str = ""
     needs: tuple[str, ...] = ()  # extra options this rule uses: "k", "points", "max_grade"
     strict_only: bool = False  # True if ties inside a ballot are not supported
@@ -317,6 +320,11 @@ _SPECS = [
     RuleSpec("dodgson", "Simplified Dodgson", "ranking",
              "Approximates 'fewest swaps to become a Condorcet winner'.",
              _simple(w.RuleSimplifiedDodgson), "Condorcet"),
+    # --- several winners
+    RuleSpec("phragmen", "Phragmén (several winners)", "approval",
+             "Fills several seats fairly. Each seat goes to the option whose supporters have had "
+             "the least so far, so that each group gets about its share.",
+             None, "Several winners", ("k",)),
 ]
 
 _RULE_LOCALIZATION = {
@@ -343,6 +351,7 @@ _RULE_LOCALIZATION = {
     "ranked_pairs": ("Méthode de Tideman (paires classées)", "On valide les majorités en duel les plus fortes tant qu'elles ne créent pas de cycle.", "https://en.wikipedia.org/wiki/Ranked_pairs"),
     "black": ("Méthode de Black", "Le gagnant de Condorcet l'emporte s'il existe ; sinon, le décompte de Borda est utilisé.", "https://en.wikipedia.org/wiki/Black%27s_method"),
     "dodgson": ("Méthode de Dodgson simplifiée", "Approxime le nombre minimal d'échanges de rang nécessaires pour devenir gagnant de Condorcet.", "https://en.wikipedia.org/wiki/Dodgson%27s_method"),
+    "phragmen": ("Phragmén (plusieurs élus)", "Attribue plusieurs sièges de façon équitable. Chaque siège va à l'option dont les partisans ont le moins obtenu jusque-là, pour que chaque groupe ait à peu près sa part.", "https://en.wikipedia.org/wiki/Phragmen%27s_voting_rules"),
 }
 RULES: dict[str, RuleSpec] = {
     s.key: replace(s, label_fr=_RULE_LOCALIZATION[s.key][0],
@@ -825,7 +834,7 @@ class RoundResult:
 @dataclass
 class Outcome:
     rule_key: str
-    winners: list[str]               # all co-winners (len > 1  => tie)
+    winners: list[str]               # all co-winners (len > 1  => tie, unless there are `seats`)
     order: list[list[str]]           # weak order, best first
     scores: dict[str, str] | None    # exact scores, such as "1/2", if the rule shows any
     tie_broken_to: str | None = None # co-winner that comes first in tie_break_order()
@@ -837,6 +846,9 @@ class Outcome:
     lower_places_drawn: bool = False
     score_unit: str = ""  # what `scores` counts, a key of _SCORE_TEXTS
     ranking_note: str = ""  # sentence to translate and show under the ranking
+    # Only for a method with several winners. `winners` are then the options elected for sure, and
+    # can be empty. `order` puts them first, then the options tied for a seat, then the others.
+    seats: phragmen.Seats | None = None
 
 
 # ----------------------------------------------------------------------------
@@ -1063,6 +1075,17 @@ def _other_orders(order: list[str]):
         yield [favoured, *reversed(rest)]
 
 
+def _evaluate_seats(rule_key: str, raw_ballots: list, candidates: list[str], options: dict,
+                    order: list[str]) -> Outcome:
+    seats = phragmen.fill_seats(raw_ballots, candidates, options.get("k", 1), order)
+    others = [c for c in candidates if c not in seats.elected and c not in seats.tied]
+    approvals = Counter(c for ballot in raw_ballots for c in set(ballot))
+    return Outcome(
+        rule_key, seats.elected, [level for level in (seats.elected, seats.tied, others) if level],
+        {c: str(approvals[c]) for c in candidates}, score_unit="approvals", seats=seats,
+    )
+
+
 def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
              options: dict | None = None, seed: str | None = None,
              rules_version: int = CURRENT_RULES) -> Outcome:
@@ -1072,6 +1095,8 @@ def evaluate(rule_key: str, kind: str, raw_ballots: list, candidates: list[str],
     if not raw_ballots:
         return Outcome(rule_key, [], [], None, error=NO_BALLOTS)
     order = tie_break_order(candidates, seed)
+    if spec.build is None:
+        return _evaluate_seats(rule_key, raw_ballots, candidates, options, order)
 
     def run(order: list[str], **extra) -> Outcome:
         wballots, names = _prepare(kind, raw_ballots, order, listed_only)
@@ -1114,6 +1139,11 @@ _ONE_BY_ONE = {"irv", "coombs", "baldwin"}
 LAST_PLACE_RULES = {"coombs", "kim_roush"}
 
 
+def shows_count(rule_key: str) -> bool:
+    """Tell whether `count_rounds` can show how a method counted."""
+    return rule_key in ROUND_RULES or rule_key == "phragmen"
+
+
 @dataclass
 class CountRound:
     """One round of a count. Options that are eliminated together can still be ranked apart."""
@@ -1145,9 +1175,16 @@ def count_rounds(rule_key: str, raw_ballots: list, candidates: list[str],
                  options: dict | None = None, seed: str | None = None,
                  rules_version: int = CURRENT_RULES) -> list[CountRound]:
     """Return the rounds of the count that `evaluate` makes of the same ranked ballots, for a
-    method in ROUND_RULES."""
+    method with `shows_count`. For Phragmén, a round fills one seat: `scores` are then what each
+    supporter would carry, the lowest being elected."""
     if not raw_ballots:
         return []
+    if rule_key == "phragmen":
+        return [
+            CountRound(seat.totals, winners=[seat.elected], drawn=seat.drawn)
+            for seat in phragmen.fill_by_draw(raw_ballots, candidates, (options or {}).get("k", 1),
+                                              tie_break_order(candidates, seed))
+        ]
     wballots, names = _prepare("ranking", raw_ballots, tie_break_order(candidates, seed))
     options = (options or {}) | {"rules": rules_version}
     eliminations = RULES[rule_key].build(wballots, set(names), options).eliminations_
@@ -1225,7 +1262,9 @@ def without_options(kind: str, data: Any, removed: set[str]) -> Any:
 def can_pair(rule_key: str, candidates: list[str]) -> bool:
     """Tell whether looking for two options makes sense. Plurality and veto ballots say too
     little, and with two options there is only one pair. In a full ranking of three options,
-    every pair has one of the first two."""
+    every pair has one of the first two. A method with several winners already answers."""
+    if rule_key == "phragmen":
+        return False
     kind = RULES[rule_key].ballot
     return kind not in ("single", "veto") and len(candidates) > (3 if kind == "ranking" else 2)
 
