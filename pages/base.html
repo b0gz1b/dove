@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{% block title %}DOVE{% endblock %}</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><a href="/?lang={{ language }}">DOVE</a></header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer>
+{% for code, name in languages.items() %}
+{% if code == language %}
+<strong>{{ name }}</strong>
+{% else %}
+<a href="/?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}">{{ name }}</a>
+{% endif %}
+{% endfor %}
+</footer>
+</body>
+</html>

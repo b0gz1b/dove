@@ -11,14 +11,16 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && mkdir -p /data \
     && chown 10001:10001 /data
 
-COPY --chown=10001:10001 backup.py bot.py dates.py i18n.py phragmen.py services.py store.py tie_search.py voting.py ./
+COPY --chown=10001:10001 backup.py bot.py dates.py i18n.py phragmen.py services.py store.py tie_search.py voting.py web.py ./
+COPY --chown=10001:10001 pages/ ./pages/
 USER 10001:10001
 
-# Fail the build if a module is missing, before the image can be published.
-RUN BALLOTBOT_DB=/tmp/check/elections.json python -c "import backup, bot" && rm -r /tmp/check
+# Fail the build if a module or a page is missing, before the image can be published.
+RUN BALLOTBOT_DB=/tmp/check/elections.json python -c "import backup, bot, web; web.make_app()" && rm -r /tmp/check
 
 ENV BALLOTBOT_DB=/data/elections.json \
-    BALLOTBOT_READY_FILE=/tmp/dove-ready
+    BALLOTBOT_READY_FILE=/tmp/dove-ready \
+    WEB_HOST=0.0.0.0
 
 # The bot writes this file once it is connected and its commands are registered.
 HEALTHCHECK --interval=30s --start-period=2m --start-interval=2s CMD test -f "$BALLOTBOT_READY_FILE"

@@ -6,6 +6,15 @@ import voting as v
 
 
 _FR = {
+    "Polls for your Discord server": "Des sondages pour votre serveur Discord",
+    "DOVE is a Discord bot for polls with many voting methods.": "DOVE est un bot Discord de sondages, avec de nombreuses méthodes de vote.",
+    "This website is new: you can't sign in yet. For now, use DOVE in Discord.": "Ce site est nouveau : on ne peut pas encore s'y connecter. Pour l'instant, utilisez DOVE dans Discord.",
+    "Error": "Erreur",
+    "This page doesn't exist": "Cette page n'existe pas",
+    "It may have been removed, or you may not have access to it.": "Elle a peut-être été supprimée, ou vous n'y avez peut-être pas accès.",
+    "Something went wrong": "Un problème est survenu",
+    "Please try again later.": "Réessayez plus tard.",
+    "Go to the home page": "Aller à la page d'accueil",
     "No options yet.": "Aucune option pour l'instant.",
     "List the options, or turn on `open_submissions` to let members suggest them.": "Indiquez les options, ou activez `open_submissions` pour laisser les membres en proposer.",
     "Write the start time like `2026-12-25T18:00+00:00`.": "Écrivez l'heure de début sous la forme `2026-12-25T18:00+00:00`.",
