@@ -47,6 +47,7 @@
       title_missing: "Write a title.",
       title_long: "The title can't be longer than {maximum} characters.",
       title_setting: "Remove “{name}:” from the title: Discord would read it as a setting.",
+      written_by: "Written by an AI agent, Claude Code, at the request of DOVE's owner.",
       number: "{name}: write a whole number from {minimum} to {maximum}.",
     },
     fr: {
@@ -92,6 +93,7 @@
       title_missing: "Écrivez un titre.",
       title_long: "Le titre ne peut pas dépasser {maximum} caractères.",
       title_setting: "Retirez « {name}: » du titre : Discord le lirait comme un réglage.",
+      written_by: "Écrit par un agent d'IA, Claude Code, à la demande du propriétaire de DOVE.",
       number: "{name} : écrivez un nombre entier de {minimum} à {maximum}.",
     },
   };

@@ -8,10 +8,7 @@ Written by Claude Code, an AI agent, at the owner's request. Updated on 26 Decem
 
 ### Version 1.0
 
-All the issues required for 1.0 are closed, and 0.3.0 contains them. The owner chose not to set a waiting period between 0.3.0 and 1.0. What remains, with one pull request for each step that changes the repository:
-
-1. **Discord screens:** the owner tries the new ones by hand. Fix what they find.
-2. **Web guide (#231, phase 1):** say on the page that an AI agent wrote it, then publish it. See section 3 for what the owner does first.
+All the issues required for 1.0 are closed, and 0.3.0 contains them. The owner chose not to set a waiting period between 0.3.0 and 1.0. The web guide (#231, phase 1) is online. One step remains: the owner tries the new Discord screens by hand, and what they find is fixed, in one pull request.
 
 Then release 1.0, once the owner agrees.
 
@@ -44,6 +41,7 @@ The owner chose these on 24, 25 and 26 December 2026. Follow them instead of the
 - **Proxy label (#207):** "by proxy" on every poll published with names, older ones included. Never name the holder, and never show it without names.
 - **Tie-break seed (#217):** draw it when voting opens and show its SHA-256 on the poll. No outside source of randomness.
 - **#106:** turnout has its own issue (#218). A minimum time on the server is not planned.
+- **Suggested methods (#184):** the owner reviewed the methods, reasons and drawbacks in `_ADVICE` and `_SUGGESTIONS` at the end of `voting.py`, and kept them. The web guide in `site/` uses them too.
 - **Several winners (#219):** Phragmén's sequential method on approval ballots. A tie that changes who is elected is announced, with what the draw gives; approvals and earlier rounds never settle it. Ties that change nothing aren't mentioned.
 - **Two activities (#215):** if fewer than 5 people cast ballots that choose something, only people who can publish the ballots can use it. The button is only under `/election results`, not under the results posted at closing, and not for rankings of 3 options.
 - **Web dashboard (#231):** it runs in the bot's process and is off by default. `PRIVACY.md` is updated and published before it is enabled.
@@ -62,11 +60,10 @@ On 26 December 2026, the owner also reviewed these choices, made while writing t
 - **#175:** `/privacy export` names the proxy holder the person chose, but not the people who gave them a proxy.
 - **#187:** only for people who can already publish the ballots.
 - **Command names** keep "election" and "candidates".
-- **Suggested methods (#184):** the methods, reasons and drawbacks in `_ADVICE` and `_SUGGESTIONS`, at the end of `voting.py`, stay as they are. The web guide in `site/` uses them too.
 
 ## 3. Decisions only the owner can make
 
-- **Web guide:** when to put it online. Publishing it needs GitHub Pages to be enabled, with GitHub Actions as its source, then the `Publish the guide` workflow to be run by hand.
+- **Web guide:** it is online at https://b0gz1b.github.io/dove/. Changes in `site/` only appear there once the `Publish the guide` workflow is run by hand, which needs the owner's yes.
 - `PRIVACY.md` and `TERMS.md` are templates with blanks on purpose: the completed versions are the ones the owner published in the Discord developer portal. When `PRIVACY.md` changes, remind the owner to update the published version.
 
 ## 4. Voting rules (#116, #117)
