@@ -26,15 +26,16 @@ import weakref
 from fractions import Fraction
 from pathlib import Path
 
-import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+import access
 import dates
 import i18n
 import services
 import voting as v
+from access import DISCORD_ERRORS
 from counting import (
     ballot_keys,
     ballots_to_count,
@@ -84,9 +85,6 @@ _publish_retry_at: dict[int, float] = {}
 PUBLISH_RETRY_PERIOD = 24 * 3600
 # Seconds to wait for the number of members with a role before posting the results without it.
 ROLE_COUNT_TIMEOUT = 3
-
-# What a Discord request can raise, including when the network is down.
-DISCORD_ERRORS = (discord.DiscordException, aiohttp.ClientError, OSError, TimeoutError)
 
 
 # The language of the member being answered, or None for the server's. Each click, form or command
@@ -2298,9 +2296,7 @@ async def _send_dm(
 
 
 def _is_eligible(interaction: discord.Interaction, e: Election) -> bool:
-    return e.eligible_role_id is None or any(
-        role.id == e.eligible_role_id for role in interaction.user.roles
-    )
+    return access.is_eligible(interaction.user, e)
 
 
 def _not_eligible_text(e: Election) -> str:
@@ -4119,8 +4115,7 @@ def poll_view(e: Election) -> discord.ui.View | None:
 
 
 def can_manage(interaction: discord.Interaction, e: Election) -> bool:
-    perms = interaction.permissions if hasattr(interaction, "permissions") else None
-    return interaction.user.id == e.creator_id or bool(perms and perms.manage_guild)
+    return access.can_manage(interaction.user, e, getattr(interaction, "permissions", None))
 
 
 def _not_manager_text(e: Election) -> str:
@@ -5583,55 +5578,22 @@ async def _send_lines(interaction: discord.Interaction, lines: list[str]):
         send = interaction.followup.send
 
 
-def _can_see_channel(interaction: discord.Interaction, channel) -> bool | None:
-    """Tell whether the caller can see a poll's channel. None: only Discord can tell."""
-    if channel is None:
-        return None
-    try:
-        permissions = channel.permissions_for(interaction.user)
-    except discord.ClientException:  # a thread whose parent channel isn't cached
-        return None
-    if not permissions.view_channel:
-        return False
-    # Reading the chat of a voice channel also takes the right to join it.
-    if isinstance(channel, discord.VoiceChannel | discord.StageChannel) and not permissions.connect:
-        return False
-    if isinstance(channel, discord.Thread) and channel.is_private():
-        if permissions.manage_threads:
-            return True
-        # Not channel.members: without the members intent, it can keep people who left.
-        return None
-    return True
-
-
 def _known_to_see(interaction: discord.Interaction, e: Election) -> bool | None:
     """Tell whether the caller can see a poll, without asking Discord. None: unknown."""
     if interaction.channel_id == e.channel_id:
         return True
-    return _can_see_channel(interaction, interaction.guild.get_channel_or_thread(e.channel_id))
+    return access.can_see_channel(
+        interaction.guild.get_channel_or_thread(e.channel_id), interaction.user
+    )
 
 
 async def _can_see(interaction: discord.Interaction, e: Election) -> bool:
     known = _known_to_see(interaction, e)
-    if known is not None:
-        return known
-    try:
-        channel = interaction.guild.get_channel_or_thread(
-            e.channel_id
-        ) or await interaction.guild.fetch_channel(e.channel_id)
-        known = _can_see_channel(interaction, channel)
-        if known is None:
-            await channel.fetch_member(interaction.user.id)  # NotFound if not in the thread
-            known = True
-        return known
-    except (discord.NotFound, discord.Forbidden) as exc:
-        # The channel was deleted or is closed to the bot: its poll can still be managed.
-        # Any other NotFound means that the caller isn't in the thread.
-        channel_is_gone = isinstance(exc, discord.Forbidden) or exc.code == 10003
-        return channel_is_gone and can_manage(interaction, e)
-    except DISCORD_ERRORS as exc:
-        log.warning("Couldn't check who can see election %s: %s", e.id, exc)
-        return False
+    if known is None:
+        known = await access.can_see(
+            interaction.guild, interaction.user, e, getattr(interaction, "permissions", None)
+        )
+    return bool(known)  # not shown if Discord couldn't say
 
 
 async def _get(interaction: discord.Interaction, election_id: int) -> Election | None:
