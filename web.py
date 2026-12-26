@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import hmac
 import logging
+import math
 import os
 import re
 import secrets
@@ -31,6 +32,7 @@ import dashboard
 import dates
 import i18n
 import poll_page
+import services
 import sign_in
 import voting as v
 from store import FINISHED
@@ -48,6 +50,8 @@ LANGUAGES = {"en": "English", "fr": "Français"}
 STOP_TIMEOUT = 2
 # Seconds to accept DOVE on Discord's page.
 SIGN_IN_TIMEOUT = 600
+BALLOTS_ON_A_PAGE = 100
+FILES = {"csv": "text/csv", "json": "application/json"}
 
 HEADERS = {
     "Content-Security-Policy": (
@@ -376,7 +380,7 @@ async def poll(request: web.Request) -> web.Response:
         state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
         ballots=counting.count_effective_ballots(e) if e.is_open else 0,
         address=str(_address(e)), own=await poll_page.own_ballots(store, e, str(visit.member.id))
-        if result else None, can_compare=poll_page.can_compare(e), left_out=v.left_out,
+        if result else None, manages=_manages(visit, e), can_compare=poll_page.can_compare(e), left_out=v.left_out,
         is_blank=v.is_blank, result=result, score=score, grade_words=v.GRADE_WORDS[language],
         old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
         # A poll that collects options keeps the settings as typed until voting opens.
@@ -402,6 +406,80 @@ async def methods(request: web.Request) -> web.Response:
         e=e, method=v.RULES[e.rule_key], comparison=comparison, problem=problem,
         translated=lambda text: i18n.translate(language_of(request), text),
         older_than_now=e.rules_version != v.CURRENT_RULES,
+    )
+
+
+def _manages(visit: dashboard.Visit, e: Election) -> bool:
+    return access.can_manage(visit.member, e, visit.member.guild_permissions)
+
+
+async def _find_published(
+    request: web.Request, *, identified: bool = False
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find a closed poll whose ballots this person may have, or return the page to show instead."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    manages = _manages(visit, e)
+    if not manages:
+        return _error(request, HTTPStatus.FORBIDDEN, "organisers")
+    if e.status != "closed" or not dashboard.is_published(e):  # the page of the poll says why
+        return _redirect(str(_address(e)))
+    try:
+        services.check_can_publish(e, identified, is_manager=manages)
+    except v.BallotError:  # nothing leads to the voters of a poll that doesn't allow it
+        raise web.HTTPNotFound from None
+    return visit, e
+
+
+async def ballots(request: web.Request) -> web.Response:
+    """Show the ballots of a closed poll to the people who run it. Never whose they are."""
+    found = await _find_published(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    try:
+        published = await poll_page.published_ballots(request.app[_FACTS].store(), e)
+    except poll_page.NotSaved:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
+    last = max(1, math.ceil(len(published) / BALLOTS_ON_A_PAGE))
+    page = min(max(1, _number(request.query.get("page", "")) or 1), last)
+    start = (page - 1) * BALLOTS_ON_A_PAGE
+    here = _address(e) / "ballots"
+    return render(
+        request, "ballots.html", here=here.with_query(page=page) if page > 1 else here,
+        server=visit.guild, only_server=len(session_of(request).account.server_ids) == 1,
+        address=str(_address(e)), e=e, count=len(published), first=start + 1,
+        ballots=published[start:start + BALLOTS_ON_A_PAGE], part=page, last=last,
+        left_out=v.left_out, is_blank=v.is_blank, grade_words=v.GRADE_WORDS[language_of(request)],
+    )
+
+
+async def poll_file(request: web.Request) -> web.Response:
+    """Give a file of `/election export`. With voter IDs only on request, if the poll allows it."""
+    kind = request.match_info["kind"]
+    if kind not in FILES:
+        raise web.HTTPNotFound
+    identified = "voters" in request.query
+    found = await _find_published(request, identified=identified)
+    if isinstance(found, web.Response):
+        return found
+    _, e = found
+    store = request.app[_FACTS].store()
+    result, _ = await _count(e, poll_page.result_of, store)
+    if result is None:  # the page of the poll says why
+        return _redirect(str(_address(e)))
+    try:
+        files = await poll_page.files_of(
+            store, e, result.outcome, identified=identified, language=language_of(request)
+        )
+    except poll_page.NotSaved:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
+    name = f"dove-poll-{e.id}.{kind}"
+    return web.Response(
+        body=files[name], content_type=FILES[kind], charset="utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 
@@ -551,6 +629,8 @@ def make_app(
     app.router.add_get("/servers/{server}", server_polls)
     app.router.add_get("/servers/{server}/polls/{poll}", poll)
     app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
+    app.router.add_get("/servers/{server}/polls/{poll}/ballots", ballots)
+    app.router.add_get("/servers/{server}/polls/{poll}/files/{kind}", poll_file)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)

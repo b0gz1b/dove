@@ -299,6 +299,50 @@ async def own_ballots(store: Store, e: Election, user_id: str) -> OwnBallots:
     )
 
 
+# ---- for the people who run the poll ----------------------------------------
+class NotSaved(Exception):
+    """The order of the ballots was just drawn and couldn't be saved. It isn't certain yet."""
+
+
+async def _save_order(store: Store, e: Election) -> None:
+    """Keep the published order, which older polls draw when it is first needed.
+
+    Always call it before showing that order: another visit may have drawn it without saving it.
+    """
+    try:
+        await store.save(e)
+    except Exception as error:
+        log.error("Couldn't save the ballot order of election %d for the website: %s",
+                  e.id, type(error).__name__)
+        raise NotSaved from None
+
+
+async def published_ballots(store: Store, e: Election) -> list[object]:
+    """Return the ballots of a closed poll in their published order, without their voters.
+
+    Raises NotSaved. Ask `services.check_can_publish` first.
+    """
+    await store.load_ballots(e)
+    ballots = counting.effective_ballots(e)
+    by_key = dict(zip(counting.ballot_keys(ballots), ballots))
+    found = [
+        v.in_poll_order(e.ballot_kind, by_key[key][1], e.candidates)
+        for key in counting.ensure_ballot_order(e)
+    ]
+    await _save_order(store, e)
+    return found
+
+
+async def files_of(
+    store: Store, e: Election, outcome: v.Outcome, *, identified: bool, language: str
+) -> dict[str, bytes]:
+    """Return the files of `/election export` by name, in the same way as `published_ballots`."""
+    await store.load_ballots(e)
+    files = counting.export_files(e, outcome, identified=identified, language=language)
+    await _save_order(store, e)
+    return files
+
+
 # ---- counts in the background -----------------------------------------------
 
 

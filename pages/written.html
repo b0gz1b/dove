@@ -1,0 +1,21 @@
+{# What a ballot says, without saying whose it is #}
+{% macro ballot(e, data) %}
+{% if is_blank(data) %}
+{{ t("Blank ballot") }}
+{% elif e.ballot_kind == "single" %}
+<strong>{{ data }}</strong>
+{% elif e.ballot_kind == "veto" %}
+{{ t("Against {option}", option=data) }}
+{% elif e.ballot_kind == "approval" %}
+{% for option in data %}<strong>{{ option }}</strong>{% if not loop.last %}, {% endif %}{% else %}{{ t("No option chosen") }}{% endfor %}
+
+{% elif e.ballot_kind == "grades" %}
+{% for option, grade in data.items() %}{{ option }}{{ t(": ") }}<strong>{{ grade_words[grade] if e.options.get("grade_words") else grade }}</strong>{% if not loop.last %} · {% endif %}{% endfor %}
+
+{% else %}
+{% for level in data %}{% for option in level %}<strong>{{ option }}</strong>{% if not loop.last %} = {% endif %}{% endfor %}{% if not loop.last %} &gt; {% endif %}{% endfor %}
+
+{% set missing = left_out(data, e.candidates) %}
+{% if missing %}<br>{{ t("Left out: {options}", options=missing | join(", ")) }}{% endif %}
+{% endif %}
+{% endmacro %}
