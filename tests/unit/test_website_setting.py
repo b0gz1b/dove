@@ -151,13 +151,12 @@ def test_people_outside_a_server_do_not_learn_that_it_is_off(tmp_path):
 ])
 def test_every_page_links_to_the_privacy_policy_of_the_bot(tmp_path, address, shown):
     async def scenario(site):
-        site.app[web._FACTS] = facts
+        object.__setattr__(site.app[web._FACTS], "privacy_policy", lambda: address)
         for path, status in (("/", 200), ("/servers/9", 200)):
             page = await site.page(path, status)
             assert ("Privacy policy" in page) == shown
             assert not address or (f'href="{address}"' in page) == shown
 
-    facts = web.BotFacts(privacy_policy=lambda: address)
     _run(tmp_path, scenario, _guild(), signed_in=False)
 
 
