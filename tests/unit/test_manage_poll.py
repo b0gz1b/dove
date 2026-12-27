@@ -596,3 +596,24 @@ def test_the_bot_reviews_a_suggestion(store, monkeypatch, accept, saved):
     first = e.option_submissions[0]
     assert (first.review_status, first.reviewed_by) == (status, str(MEMBER) if saved else None)
     assert updated.await_count == saved
+
+
+def test_a_poll_does_not_open_during_a_review_that_fails(store, monkeypatch):
+    monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
+    channel, e = _setup(**_suggested("Ulysses"))
+
+    async def fails(*_):
+        await asyncio.sleep(0.05)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "save", fails)
+
+    async def scenario():
+        return await asyncio.gather(
+            bot.review_suggestion(e, 1, str(MEMBER), accept=True),
+            bot.open_election(_client(channel), e), return_exceptions=True)
+
+    refused, opened = asyncio.run(scenario())
+    assert "nothing changed" in str(refused)
+    assert "Approve or reject every suggestion" in str(opened)  # it waits for a review again
+    assert e.status == "submitting" and e.candidates == ["Dune", "Emma"]

@@ -4058,7 +4058,11 @@ async def review_suggestion(
 
     Raises `BallotError` if this can't be done: nothing changed.
     """
-    async with _option_approval_locks.setdefault(e.id, asyncio.Lock()):
+    # Not while the poll is opened: undoing an approval would change the options of a vote.
+    async with (
+        _close_locks.setdefault(e.id, asyncio.Lock()),
+        _option_approval_locks.setdefault(e.id, asyncio.Lock()),
+    ):
         if not may_review():
             raise v.BallotError(
                 "Only the poll creator or someone with **Manage Server** can do that."
