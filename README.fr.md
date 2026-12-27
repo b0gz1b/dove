@@ -106,7 +106,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 
 ### Bot déjà hébergé
 
-Le [bot hébergé](https://discord.com/oauth2/authorize?client_id=1582733083214483588) est ouvert à tout le monde et géré par [@b0gz1b](https://github.com/b0gz1b), qui maintient le projet. Consultez sa [politique de confidentialité](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) et ses [conditions d'utilisation](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). Il utilise toujours la dernière version du code de `main`.
+Le [bot hébergé](https://discord.com/oauth2/authorize?client_id=1582733083214483588) est ouvert à tout le monde et géré par [@b0gz1b](https://github.com/b0gz1b), qui maintient le projet. Consultez sa [politique de confidentialité](https://gist.github.com/b0gz1b/5b21652370eaa32cce50a67a6d4ca835) et ses [conditions d'utilisation](https://gist.github.com/b0gz1b/d6002b162d1781a02014170b0cad4f7e). Il utilise toujours la dernière version du code de `main`.
 
 Pour héberger le vôtre, suivez les étapes ci-dessous.
 

@@ -106,7 +106,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 
 ### Hosted bot
 
-The [hosted bot](https://discord.com/oauth2/authorize?client_id=1582733083214483588) is open to everyone and is run by the maintainer, [@b0gz1b](https://github.com/b0gz1b). See its [privacy policy](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) and [terms of service](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). It always runs the latest code from `main`.
+The [hosted bot](https://discord.com/oauth2/authorize?client_id=1582733083214483588) is open to everyone and is run by the maintainer, [@b0gz1b](https://github.com/b0gz1b). See its [privacy policy](https://gist.github.com/b0gz1b/5b21652370eaa32cce50a67a6d4ca835) and [terms of service](https://gist.github.com/b0gz1b/d6002b162d1781a02014170b0cad4f7e). It always runs the latest code from `main`.
 
 To run your own instead, follow the steps below.
 
