@@ -39,6 +39,8 @@ def _server(number=1, *, manager=False, mentionable=True, **permissions):
     guild = _guild(number, "Book Club", channel, manager=manager)
     guild.by_category.return_value = [(None, [channel, guild.cached[100]])]
     guild.threads = []
+    guild.member.pending, guild.member.is_timed_out = False, lambda: False
+    guild.member.flags = discord.MemberFlags()
     guild.roles = []
     for role_id, name in ((number, "@everyone"), (ROLE, "Readers"), (51, "DOVE")):
         role = MagicMock(id=role_id, mentionable=mentionable)
@@ -46,6 +48,7 @@ def _server(number=1, *, manager=False, mentionable=True, **permissions):
         role.is_default.return_value = role_id == number
         role.is_bot_managed.return_value = role_id == 51
         guild.roles.append(role)
+    guild.get_role.side_effect = lambda number: next((r for r in guild.roles if r.id == number), None)
     return guild
 
 
@@ -56,8 +59,8 @@ def _in(minutes, zone="Europe/Paris"):
 
 
 class Site:
-    def __init__(self, client, app, session):
-        self.client, self.app, self.session = client, app, session
+    def __init__(self, client, app, session, store):
+        self.client, self.app, self.session, self.store = client, app, session, store
         self.created = []  # what the bot was asked to post
         self.restricted = False
         self.post = None  # replaces the bot's answer
@@ -116,12 +119,13 @@ def _run(tmp_path, scenario, *guilds, member_of=None, language="en"):
         app = web.make_app(SITE, web.BotFacts(
             lambda: 99, lambda: set(known), known.get, lambda: store,
             restricted=lambda guild: site.limits(guild), create_poll=lambda *a, **k: site.create(*a, **k),
+            manage_poll=lambda *a, **k: site.manage(*a, **k),
         ))
         async with TestClient(TestServer(app), cookie_jar=CookieJar(unsafe=True)) as client:
             account = sign_in.Account(ME, "Milo", "en", frozenset(member_of or known))
             key = app[web._SESSIONS].open(account, language)
             client.session.cookie_jar.update_cookies({"session": key})
-            site = Site(client, app, app[web._SESSIONS].get(key))
+            site = Site(client, app, app[web._SESSIONS].get(key), store)
             await scenario(site)
 
     asyncio.run(run())
@@ -517,6 +521,17 @@ def test_someone_who_can_write_nowhere(tmp_path):
         assert "Create a poll" not in await site.get("/servers/1")
 
     _run(tmp_path, scenario, _server(send_messages=False))
+
+
+def test_someone_who_has_not_accepted_the_rules(tmp_path):
+    guild = _server()
+    guild.member.pending = True
+
+    async def scenario(site):
+        assert "You can't create polls here" in await site.get(NEW, 403)
+        assert "Create a poll" not in await site.get("/servers/1")
+
+    _run(tmp_path, scenario, guild)
 
 
 def test_a_channel_lost_before_posting(tmp_path):

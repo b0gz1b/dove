@@ -105,6 +105,8 @@ class BotFacts:
     restricted: Callable[[discord.Guild], Awaitable[bool]] | None = None
     # Creates a poll and posts it, from the server, the person, the channel and the settings.
     create_poll: Callable[..., Awaitable[Election]] | None = None
+    # Changes a poll, from the server, the person, the poll and the action.
+    manage_poll: Callable[..., Awaitable[None]] | None = None
     # Its address, if one is given in Discord's developer portal
     privacy_policy: Callable[[], str | None] = lambda: None
 
@@ -609,6 +611,102 @@ def form(handler):
     return checked
 
 
+# ---- managing a poll --------------------------------------------------------
+async def _find_managed(
+    request: web.Request,
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find an unfinished poll that this person manages, or return the page to show instead."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    if not _manages(visit, e):
+        return _error(request, HTTPStatus.FORBIDDEN, "organisers")
+    if not e.is_open and not services.is_not_started(e):  # the page of the poll says how it ended
+        return _redirect(str(_address(e)))
+    return visit, e
+
+
+async def _find_action(request: web.Request) -> tuple[dashboard.Visit, Election, str] | web.Response:
+    """Find the poll and what to do with it, if it can still be done."""
+    action = request.match_info["action"]
+    if action not in ("start", "close", "cancel"):
+        raise web.HTTPNotFound
+    found = await _find_managed(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    if e.is_open if action == "start" else action == "close" and not e.is_open:
+        return _redirect(str(_address(e)))
+    return visit, e, action
+
+
+def _show_action(
+    request: web.Request, visit: dashboard.Visit, e: Election, action: str,
+    problem: v.BallotError | None = None,
+) -> web.Response:
+    """Say what an action will do, and ask to confirm it."""
+    refusal = None
+    if action == "start":
+        try:
+            services.check_can_start(e)
+            services.check_before_dates(e, time.time())
+        except v.BallotError as error:
+            refusal = error
+    language = language_of(request)
+    shown = refusal or problem
+    role = visit.guild.get_role(e.eligible_role_id) if e.eligible_role_id else None
+    minutes = e.options.get("duration_minutes")
+    return render(
+        request, "confirm.html", here=_address(e) / action,
+        status=HTTPStatus.UNPROCESSABLE_ENTITY if problem else 200,
+        server=visit.guild, only_server=_only_server(request), address=str(_address(e)), e=e,
+        action=action, ballots=counting.count_effective_ballots(e) if e.is_open else 0,
+        channel=visit.guild.get_channel_or_thread(e.channel_id), role=role.name if role else "",
+        problem=_refusal(shown, language) if shown else "", possible=refusal is None,
+        closes_at=time.time() + minutes * 60 if minutes else None,
+    )
+
+
+async def confirm_action(request: web.Request) -> web.Response:
+    """Ask to confirm the start, the closure or the cancellation of a poll."""
+    found = await _find_action(request)
+    return found if isinstance(found, web.Response) else _show_action(request, *found)
+
+
+async def _manage(request: web.Request, e: Election, action: str) -> v.BallotError | None:
+    """Ask the bot to change a poll, and wait a little. Return why it refused."""
+    # The bot goes on after that, or if the visitor leaves.
+    task = asyncio.create_task(request.app[_FACTS].manage_poll(
+        e.guild_id, session_of(request).account.user_id, e.id, action
+    ))
+    task.add_done_callback(lambda task: task.cancelled() or task.exception())
+    await asyncio.wait({task}, timeout=new_poll.POST_TIMEOUT)
+    if not task.done():
+        return None
+    try:
+        task.result()
+    except v.BallotError as error:
+        return error
+    return None
+
+
+@form
+async def do_action(request: web.Request) -> web.Response:
+    """Start, close or cancel a poll."""
+    found = await _find_action(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e, action = found
+    problem = await _manage(request, e, action)
+    if problem:
+        # Someone else may have done it in the meantime, or a second click.
+        found = await _find_action(request)
+        return found if isinstance(found, web.Response) else _show_action(
+            request, visit, e, action, problem)
+    return _redirect(str(_address(e)))
+
+
 # ---- creating a poll --------------------------------------------------------
 async def _new_poll_place(request: web.Request) -> new_poll.Place | web.Response:
     """Return where someone can create polls, or the page to show instead."""
@@ -877,6 +975,8 @@ def make_app(
     app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
     app.router.add_get("/servers/{server}/polls/{poll}/ballots", ballots)
     app.router.add_get("/servers/{server}/polls/{poll}/files/{kind}", poll_file)
+    app.router.add_get("/servers/{server}/polls/{poll}/{action}", confirm_action)
+    app.router.add_post("/servers/{server}/polls/{poll}/{action}", do_action)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)

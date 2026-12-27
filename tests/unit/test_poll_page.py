@@ -714,7 +714,8 @@ def test_organisers_get_nothing_from_a_hidden_poll(tmp_path):
 def test_organisers_wait_for_the_result(tmp_path, fields):
     async def scenario(site):
         e = await _poll(site.store, "Next book", **_voted(public_ballots=True) | fields)
-        assert "For organisers" not in await site.page(PAGE)
+        shown = await site.page(PAGE)
+        assert "/ballots" not in shown and "/files" not in shown
         for path in ("/ballots", *FILES, "/files/json?voters"):
             response, _ = await _get(site, path, 303)
             assert response.headers["Location"] == PAGE

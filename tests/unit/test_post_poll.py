@@ -1,6 +1,7 @@
 """Creating a poll without a command, as the website will (#231)."""
 
 import asyncio
+import collections
 import datetime
 import time
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ def store(tmp_path, monkeypatch):
     store = Store(str(tmp_path / "elections.db"))
     monkeypatch.setattr(bot, "store", store)
     monkeypatch.setattr(bot, "_close_locks", {})
+    monkeypatch.setattr(bot, "_visitor_requests", collections.Counter())
     monkeypatch.setattr(bot.asyncio, "sleep", AsyncMock())
     return store
 
@@ -43,12 +45,12 @@ def _role(number, permissions=P.none(), **fields):
             "mentionable": False, "flags": 0, **fields}
 
 
-def _person(guild, number, *roles, timeout=False):
+def _person(guild, number, *roles, timeout=False, **fields):
     until = discord.utils.utcnow() + datetime.timedelta(hours=1)
     return discord.Member(guild=guild, state=guild._state, data={
         "user": {"id": number, "username": "someone", "discriminator": "0", "avatar": None},
         "roles": list(roles), "joined_at": None, "flags": 0,
-        "communication_disabled_until": until.isoformat() if timeout else None,
+        "communication_disabled_until": until.isoformat() if timeout else None, **fields,
     })
 
 
@@ -304,7 +306,7 @@ def test_the_website_asks_for_current_roles(store):
     guild = channel.guild
     guild._add_member(_person(guild, MEMBER))
     guild.fetch_member = AsyncMock(return_value=_person(guild, MEMBER, timeout=True))
-    with pytest.raises(v.BallotError, match="can't create polls"):
+    with pytest.raises(v.BallotError, match="doesn't let you act"):
         asyncio.run(_from_website(_client(channel)))
 
     guild.fetch_member = AsyncMock(return_value=_person(guild, MEMBER))
@@ -314,7 +316,7 @@ def test_the_website_asks_for_current_roles(store):
 
 
 @pytest.mark.parametrize(("failure", "reason"), [
-    (_error(discord.NotFound, 404), "can't create polls"),
+    (_error(discord.NotFound, 404), "no longer in this server"),
     (OSError(), "couldn't check your permissions"),
 ])
 def test_the_website_refuses_someone_unknown(store, failure, reason):
@@ -326,16 +328,46 @@ def test_the_website_refuses_someone_unknown(store, failure, reason):
     assert store.elections == {}
 
 
-def test_nobody_floods_a_server_from_the_website(store):
+@pytest.mark.parametrize("failing", [False, True])
+def test_nobody_floods_a_server_from_the_website(store, monkeypatch, failing):
+    monkeypatch.setattr(bot, "VISITOR_PERIOD", 0.2)
     channel = _channel(_server())
     channel.guild.fetch_member = AsyncMock(return_value=_person(channel.guild, MEMBER))
-    for _ in range(bot.MAX_RECENT_POLLS):
-        asyncio.run(_from_website(_client(channel)))
-    with pytest.raises(v.BallotError, match="just created several polls"):
-        asyncio.run(_from_website(_client(channel)))
+    if failing:
+        channel.send.side_effect = REFUSED
 
-    next(iter(store.elections.values())).created_at -= 601
-    asyncio.run(_from_website(_client(channel)))
+    async def ask(times):
+        """Send forms all at once. Return how many reached Discord."""
+        channel.guild.fetch_member.reset_mock()
+        answers = await asyncio.gather(
+            *(_from_website(_client(channel)) for _ in range(times)), return_exceptions=True)
+        refused = [str(answer) for answer in answers if isinstance(answer, v.BallotError)]
+        assert all("many changes in a short time" in reason for reason in refused)
+        assert channel.guild.fetch_member.await_count == times - len(refused)
+        return times - len(refused)
+
+    async def scenario():
+        assert await ask(25) == bot.MAX_CREATIONS
+        await store.delete(*store.elections.values())
+        assert await ask(1) == 0  # deleting polls doesn't make room
+        await REAL_SLEEP(0.3)
+        assert await ask(1) == 1
+        assert sum(bot._visitor_requests.values()) == 1
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("fields", [
+    {"pending": True}, {"flags": discord.MemberFlags(automod_quarantined_username=True).value},
+])
+def test_someone_whom_discord_keeps_from_acting(store, fields):
+    guild = _server()
+    channel, member = _channel(guild), _person(guild, MEMBER, **fields)
+    assert _allowed(member, channel) is False
+    assert access.channels_for_polls(guild, member) == []
+    guild.fetch_member = AsyncMock(return_value=member)
+    with pytest.raises(v.BallotError, match="doesn't let you act"):
+        asyncio.run(_from_website(_client(channel)))
 
 
 def test_a_visitor_who_leaves_does_not_stop_the_poll(store):

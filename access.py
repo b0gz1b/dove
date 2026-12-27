@@ -34,6 +34,16 @@ def can_manage(
     return member.id == e.creator_id or bool(permissions and permissions.manage_guild)
 
 
+def can_act(member: discord.Member) -> bool:
+    """Tell whether Discord lets someone act in a server, whatever their roles.
+
+    It checks this itself for commands and buttons.
+    """
+    timed_out = member.is_timed_out() and not member.guild_permissions.administrator
+    # `pending`: they haven't accepted the server's rules yet
+    return not (member.pending or timed_out or member.flags.automod_quarantined_username)
+
+
 def can_create(channel, permissions: discord.Permissions) -> bool:
     """Tell whether these permissions allow someone to create a poll in a channel they can see.
 
@@ -55,6 +65,8 @@ async def can_create_without_command(member: discord.Member, channel) -> bool | 
     Discord itself checks a command. Here, fetch the member just before, as for `can_see`.
     """
     if not isinstance(channel, discord.abc.Messageable) or channel.guild.id != member.guild.id:
+        return False
+    if not can_act(member):
         return False
     try:
         seen = can_see_channel(channel, member)
@@ -100,6 +112,7 @@ def channels_for_polls(guild: discord.Guild, member: discord.Member) -> list:
         for parent in channels
         for channel in (parent, *threads.get(parent.id, ()))
         if isinstance(channel, discord.abc.Messageable)
+        and can_act(member)
         and can_see_channel(channel, member)
         and can_create(channel, channel.permissions_for(member))
         and not missing_permissions(channel, channel.permissions_for(guild.me))

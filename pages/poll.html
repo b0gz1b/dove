@@ -89,5 +89,17 @@
 {% endif %}
 {{ about_method() }}
 </section>
+{% if manages and state %}
+<section>
+<h2>{{ t("For organisers") }}</h2>
+<p>{{ t("Only the person who created the poll and people with Manage Server see this part.") }}</p>
+{% if e.is_open %}
+<p><a class="more" href="{{ address }}/close">{{ t("Close and count now") }}</a></p>
+{% else %}
+<p><a class="button" href="{{ address }}/start">{{ t("Open voting") }}</a></p>
+{% endif %}
+<p><a class="more" href="{{ address }}/cancel">{{ t("Call off without a result") }}</a></p>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}

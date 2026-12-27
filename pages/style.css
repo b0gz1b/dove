@@ -162,6 +162,8 @@ dd { margin: 0; }
 .answers .button { border: 2px solid var(--text); font: inherit; font-weight: 600; text-align: start; cursor: pointer; }
 .answers .button.second { background: none; color: var(--text); }
 .answers .button + .more { margin-left: 1rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.answers .button.final { border-color: #a81f35; background: #a81f35; color: #ffffff; }
 .field { display: grid; gap: .35rem; margin-bottom: 1.25rem; }
 .field label, legend { font-weight: 600; }
 .field input, .field select, .field textarea {

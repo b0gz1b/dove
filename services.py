@@ -445,12 +445,19 @@ def _check_enough_options(election: Election) -> None:
         raise v.BallotError("The poll needs at least two options before voting can open.")
 
 
+def check_can_start(election: Election) -> None:
+    """Refuse to open a vote that has already started, or that isn't ready."""
+    if not is_not_started(election):
+        raise v.BallotError("This poll has already started or ended.")
+    if election.status in ("submitting", "nominating") and election.pending_options:
+        raise v.BallotError("Approve or reject every suggestion before opening the vote.")
+    _check_enough_options(election)
+
+
 def start_election(election: Election, *, now: float | None = None):
     """Open the vote. Return a function that undoes it if it can't be saved."""
+    check_can_start(election)  # before settings that depend on the number of options
     if election.status in ("submitting", "nominating"):
-        if election.pending_options:
-            raise v.BallotError("Approve or reject every suggestion before opening the vote.")
-        _check_enough_options(election)  # before settings that depend on the number of options
         duration = election.options.get("duration_minutes")
         options = build_rule_options(
             v.RULES[election.rule_key],
@@ -460,15 +467,12 @@ def start_election(election: Election, *, now: float | None = None):
             None if election.options.get("grade_words")
             else election.options.get("pending_max_grade", 10),
         )
-    elif election.status in ("draft", "scheduled"):
+    else:
         duration = election.options.get("duration_minutes")
         options = {
             key: value for key, value in election.options.items() if key != "duration_minutes"
         }
-    else:
-        raise v.BallotError("This poll has already started or ended.")
 
-    _check_enough_options(election)
     if duration:
         options["planned_duration"] = duration  # for copies of the poll
 

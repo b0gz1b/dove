@@ -1,0 +1,56 @@
+{# Starting, closing or cancelling a poll: what it will do, before it is done #}
+{% extends "base.html" %}
+{% import "new_words.html" as words with context %}
+{% set place = words.channel(channel) | trim if channel else "Discord" %}
+{% set title %}
+{% if action == "start" %}
+{{ t("Open voting now?") }}
+{% elif action == "close" %}
+{{ tn(ballots, "Close this poll with {count} ballot?", "Close this poll with {count} ballots?") }}
+{% else %}
+{{ t("Call off this poll without a result?") }}
+{% endif %}
+{% endset %}
+{% block title %}{{ title | trim }} · DOVE{% endblock %}
+
+{% block content %}
+{% include "path.html" %}
+<p class="step"><a class="more" href="{{ address }}">{{ e.title }}</a></p>
+<h1>{{ title }}</h1>
+{% if problem %}
+<div class="panel warning" role="alert">
+<p><strong>{{ problem }}</strong></p>
+</div>
+{% endif %}
+{% if action == "start" %}
+{% if possible %}
+{% if e.starts_at %}<p>{{ t("Voting opens now instead of {when}.", when=moment(e.starts_at)) }}</p>{% endif %}
+
+<p>{{ t("It closes: {when}", when=moment(closes_at)) if closes_at else t("It has no closing time: you will close the poll yourself.") }}</p>
+<p>{{ t("The options can't change once voting is open.") }}
+{% if e.mention_role and role %}{{ t("DOVE mentions the role {role} in {channel}.", role=role, channel=place) }}{% endif %}</p>
+{% endif %}
+{% elif action == "close" %}
+<p>{{ t("Voting stops now instead of {when}.", when=moment(e.closes_at)) if e.closes_at else t("Voting stops now.") }}</p>
+{% if e.quorum and ballots < e.quorum %}
+<p>{{ t("{quorum} ballots were needed, so the result will only be indicative.", quorum=e.quorum) }}</p>
+{% endif %}
+<p>{{ t("The result is posted in {channel}, where everyone in the channel sees it.", channel=place) }}</p>
+<p><strong>{{ t("This can't be undone.") }}</strong></p>
+{% else %}
+{% if e.is_open %}
+<p>{{ t("Voting stops now. The ballots are never counted, and no result is shown to anyone.") }}</p>
+{% else %}
+<p>{{ t("Voting never opens.") }}</p>
+{% endif %}
+<p>{{ t("The poll's message in {channel} says that it was called off.", channel=place) }}</p>
+<p><strong>{{ t("This can't be undone.") }}</strong> {% if e.is_open %}{{ t("To get a result, close the poll instead.") }}{% endif %}</p>
+{% endif %}
+<form class="answers actions" method="post" action="{{ address }}/{{ action }}">
+<input type="hidden" name="token" value="{{ session.form_token }}">
+{% if possible %}
+<button class="button{% if action != "start" %} final{% endif %}">{{ {"start": t("Open voting"), "close": t("Close and count"), "cancel": t("Call off the poll")}[action] }}</button>
+{% endif %}
+<a class="button second" href="{{ address }}">{{ t("Keep it open") if e.is_open else t("Leave it as it is") }}</a>
+</form>
+{% endblock %}

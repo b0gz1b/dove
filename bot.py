@@ -7,6 +7,7 @@ Run:  python bot.py        (needs DISCORD_TOKEN in the environment or a .env fil
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import contextvars
 import functools
@@ -4242,6 +4243,7 @@ class BallotBot(commands.Bot):
                 self, guild, _command_ids.get("election")
             ),
             create_poll=lambda *where, **poll: create_from_website(self, *where, **poll),
+            manage_poll=lambda *which: manage_from_website(self, *which),
             privacy_policy=lambda: self.application and self.application.privacy_policy_url,
         ))
 
@@ -4932,14 +4934,35 @@ async def post_poll(client: discord.Client, member: discord.Member, channel, **p
     return e
 
 
-MAX_RECENT_POLLS = 5  # created by one person in a server in 10 minutes
+# Discord slows down people who use commands, but not those who send forms: what one person can ask
+# from the website in VISITOR_PERIOD seconds, whether it works or not.
+MAX_CREATIONS, MAX_CHANGES = 10, 60
+VISITOR_PERIOD = 600
+_visitor_requests: collections.Counter[tuple[str, int]] = collections.Counter()
 
 
-async def create_from_website(
-    client: discord.Client, guild_id: int, user_id: int, channel_id: int, **poll
-) -> Election:
-    """Create a poll for someone signed in to the website. The same errors as `post_poll`."""
-    async def create() -> Election:
+def _count_request(kind: str, user_id: int, limit: int) -> None:
+    """Count a request from the website, or refuse it. Call it before waiting for anything."""
+    key = kind, user_id
+    if _visitor_requests[key] >= limit:
+        raise v.BallotError("You have made many changes in a short time. Wait a few minutes, "
+                            "then try again.")
+
+    def forget():
+        _visitor_requests[key] -= 1
+        if _visitor_requests[key] <= 0:
+            del _visitor_requests[key]
+
+    _visitor_requests[key] += 1
+    asyncio.get_running_loop().call_later(VISITOR_PERIOD, forget)
+
+
+async def _for_visitor(client: discord.Client, guild_id: int, user_id: int, action):
+    """Run `action(member)` for someone signed in to the website, with their current roles.
+
+    Raises `BallotError` if they can't act in the server or if Discord doesn't say.
+    """
+    async def run():
         guild = client.get_guild(guild_id)
         try:
             if guild is None or guild.unavailable:
@@ -4947,28 +4970,82 @@ async def create_from_website(
             async with asyncio.timeout(10):
                 member = await guild.fetch_member(user_id)  # the cache can have old roles
         except discord.NotFound:
-            raise v.BallotError("You can't create polls in this channel.") from None
+            raise v.BallotError("You are no longer in this server.") from None
         except DISCORD_ERRORS as exc:
-            log.warning("Couldn't check who creates a poll on the website: %s", exc)
+            log.warning("Couldn't check a visitor of the website: %s", exc)
             raise v.BallotError(
                 "Discord couldn't check your permissions. Please try again."
             ) from None
-        channel = guild.get_channel_or_thread(channel_id)
-        if channel is None:
-            raise v.BallotError("This channel is no longer available. Choose another one.")
-        # Discord slows down people who use commands, but not those who send forms.
-        recent = [e for e in store.in_guild(guild_id)
-                  if e.creator_id == user_id and time.time() - e.created_at < 600]
-        if len(recent) >= MAX_RECENT_POLLS:
-            raise v.BallotError("You have just created several polls. Wait a few minutes before "
-                                "creating another one.")
-        return await post_poll(client, member, channel, **poll)
+        if not access.can_act(member):
+            raise v.BallotError("Discord doesn't let you act in this server at the moment.")
+        return await action(member)
 
     # Goes on if the visitor leaves, and the bot waits for it before it stops.
-    task = asyncio.create_task(create())
+    task = asyncio.create_task(run())
     _closing_tasks.add(task)
     task.add_done_callback(_closing_tasks.discard)
     return await asyncio.shield(task)
+
+
+async def create_from_website(
+    client: discord.Client, guild_id: int, user_id: int, channel_id: int, **poll
+) -> Election:
+    """Create a poll for someone signed in to the website. The same errors as `post_poll`."""
+    _count_request("create", user_id, MAX_CREATIONS)
+
+    async def create(member: discord.Member) -> Election:
+        channel = member.guild.get_channel_or_thread(channel_id)
+        if channel is None:
+            raise v.BallotError("This channel is no longer available. Choose another one.")
+        return await post_poll(client, member, channel, **poll)
+
+    return await _for_visitor(client, guild_id, user_id, create)
+
+
+async def _close_from_website(client: discord.Client, e: Election):
+    try:
+        await close_election(client, e)
+    except Exception:
+        log.exception("Couldn't close election %s", e.id)
+        raise v.BallotError(
+            "The poll couldn't be closed, so it is still open. Please try again."
+        ) from None
+
+
+async def _cancel_from_website(client: discord.Client, e: Election):
+    if not await cancel_election(client, e):
+        raise v.BallotError(
+            "The poll couldn't be cancelled, so nothing changed. Please try again."
+        )
+
+
+async def manage_from_website(
+    client: discord.Client, guild_id: int, user_id: int, election_id: int, action: str
+) -> None:
+    """Start, close or cancel a poll for someone signed in to the website.
+
+    Raises `BallotError` if they can't, or if the poll didn't change.
+    """
+    _count_request("change", user_id, MAX_CHANGES)
+
+    async def manage(member: discord.Member):
+        e = store.get(election_id, guild_id)
+        seen = e is not None and await access.can_see(
+            member.guild, member, e, member.guild_permissions
+        )
+        if seen is None:
+            raise v.BallotError("Discord couldn't check your permissions. Please try again.")
+        if not seen:
+            raise v.BallotError("Poll not found.")
+        if not access.can_manage(member, e, member.guild_permissions):
+            raise v.BallotError(
+                "Only the poll creator or someone with **Manage Server** can do that."
+            )
+        await {
+            "start": open_election, "close": _close_from_website, "cancel": _cancel_from_website,
+        }[action](client, e)
+
+    await _for_visitor(client, guild_id, user_id, manage)
 
 
 @_for_everyone
@@ -5553,32 +5630,36 @@ async def start(interaction: discord.Interaction, election_id: int):
         )
     # Acknowledge first: if that fails, the poll must not have changed.
     await interaction.response.defer(ephemeral=True)
+    try:
+        await open_election(interaction.client, e)
+    except v.BallotError as err:
+        text = i18n.ballot_error(err, _language(e.guild_id))
+    else:
+        text = _t(e.guild_id, "Voting is open.")
+    await interaction.followup.send(text, ephemeral=True)
+
+
+async def open_election(client: discord.Client, e: Election):
+    """Open the vote now. Raise `BallotError` if this can't be done: nothing changed."""
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
-        try:
-            if services.is_not_started(e):
-                services.check_before_dates(e, time.time())
-            undo = services.start_election(e)
-        except v.BallotError as err:
-            return await interaction.followup.send(
-                i18n.ballot_error(err, _language(e.guild_id)), ephemeral=True
-            )
+        if services.is_not_started(e):
+            services.check_before_dates(e, time.time())
+        undo = services.start_election(e)
         try:
             await store.save(e)
         except Exception:
             undo()
             log.exception("Couldn't save that election %s opened", e.id)
-            schedule_refresh(interaction.client, e)  # it may have been shown as open
-            return await interaction.followup.send(
-                _t(e.guild_id, "Voting couldn't be opened, so nothing changed. Please try again."),
-                ephemeral=True,
-            )
-        _schedule_proxy_notices(interaction.client, e)
-        await _refresh_poll_message(interaction.client, e)
-        await _announce_opening(interaction.client, e)
+            schedule_refresh(client, e)  # it may have been shown as open
+            raise v.BallotError(
+                "Voting couldn't be opened, so nothing changed. Please try again."
+            ) from None
+        _schedule_proxy_notices(client, e)
+        await _refresh_poll_message(client, e)
+        await _announce_opening(client, e)
         if e.proposal_message_ids:
-            await _delete_proposal_messages(interaction.client, e)
+            await _delete_proposal_messages(client, e)
             await store.save(e)
-    await interaction.followup.send(_t(e.guild_id, "Voting is open."), ephemeral=True)
 
 
 async def _send_lines(interaction: discord.Interaction, lines: list[str]):
