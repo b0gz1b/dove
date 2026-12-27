@@ -67,7 +67,9 @@ class _SmokeInteraction:
         self.channel_id = channel.id
         self.guild_id = guild_id
         self.user = SimpleNamespace(id=user_id, display_name=f"Test user {user_id}")
-        self.permissions = SimpleNamespace(manage_guild=manage_guild)
+        self.permissions = SimpleNamespace(
+            manage_guild=manage_guild, read_message_history=True
+        )
         self.app_permissions = discord.Permissions.all()
         self.channel = channel
         self.response = _SmokeResponse(client, channel)
