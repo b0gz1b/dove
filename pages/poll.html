@@ -89,16 +89,22 @@
 {% endif %}
 {{ about_method() }}
 </section>
-{% if manages and state %}
+{% if organises %}
 <section>
 <h2>{{ t("For organisers") }}</h2>
 <p>{{ t("Only the person who created the poll and people with Manage Server see this part.") }}</p>
+{% if limited %}
+<p>{{ t("This server limits who can use DOVE's commands, so only people who manage the server can start, change or call off a poll on this website.") }}</p>
+{% endif %}
 {% if e.is_open %}
 <p><a class="more" href="{{ address }}/close">{{ t("Close and count now") }}</a></p>
-{% else %}
+{% elif not limited %}
 <p><a class="button" href="{{ address }}/start">{{ t("Open voting") }}</a></p>
 {% endif %}
+{% if not limited %}
+<p><a class="more" href="{{ address }}/edit">{{ t("Change the closing time or the reminder") if e.is_open else t("Change the settings or the options") }}</a></p>
 <p><a class="more" href="{{ address }}/cancel">{{ t("Call off without a result") }}</a></p>
+{% endif %}
 </section>
 {% endif %}
 {% endif %}

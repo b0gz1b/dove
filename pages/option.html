@@ -1,0 +1,49 @@
+{# Correcting an option before voting opens #}
+{% extends "base.html" %}
+{% from "fields.html" import problem, about, hint, token with context %}
+{% block title %}{% if errors %}{{ t("Error") }}: {% endif %}{{ name }} · {{ e.title }} · DOVE{% endblock %}
+
+{% macro send(action) %}
+<form class="answers" method="post" action="{{ address }}/option">
+{{ token() }}
+<input type="hidden" name="name" value="{{ name }}">
+<input type="hidden" name="action" value="{{ action }}">
+{{ caller() }}
+</form>
+{% endmacro %}
+
+{% block content %}
+{% include "path.html" %}
+<p class="step"><a class="more" href="{{ address }}/edit">{{ e.title }}</a></p>
+<h1>{{ name }}</h1>
+{% if errors.get("change") %}
+<div class="panel warning" role="alert">
+<p><strong>{{ errors.get("change") }}</strong></p>
+</div>
+{% endif %}
+{% call send("rename") %}
+<div class="field">
+<label for="new">{{ t("New name") }}</label>
+{% if e.date_options %}{{ hint("new", t("Write a date like 2027-01-09 20:00. The time zone is {zone}.", zone=e.date_options["zone"])) }}{% endif %}
+{{ problem("new") }}
+<input id="new" name="new" required maxlength="{{ [60, name | length] | max }}" autocomplete="off" value="{{ typed }}"{{ about("new", e.date_options) }}>
+</div>
+<button class="button">{{ t("Rename") }}</button>
+{% endcall %}
+{% if e.option_descriptions.get(name) %}
+<section>
+<h2>{{ t("Description") }}</h2>
+<p>{{ e.option_descriptions[name] }}</p>
+{% call send("remove_description") %}
+<button class="button second">{{ t("Remove the description") }}</button>
+{% endcall %}
+</section>
+{% endif %}
+<section>
+<h2>{{ t("Remove the option") }}</h2>
+<p>{{ t("It leaves the poll, with its description.") }} <strong>{{ t("This can't be undone.") }}</strong></p>
+{% call send("remove") %}
+<button class="button final">{{ t("Remove the option") }}</button>
+{% endcall %}
+</section>
+{% endblock %}

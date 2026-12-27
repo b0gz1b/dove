@@ -1,0 +1,49 @@
+{# What the forms share: what is wrong with them, and their time zones #}
+{# The problem of a field, which says so to screen readers too #}
+{% macro problem(name) %}
+{% if errors.get(name) %}<strong class="problem" id="{{ name }}-problem">{{ errors.get(name) }}</strong>{% endif %}
+{% endmacro %}
+
+{% macro about(name, hint=False) %}
+{% if errors.get(name) %} aria-invalid="true"{% endif %}
+{% if errors.get(name) or hint %} aria-describedby="{% if errors.get(name) %}{{ name }}-problem{% endif %}{% if hint %} {{ name }}-hint{% endif %}"{% endif %}
+{% endmacro %}
+
+{% macro hint(name, text) %}
+<span class="muted" id="{{ name }}-hint">{{ text }}</span>
+{% endmacro %}
+
+{% macro token() %}
+<input type="hidden" name="token" value="{{ session.form_token }}">
+{% endmacro %}
+
+{% macro wrong() %}
+{% if errors %}
+<div class="panel warning" role="alert">
+<p><strong>{{ t("Please correct this:") }}</strong></p>
+<ul>
+{% for name, text in errors.items() %}
+<li><a href="#{{ name }}">{{ text }}</a></li>
+{% endfor %}
+</ul>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro zone_field(zone) %}
+<div class="field">
+<label for="zone">{{ t("Time zone") }}</label>
+{{ problem("zone") }}
+<select id="zone" name="zone"{{ about("zone") }}>
+<option value="">{{ t("Choose a time zone") }}</option>
+<option{% if zone == "UTC" %} selected{% endif %}>UTC</option>
+{% for region, names in zones.items() %}
+<optgroup label="{{ region }}">
+{% for name in names %}
+<option{% if name == zone %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</optgroup>
+{% endfor %}
+</select>
+</div>
+{% endmacro %}

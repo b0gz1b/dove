@@ -31,6 +31,7 @@ import access
 import counting
 import dashboard
 import dates
+import edit_poll
 import i18n
 import new_poll
 import poll_page
@@ -388,6 +389,8 @@ async def poll(request: web.Request) -> web.Response:
     if e.status == "closed":
         result, problem = await _count(e, poll_page.result_of, store)
     manages = _manages(visit, e)
+    organises = manages and e.status not in FINISHED and access.can_act(visit.member)
+    limited = organises and await _commands_are_restricted(request, visit)
     show_duels = bool(result and result.duels) and (
         manages or await poll_page.duels_are_public(store, e)
     )
@@ -412,7 +415,8 @@ async def poll(request: web.Request) -> web.Response:
         state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
         ballots=counting.count_effective_ballots(e) if e.is_open else 0,
         address=str(_address(e)), own=await poll_page.own_ballots(store, e, str(visit.member.id))
-        if result else None, manages=manages, show_duels=show_duels, can_compare=poll_page.can_compare(e), left_out=v.left_out,
+        if result else None, organises=organises, limited=limited, manages=manages,
+        show_duels=show_duels, can_compare=poll_page.can_compare(e), left_out=v.left_out,
         is_blank=v.is_blank, result=result, score=score, grade_words=v.GRADE_WORDS[language],
         old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
         # A poll that collects options keeps the settings as typed until voting opens.
@@ -612,10 +616,32 @@ def form(handler):
 
 
 # ---- managing a poll --------------------------------------------------------
+async def _commands_are_restricted(request: web.Request, visit: dashboard.Visit) -> bool | None:
+    """Tell whether the server's settings may keep someone from DOVE's commands. None: unknown.
+
+    The bot checks it again before doing anything.
+    """
+    guild, member = visit.guild, visit.member
+    if member.guild_permissions.manage_guild:
+        return False
+    try:
+        return await request.app[_ANSWERS].ask(
+            ("commands", guild.id), lambda: request.app[_FACTS].restricted(guild), member.id
+        )
+    except access.TooManyRequests:
+        return None
+    except access.DISCORD_ERRORS as error:
+        log.warning("Couldn't check a server's settings for the website: %s", type(error).__name__)
+        return None
+
+
 async def _find_managed(
-    request: web.Request,
+    request: web.Request, *, commands: bool = False
 ) -> tuple[dashboard.Visit, Election] | web.Response:
-    """Find an unfinished poll that this person manages, or return the page to show instead."""
+    """Find an unfinished poll that this person manages, or return the page to show instead.
+
+    `commands`: Discord only offers this as a command, which a server can limit.
+    """
     found = await _find_poll(request)
     if isinstance(found, web.Response):
         return found
@@ -624,6 +650,8 @@ async def _find_managed(
         return _error(request, HTTPStatus.FORBIDDEN, "organisers")
     if not e.is_open and not services.is_not_started(e):  # the page of the poll says how it ended
         return _redirect(str(_address(e)))
+    if commands and await _commands_are_restricted(request, visit):
+        return _error(request, HTTPStatus.FORBIDDEN, "commands")
     return visit, e
 
 
@@ -632,7 +660,7 @@ async def _find_action(request: web.Request) -> tuple[dashboard.Visit, Election,
     action = request.match_info["action"]
     if action not in ("start", "close", "cancel"):
         raise web.HTTPNotFound
-    found = await _find_managed(request)
+    found = await _find_managed(request, commands=action != "close")
     if isinstance(found, web.Response):
         return found
     visit, e = found
@@ -674,11 +702,13 @@ async def confirm_action(request: web.Request) -> web.Response:
     return found if isinstance(found, web.Response) else _show_action(request, *found)
 
 
-async def _manage(request: web.Request, e: Election, action: str) -> v.BallotError | None:
+async def _manage(
+    request: web.Request, e: Election, action: str, **values
+) -> v.BallotError | None:
     """Ask the bot to change a poll, and wait a little. Return why it refused."""
     # The bot goes on after that, or if the visitor leaves.
     task = asyncio.create_task(request.app[_FACTS].manage_poll(
-        e.guild_id, session_of(request).account.user_id, e.id, action
+        e.guild_id, session_of(request).account.user_id, e.id, action, **values
     ))
     task.add_done_callback(lambda task: task.cancelled() or task.exception())
     await asyncio.wait({task}, timeout=new_poll.POST_TIMEOUT)
@@ -707,6 +737,131 @@ async def do_action(request: web.Request) -> web.Response:
     return _redirect(str(_address(e)))
 
 
+def _show_edit(
+    request: web.Request, visit: dashboard.Visit, e: Election,
+    typed: Mapping[str, str] | None = None, errors: new_poll.Errors | None = None,
+    failure: v.BallotError | None = None,
+) -> web.Response:
+    """Show the form that changes a poll, with what is wrong with what was typed."""
+    language = language_of(request)
+    fixed = ""  # why the options can't be corrected
+    try:
+        services.check_can_correct(e)
+    except v.BallotError as error:
+        fixed = _refusal(error, language)
+    role = visit.guild.get_role(e.eligible_role_id) if e.eligible_role_id else None
+    channel = visit.guild.get_channel_or_thread(e.channel_id)
+    zone = (e.date_options.get("zone")
+            or new_poll.usual_zone(session_of(request), language) or "UTC")
+    return render(
+        request, "edit.html", here=_address(e) / "edit",
+        status=HTTPStatus.UNPROCESSABLE_ENTITY if errors or failure else 200,
+        server=visit.guild, only_server=_only_server(request), address=str(_address(e)), e=e,
+        typed=typed or edit_poll.shown(e, zone), seen=services.settings_version(e),
+        errors={name: _refusal(error, language) for name, error in (errors or {}).items()},
+        failure=_refusal(failure, language) if failure else "", fixed=fixed,
+        max_title=services.MAX_TITLE, zones=new_poll.zones(), reminders=edit_poll.reminders(e),
+        # As the bot does: a reminder posted again only mentions a role that they can mention.
+        silent=e.mention_role and e.reminded_for is not None and not (
+            role and channel and access.can_mention(role, channel.permissions_for(visit.member))),
+    )
+
+
+async def show_edit(request: web.Request) -> web.Response:
+    """Show the form that changes a poll."""
+    found = await _find_managed(request, commands=True)
+    return found if isinstance(found, web.Response) else _show_edit(request, *found)
+
+
+@form
+async def save_edit(request: web.Request) -> web.Response:
+    """Change the settings of a poll."""
+    found = await _find_managed(request, commands=True)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    answers = await request.post()
+    typed, seen = edit_poll.read(answers), answers.get("seen")
+    if seen != services.settings_version(e):
+        return _show_edit(request, visit, e, failure=v.BallotError(
+            "This poll changed in the meantime. Check it, then try again."))
+    changes, errors = edit_poll.changes(e, typed)
+    if errors:
+        return _show_edit(request, visit, e, typed, errors)
+    problem = await _manage(request, e, "edit", seen=seen, **changes) if changes else None
+    if problem:
+        found = await _find_managed(request, commands=True)
+        return found if isinstance(found, web.Response) else _show_edit(
+            request, visit, e, typed, failure=problem)
+    return _redirect(str(_address(e)))
+
+
+async def _find_correctable(
+    request: web.Request,
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find a poll whose options can still be corrected by this person."""
+    found = await _find_managed(request)
+    if isinstance(found, web.Response):
+        return found
+    try:
+        services.check_can_correct(found[1])
+    except v.BallotError:  # the page before says why
+        return _redirect(str(_address(found[1]) / "edit"))
+    return found
+
+
+def _show_option(
+    request: web.Request, visit: dashboard.Visit, e: Election, name: str,
+    typed: str | None = None, errors: new_poll.Errors | None = None,
+) -> web.Response:
+    """Show what can be corrected in an option."""
+    errors, language = errors or {}, language_of(request)
+    return render(
+        request, "option.html", here=(_address(e) / "option").with_query(
+            number=e.candidates.index(name) + 1),
+        status=HTTPStatus.UNPROCESSABLE_ENTITY if errors else 200,
+        server=visit.guild, only_server=_only_server(request), address=str(_address(e)), e=e,
+        name=name, typed=name if typed is None else typed,
+        errors={field: _refusal(error, language) for field, error in errors.items()},
+    )
+
+
+async def show_option(request: web.Request) -> web.Response:
+    """Show an option to correct."""
+    found = await _find_correctable(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    number = _number(request.query.get("number", ""))
+    if not number or number > len(e.candidates):
+        return _redirect(str(_address(e) / "edit"))
+    return _show_option(request, visit, e, e.candidates[number - 1])
+
+
+@form
+async def correct_option(request: web.Request) -> web.Response:
+    """Rename or remove an option, or remove its description."""
+    found = await _find_correctable(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    answers = await request.post()
+    name, action, new = (answers.get(field) for field in ("name", "action", "new"))
+    if action not in ("rename", "remove", "remove_description"):
+        raise web.HTTPBadRequest
+    values = {"name": name}
+    if action == "rename":
+        new = new[:new_poll.MAX_TYPED] if isinstance(new, str) else ""
+        values |= {"new": new, "language": language_of(request)}
+    if name in e.candidates and (action != "rename" or new != name):
+        problem = await _manage(request, e, action, **values)
+        if problem and name in e.candidates and services.is_not_started(e):
+            if action == "rename":
+                return _show_option(request, visit, e, name, new, {"new": problem})
+            return _show_option(request, visit, e, name, errors={"change": problem})
+    return _redirect(str(_address(e) / "edit"))
+
+
 # ---- creating a poll --------------------------------------------------------
 async def _new_poll_place(request: web.Request) -> new_poll.Place | web.Response:
     """Return where someone can create polls, or the page to show instead."""
@@ -718,17 +873,9 @@ async def _new_poll_place(request: web.Request) -> new_poll.Place | web.Response
         return visit
     guild, member = visit.guild, visit.member
     # Everything is checked again before posting.
-    restricted = False
-    if not member.guild_permissions.manage_guild:
-        try:
-            restricted = await request.app[_ANSWERS].ask(
-                ("commands", guild.id), lambda: request.app[_FACTS].restricted(guild), member.id
-            )
-        except access.TooManyRequests:
-            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "permissions")
-        except access.DISCORD_ERRORS as error:
-            log.warning("Couldn't check a server's settings for the website: %s", type(error).__name__)
-            return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "permissions")
+    restricted = await _commands_are_restricted(request, visit)
+    if restricted is None:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "permissions")
     channels = access.channels_for_polls(guild, member)
     if restricted or not channels:
         return render(
@@ -975,6 +1122,10 @@ def make_app(
     app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
     app.router.add_get("/servers/{server}/polls/{poll}/ballots", ballots)
     app.router.add_get("/servers/{server}/polls/{poll}/files/{kind}", poll_file)
+    app.router.add_get("/servers/{server}/polls/{poll}/edit", show_edit)
+    app.router.add_post("/servers/{server}/polls/{poll}/edit", save_edit)
+    app.router.add_get("/servers/{server}/polls/{poll}/option", show_option)
+    app.router.add_post("/servers/{server}/polls/{poll}/option", correct_option)
     app.router.add_get("/servers/{server}/polls/{poll}/{action}", confirm_action)
     app.router.add_post("/servers/{server}/polls/{poll}/{action}", do_action)
     app.router.add_get("/style.css", style)

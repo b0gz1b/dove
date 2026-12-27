@@ -30,20 +30,7 @@
 <input id="time" name="time" type="time" value="{{ typed.time }}">
 </div>
 </div>
-<div class="field">
-<label for="zone">{{ t("Time zone") }}</label>
-{{ problem("zone") }}
-<select id="zone" name="zone"{{ about("zone") }}>
-<option value="">{{ t("Choose a time zone") }}</option>
-{% for region, names in zones.items() %}
-<optgroup label="{{ region }}">
-{% for name in names %}
-<option{% if name == zone %} selected{% endif %}>{{ name }}</option>
-{% endfor %}
-</optgroup>
-{% endfor %}
-</select>
-</div>
+{{ zone_field(zone) }}
 </fieldset>
 <details{% if others %} open{% endif %}>
 <summary>{{ t("Other settings") }}</summary>

@@ -3,37 +3,12 @@
 {% set step = {"about": 1, "voting": 2, "method": 3, "numbers": 3, "place": 4, "check": 5}[page] %}
 {% block title %}{% if errors %}{{ t("Error") }}: {% endif %}{{ t("New poll") }} · {{ server.name }} · DOVE{% endblock %}
 
-{# The problem of a field, which says so to screen readers too #}
-{% macro problem(name) %}
-{% if errors.get(name) %}<strong class="problem" id="{{ name }}-problem">{{ errors.get(name) }}</strong>{% endif %}
-{% endmacro %}
-
-{% macro about(name, hint=False) %}
-{% if errors.get(name) %} aria-invalid="true"{% endif %}
-{% if errors.get(name) or hint %} aria-describedby="{% if errors.get(name) %}{{ name }}-problem{% endif %}{% if hint %} {{ name }}-hint{% endif %}"{% endif %}
-{% endmacro %}
-
-{% macro hint(name, text) %}
-<span class="muted" id="{{ name }}-hint">{{ text }}</span>
-{% endmacro %}
-
-{% macro token() %}
-<input type="hidden" name="token" value="{{ session.form_token }}">
-{% endmacro %}
+{% from "fields.html" import problem, about, hint, token, wrong, zone_field with context %}
 
 {% block content %}
 {% include "path.html" %}
 <p class="step">{{ t("New poll, step {step} of 5", step=step) }}</p>
 <h1>{% block heading %}{% endblock %}</h1>
-{% if errors %}
-<div class="panel warning" role="alert">
-<p><strong>{{ t("Please correct this:") }}</strong></p>
-<ul>
-{% for name, text in errors.items() %}
-<li><a href="#{{ name }}">{{ text }}</a></li>
-{% endfor %}
-</ul>
-</div>
-{% endif %}
+{{ wrong() }}
 {% block page %}{% endblock %}
 {% endblock %}

@@ -21,6 +21,9 @@
 {% elif problem == "organisers" %}
 <h1>{{ t("This page is for organisers") }}</h1>
 <p>{{ t("Only the person who created the poll and people with Manage Server can open it.") }}</p>
+{% elif problem == "commands" %}
+<h1>{{ t("You can't do this here") }}</h1>
+<p>{{ t("This server limits who can use DOVE's commands, so only people who manage the server can start, change or call off a poll on this website.") }}</p>
 {% elif problem == "turned off" %}
 <h1>{{ t("This server doesn't use the website") }}</h1>
 <p>{{ t("Someone who manages the server turned it off. Its polls are still in Discord.") }}</p>

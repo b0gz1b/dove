@@ -3,6 +3,7 @@
 import asyncio
 import re
 import time
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import discord
@@ -252,3 +253,263 @@ def test_nothing_changes_if_it_cannot_be_saved(store, monkeypatch, action, befor
     with pytest.raises(v.BallotError, match="Please try again"):
         _manage(channel, e, action)
     assert e.status == before
+
+
+@pytest.mark.parametrize("action, refused", [
+    ("start", True), ("cancel", True), ("edit", True), ("close", False),
+])
+def test_a_server_can_limit_who_uses_the_commands(store, monkeypatch, action, refused):
+    monkeypatch.setattr(bot, "_announce_results", AsyncMock())
+    channel, e = _setup(status="draft" if action == "start" else "open")
+    rules = [{"id": str(bot._command_ids.get("election")), "permissions": [{"permission": False}]}]
+    asked = bot.manage_from_website(_client(channel, rules), GUILD, MEMBER, e.id, action)
+
+    if refused:
+        before = e.status
+        with pytest.raises(v.BallotError, match="limits who can use"):
+            asyncio.run(asked)
+        assert e.status == before
+    else:
+        asyncio.run(asked)
+        assert e.status == "closed"
+
+
+def test_the_pages_follow_these_limits(tmp_path):
+    async def scenario(site):
+        site.restricted = True
+        await _poll(site.store, "Next book", channel=POLLS, creator_id=ME)
+        page = await site.get(PAGE)
+        assert "limits who can use DOVE's commands" in page and f"{PAGE}/close" in page
+        for action in ("cancel", "edit"):
+            assert f"{PAGE}/{action}" not in page
+            assert "You can't do this here" in await site.get(f"{PAGE}/{action}", 403)
+            await site.send(f"{PAGE}/{action}", 403)
+        await site.get(f"{PAGE}/close")
+
+    _run(tmp_path, scenario)
+
+
+def test_a_poll_deleted_while_discord_answers(store, monkeypatch):
+    channel, e = _setup(status="draft", mention_role=True, eligible_role_id=ROLE)
+    announced = AsyncMock()
+    monkeypatch.setattr(bot, "_announce_opening", announced)
+
+    async def slow(*_):
+        await store.delete(e)
+        return True
+
+    monkeypatch.setattr(bot.access, "can_see", slow)
+    with pytest.raises(v.BallotError, match="Poll not found"):
+        _manage(channel, e, "start")
+    with pytest.raises(v.BallotError, match="Poll not found"):
+        asyncio.run(bot.open_election(_client(channel), e))
+    announced.assert_not_awaited()
+
+
+# ---- changing the settings --------------------------------------------------
+def _at(minutes):
+    """Return the date and the time in some minutes, as a form writes them, and the timestamp."""
+    moment = (time.time() + minutes * 60) // 60 * 60
+    when = datetime.fromtimestamp(moment, UTC)
+    return f"{when:%Y-%m-%d}", f"{when:%H:%M}", moment
+
+
+def _form(page):
+    """Return what a browser would send if nothing was changed in the form."""
+    form = page[page.index('<form class="answers"'):]
+    form = form[:form.index("</form>")]
+    fields = {}
+    for tag in re.findall("<input[^>]*>", form):
+        name, value = (re.search(f' {part}="(.*?)"', tag) for part in ("name", "value"))
+        fields[name[1]] = value[1]
+    for name, choices in re.findall(r'<select id="\w+" name="(\w+)".*?>(.*?)</select>', form, re.S):
+        chosen = re.search(r'<option(?: value="([^"]*)")? selected>([^<]*)', choices)
+        fields[name] = "" if not chosen else chosen[2] if chosen[1] is None else chosen[1]
+    del fields["token"]
+    return fields
+
+
+def _notes(site, *answers):
+    """Note the changes that the bot is asked for."""
+    asked = []
+
+    async def manage(guild_id, user_id, election_id, action, **values):
+        values.pop("seen", None)
+        asked.append((action, values))
+        if answers:
+            raise answers[0]
+
+    site.manage = manage
+    return asked
+
+
+def test_a_form_sent_as_it_is_changes_nothing(tmp_path):
+    async def scenario(site):
+        asked = _notes(site)
+        soon = time.time() + 7201.5
+        await _poll(site.store, "One", channel=POLLS, creator_id=ME, closes_at=soon, reminder_minutes=45)
+        await _poll(site.store, "Two", channel=POLLS, creator_id=ME, status="scheduled", starts_at=soon,
+                    options={"duration_minutes": 180}, reminder_minutes=60)
+        await _poll(site.store, "Three", channel=POLLS, creator_id=ME, status="submitting")
+        await _poll(site.store, "Four", channel=POLLS, creator_id=ME, status="draft")
+        for number in range(1, 5):
+            address = f"/servers/1/polls/{number}"
+            form = _form(await site.get(f"{address}/edit"))
+            assert await site.send(f"{address}/edit", **form) == address
+            assert await site.get(f"{address}/edit?lang=fr")
+        assert asked == []
+        assert "45 minutes avant" in await site.get(f"{PAGE}/edit")
+
+    _run(tmp_path, scenario)
+
+
+def test_each_setting_is_changed(tmp_path):
+    async def scenario(site):
+        asked = _notes(site)
+        await _poll(site.store, "One", channel=POLLS, creator_id=ME, closes_at=time.time() + 90000)
+        await _poll(site.store, "Two", channel=POLLS, creator_id=ME, status="draft")
+        form = _form(await site.get(f"{PAGE}/edit"))
+        date, hour, moment = _at(3000)
+        await site.send(f"{PAGE}/edit", **form | {"date": date, "time": hour, "reminder": "60"})
+        await site.send(f"{PAGE}/edit", **form | {"date": "", "time": ""})
+        form = _form(await site.get("/servers/1/polls/2/edit"))
+        await site.send("/servers/1/polls/2/edit", **form | {
+            "title": "Our next book", "start_date": date, "start_time": hour, "length": "2",
+            "unit": "hours"})
+        assert asked == [
+            ("edit", {"closes_at": moment, "reminder_minutes": 60}), ("edit", {"duration_minutes": 0}),
+            ("edit", {"title": "Our next book", "duration_minutes": 120,
+                      "start_at": datetime.fromtimestamp(moment, UTC).isoformat()}),
+        ]
+
+    _run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("state, typed, field, problem", [
+    ("open", {"date": "2020-01-01", "time": "10:00"}, "date", ".*is in the past"),
+    ("open", {"date": "2100-01-01", "time": "10:00"}, "date", "from 1 minute to 30 days"),
+    ("open", {"date": "2020-01-01", "time": ""}, "date", "both a date and a time"),
+    ("open", {"zone": "Mars/Base"}, "zone", "Unknown time zone"),
+    ("open", {"reminder": "10080"}, "reminder", "must come after voting opens"),
+    ("open", {"date": "", "time": "", "reminder": "60"}, "reminder", "needs a closing time"),
+    ("open", {"reminder": "7"}, "reminder", "from the list"),
+    ("scheduled", {"title": " "}, "title", "from 1 to 150"),
+    ("scheduled", {"start_date": "", "start_time": ""}, "start_date", "when voting opens"),
+    ("scheduled", {"start_date": "2020-01-01", "start_time": "10:00"}, "start_date", ".*is in the past"),
+    ("scheduled", {"title": "", "length": "x"}, "title", "from 1 to 150"),
+    ("scheduled", {"length": "x"}, "length", "whole number"),
+    ("scheduled", {"length": "31", "unit": "days"}, "length", "from 1 minute to 30 days"),
+    ("scheduled", {"length": "1", "unit": "hours", "reminder": "60"}, "reminder", "must come after"),
+])
+def test_a_wrong_setting_is_explained(tmp_path, state, typed, field, problem):
+    async def scenario(site):
+        asked = _notes(site)
+        soon = time.time() + 7200
+        fields = {"closes_at": soon} if state == "open" else {"starts_at": soon}
+        e = await _poll(site.store, "Next book", channel=POLLS, creator_id=ME, status=state, **fields)
+        form = _form(await site.get(f"{PAGE}/edit"))
+        page = await site.send(f"{PAGE}/edit", 422, **form | typed)
+        assert re.search(f'<a href="#{field}">[^<]*{problem}', page), _text(page)
+        assert f'id="{field}"' in page and f'id="{field}-problem"' in page
+        assert asked == [] and e.title == "Next book"
+
+    _run(tmp_path, scenario)
+
+
+def test_a_poll_changed_by_someone_else_is_shown_again(tmp_path):
+    async def scenario(site):
+        asked = _notes(site)
+        e = await _poll(site.store, "Next book", channel=POLLS, creator_id=ME, status="draft")
+        form = _form(await site.get(f"{PAGE}/edit"))
+        services.edit_election(e, title="Next film")
+        page = await site.send(f"{PAGE}/edit", 422, **form | {"length": "3"})
+        assert "changed in the meantime" in page and 'value="Next film"' in page and asked == []
+
+    _run(tmp_path, scenario)
+
+
+# ---- correcting the options -------------------------------------------------
+def test_the_options_are_corrected(tmp_path):
+    async def scenario(site):
+        asked = _notes(site)
+        await _poll(site.store, "Next book", channel=POLLS, creator_id=ME, status="draft",
+                    candidates=["Dune", "<b>Emma"], option_descriptions={"<b>Emma": "By Austen"})
+        assert f'href="{PAGE}/option?number=2"' in await site.get(f"{PAGE}/edit")
+        page = await site.get(f"{PAGE}/option?number=2")
+        assert "By Austen" in page and "can't be undone" in page
+        assert "By Austen" not in await site.get(f"{PAGE}/option?number=1")
+        for number in ("0", "3", "x", ""):
+            assert await site.get(f"{PAGE}/option?number={number}", 303) == f"{PAGE}/edit"
+        for sent in ({"action": "rename", "new": "Emma"}, {"action": "remove"},
+                     {"action": "remove_description"}, {"action": "rename", "new": "<b>Emma"}):
+            assert await site.send(f"{PAGE}/option", name="<b>Emma", **sent) == f"{PAGE}/edit"
+        await site.send(f"{PAGE}/option", name="Gone", action="remove")
+        await site.send(f"{PAGE}/option", 400, name="Dune", action="explode")
+        assert asked == [("rename", {"name": "<b>Emma", "new": "Emma", "language": "en"}),
+                         ("remove", {"name": "<b>Emma"}), ("remove_description", {"name": "<b>Emma"})]
+
+    _run(tmp_path, scenario)
+
+
+def test_a_refused_correction_is_explained(tmp_path):
+    async def scenario(site):
+        _notes(site, v.BallotError("The poll needs at least two options before voting can open."))
+        await _poll(site.store, "Next book", channel=POLLS, creator_id=ME, status="draft")
+        page = await site.send(f"{PAGE}/option", 422, name="Dune", action="remove")
+        assert "at least two options" in page
+        page = await site.send(f"{PAGE}/option", 422, name="Dune", action="rename", new="Emma")
+        assert 'id="new-problem"' in page and 'value="Emma"' in page
+
+    _run(tmp_path, scenario)
+
+
+def test_options_are_fixed_once_voting_opens(tmp_path):
+    async def scenario(site):
+        asked = _notes(site)
+        await _poll(site.store, "Next book", channel=POLLS, creator_id=ME)
+        page = await site.get(f"{PAGE}/edit")
+        assert "before voting opens" in page and f"{PAGE}/option" not in page
+        assert await site.get(f"{PAGE}/option?number=1", 303) == f"{PAGE}/edit"
+        assert await site.send(f"{PAGE}/option", name="Dune", action="remove") == f"{PAGE}/edit"
+        assert asked == []
+
+    _run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("action, values, expected", [
+    ("edit", {"title": "Tea or coffee", "duration_minutes": 60}, {"title": "Tea or coffee"}),
+    ("rename", {"name": "Dune", "new": "Tea", "language": "en"}, {"candidates": ["Tea", "Emma", "Ulysses"]}),
+    ("remove", {"name": "Dune"}, {"candidates": ["Emma", "Ulysses"]}),
+    ("remove_description", {"name": "Dune"}, {"option_descriptions": {}}),
+])
+@pytest.mark.parametrize("saved", [True, False])
+def test_the_bot_makes_the_changes(store, monkeypatch, action, values, expected, saved):
+    channel, e = _setup(status="draft", candidates=["Dune", "Emma", "Ulysses"],
+                        option_descriptions={"Dune": "By Herbert"})
+    before = {name: getattr(e, name) for name in expected}
+    if not saved:
+        monkeypatch.setattr(store, "save", AsyncMock(side_effect=OSError("disk full")))
+        monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
+    asked = bot.manage_from_website(_client(channel), GUILD, MEMBER, e.id, action, **values)
+    if saved:
+        asyncio.run(asked)
+    else:
+        with pytest.raises(v.BallotError, match="nothing changed"):
+            asyncio.run(asked)
+    for name, value in (expected if saved else before).items():
+        assert getattr(e, name) == getattr(Store(store.path).get(e.id), name) == value
+
+
+def test_the_bot_refuses_a_change_made_from_an_old_page(store):
+    channel, e = _setup()
+    seen = services.settings_version(e)
+    closing = time.time() + 7200
+    for _ in range(2):
+        asked = bot.manage_from_website(
+            _client(channel), GUILD, MEMBER, e.id, "edit", seen=seen, closes_at=closing)
+        if e.closes_at is None:
+            asyncio.run(asked)
+            assert e.closes_at == closing
+        else:
+            with pytest.raises(v.BallotError, match="changed in the meantime"):
+                asyncio.run(asked)

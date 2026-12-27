@@ -121,7 +121,7 @@ def _numbers(draft: Draft) -> tuple[int | None, str | None]:
     needs, typed = method_of(draft)[0].needs, draft.answers.get("numbers", {})
     k = points = None
     if "k" in needs:
-        k = _number(typed["k"].strip())
+        k = number(typed["k"].strip())
         if not k:
             raise v.BallotError("Write a whole number, 1 or more.")
         if k >= len(option_names(draft)):
@@ -159,13 +159,13 @@ def usual_zone(session: Session, language: str) -> str:
     return "Europe/Paris" if language == "fr" else ""
 
 
-def _number(text: str) -> int | None:
+def number(text: str) -> int | None:
     return int(text) if text.isascii() and text.isdecimal() and len(text) <= 20 else None
 
 
 def channel_of(place: Mapping[str, str], where: Place):
-    number = _number(place["channel"])
-    return next((channel for channel in where.channels if channel.id == number), None)
+    chosen = number(place["channel"])
+    return next((channel for channel in where.channels if channel.id == chosen), None)
 
 
 def roles(guild: discord.Guild) -> list[discord.Role]:
@@ -175,8 +175,8 @@ def roles(guild: discord.Guild) -> list[discord.Role]:
 
 
 def role_of(place: Mapping[str, str], where: Place) -> discord.Role | None:
-    number = _number(place["role"])
-    return next((role for role in roles(where.guild) if role.id == number), None)
+    chosen = number(place["role"])
+    return next((role for role in roles(where.guild) if role.id == chosen), None)
 
 
 def _check(errors: Errors, name: str, check: Callable, *args, **settings):
@@ -204,7 +204,7 @@ def _place_errors(place: Mapping[str, str], where: Place) -> Errors:
     if minutes is not None:
         _check(errors, "date", services.check_settings, rule_key="approval", duration_minutes=minutes)
     if place["reminder"]:
-        reminder = _number(place["reminder"])
+        reminder = number(place["reminder"])
         if reminder not in REMINDERS:
             errors["reminder"] = v.BallotError("Choose a reminder from the list.")
         elif minutes is None and not ({"date", "zone"} & errors.keys()):
@@ -291,8 +291,8 @@ def settings(draft: Draft) -> dict:
         "points": points,
         "max_grade": max_grade,
         "closes_at": closing_time(place),
-        "reminder_minutes": _number(place["reminder"]),
-        "eligible_role_id": _number(place["role"]),
+        "reminder_minutes": number(place["reminder"]),
+        "eligible_role_id": number(place["role"]),
         "mention_role": bool(place["mention"]),
         "quorum": place["quorum"],
         "blank_ballots": bool(place["blank"]),

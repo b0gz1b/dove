@@ -62,6 +62,7 @@ def _guild(number=1, name="Book Club", *channels, roles=(), manager=False):
     guild.member = SimpleNamespace(
         id=ME, roles=[SimpleNamespace(id=role) for role in roles],
         guild_permissions=discord.Permissions(manage_guild=manager),
+        pending=False, is_timed_out=lambda: False, flags=discord.MemberFlags(),
     )
     guild.fetch_member = AsyncMock(side_effect=lambda number: guild.member)
     return guild

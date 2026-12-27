@@ -3779,40 +3779,48 @@ async def _withdraw_suggestion(
 
 
 async def _correct_option(interaction: discord.Interaction, election_id: int, change):
-    """Apply a correction of the options. Return whether it was made, and what to answer.
-
-    `change` receives the poll, and returns an undo function, the suggestions to update and
-    the answer.
-    """
+    """Apply a correction of the options. Return whether it was made, and what to answer."""
     e = store.get(election_id, interaction.guild_id)
     if not e:
         return False, _t(interaction.guild_id, "Poll not found.")
+    try:
+        return True, await change_options(
+            interaction.client, e, change, lambda: can_manage(interaction, e)
+        )
+    except v.BallotError as err:
+        return False, _refusal_text(e.guild_id, err)
+
+
+async def change_options(client: discord.Client, e: Election, change, may_change=lambda: True):
+    """Correct the options of a poll. Raise `BallotError` if this can't be done: nothing changed.
+
+    `change` receives the poll, and returns an undo function, the suggestions to update and
+    the answer, which is returned.
+    """
     # The locks of opening, editing and approving: none may happen halfway through.
     async with _close_locks.setdefault(e.id, asyncio.Lock()):
         async with _option_approval_locks.setdefault(e.id, asyncio.Lock()):
             if store.get(e.id) is not e:
-                return False, _t(e.guild_id, "Poll not found.")
-            if not can_manage(interaction, e):
-                return False, _not_manager_text(e)
-            try:
-                undo, submissions, answer = change(e)
-            except v.BallotError as err:
-                return False, _refusal_text(e.guild_id, err)
+                raise v.BallotError("Poll not found.")
+            if not may_change():
+                raise v.BallotError(
+                    "Only the poll creator or someone with **Manage Server** can do that."
+                )
+            undo, submissions, answer = change(e)
             with _undoable_save():
                 try:
                     await store.save(e)
                 except Exception:
                     undo()
                     log.exception("Couldn't save the corrected options of election %s", e.id)
-                    schedule_refresh(interaction.client, e)  # it may have been shown changed
-                    return False, _t(
-                        e.guild_id,
-                        "The change couldn't be saved, so nothing changed. Please try again.",
-                    )
-            await _refresh_poll_message(interaction.client, e)
+                    schedule_refresh(client, e)  # it may have been shown changed
+                    raise v.BallotError(
+                        "The change couldn't be saved, so nothing changed. Please try again."
+                    ) from None
+            await _refresh_poll_message(client, e)
             for submission in submissions:
-                await _update_submission_message(interaction.client, e, submission)
-    return True, answer
+                await _update_submission_message(client, e, submission)
+    return answer
 
 
 class RenameOptionForm(_Form):
@@ -4542,16 +4550,15 @@ def _settings_refusal(
     return None
 
 
-async def _may_mention_in_poll(interaction: discord.Interaction, e: Election) -> bool:
+async def _may_mention_in_poll(member: discord.Member, guild: discord.Guild, e: Election) -> bool:
     """Say if someone could mention the poll's role in its channel, which may not be this one."""
-    guild = interaction.guild
     try:
         # Archived threads aren't in the cache.
         channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
             e.channel_id
         )
         return access.can_mention(
-            guild.get_role(e.eligible_role_id), channel.permissions_for(interaction.user)
+            guild.get_role(e.eligible_role_id), channel.permissions_for(member)
         )
     except DISCORD_ERRORS as exc:
         log.info("Couldn't check who can mention the role of election %s: %s", e.id, exc)
@@ -4890,6 +4897,24 @@ async def _create_poll(interaction: discord.Interaction, **poll) -> str | None:
             )
 
 
+async def _commands_are_restricted(client: discord.Client, member: discord.Member) -> bool:
+    """Tell whether the server's settings may keep someone from using `/election`.
+
+    Raises `BallotError` if Discord doesn't say.
+    """
+    if member.guild_permissions.manage_guild:
+        return False
+    try:
+        return await access.command_is_restricted(
+            client, member.guild, _command_ids.get("election")
+        )
+    except DISCORD_ERRORS as exc:
+        log.warning("Couldn't check who can use /election in server %s: %s", member.guild.id, exc)
+        raise v.BallotError(
+            "Discord couldn't check your permissions. Please try again."
+        ) from None
+
+
 async def post_poll(client: discord.Client, member: discord.Member, channel, **poll) -> Election:
     """Create a poll and post it in a channel, without a command. For the website (#231).
 
@@ -4905,17 +4930,9 @@ async def post_poll(client: discord.Client, member: discord.Member, channel, **p
     if not allowed:
         raise v.BallotError("You can't create polls in this channel.")
     guild = channel.guild
-    if not member.guild_permissions.manage_guild:
-        try:
-            restricted = await access.command_is_restricted(client, guild, _command_ids.get("election"))
-        except DISCORD_ERRORS as exc:
-            log.warning("Couldn't check who can use /election in server %s: %s", guild.id, exc)
-            raise v.BallotError(
-                "Discord couldn't check your permissions. Please try again."
-            ) from None
-        if restricted:
-            raise v.BallotError("This server limits who can use `/election`, so only people who "
-                                "manage the server can create polls here.")
+    if await _commands_are_restricted(client, member):
+        raise v.BallotError("This server limits who can use `/election`, so only people who "
+                            "manage the server can create polls here.")
     missing = access.missing_permissions(channel, channel.permissions_for(guild.me))
     if missing:
         labels = ", ".join(f"**{label}**" for label in missing)
@@ -5019,10 +5036,19 @@ async def _cancel_from_website(client: discord.Client, e: Election):
         )
 
 
+async def _rename_from_website(client: discord.Client, e: Election, *, name, new, language):
+    await change_options(client, e, lambda e: (*services.rename_option(
+        e, name, new, i18n.language_for(store, e.guild_id), language), None))
+
+
+# What Discord only offers as a command. The rest also has a button.
+_COMMANDS_ONLY = ("start", "cancel", "edit")
+
+
 async def manage_from_website(
-    client: discord.Client, guild_id: int, user_id: int, election_id: int, action: str
+    client: discord.Client, guild_id: int, user_id: int, election_id: int, action: str, **values
 ) -> None:
-    """Start, close or cancel a poll for someone signed in to the website.
+    """Change a poll for someone signed in to the website.
 
     Raises `BallotError` if they can't, or if the poll didn't change.
     """
@@ -5041,9 +5067,23 @@ async def manage_from_website(
             raise v.BallotError(
                 "Only the poll creator or someone with **Manage Server** can do that."
             )
+        if action in _COMMANDS_ONLY and await _commands_are_restricted(client, member):
+            raise v.BallotError("This server limits who can use `/election`, so only people who "
+                                "manage the server can do that here.")
+        if store.get(election_id) is not e:  # deleted while Discord was answering
+            raise v.BallotError("Poll not found.")
         await {
-            "start": open_election, "close": _close_from_website, "cancel": _cancel_from_website,
-        }[action](client, e)
+            "start": open_election,
+            "close": _close_from_website,
+            "cancel": _cancel_from_website,
+            "edit": lambda client, e, **changes: edit_poll(
+                client, member, member.guild, e, **changes),
+            "rename": _rename_from_website,
+            "remove": lambda client, e, name: change_options(client, e, lambda e: (
+                *services.remove_option(e, name, str(member.id)), None)),
+            "remove_description": lambda client, e, name: change_options(client, e, lambda e: (
+                *services.remove_description(e, name), None)),
+        }[action](client, e, **values)
 
     await _for_visitor(client, guild_id, user_id, manage)
 
@@ -5642,6 +5682,8 @@ async def start(interaction: discord.Interaction, election_id: int):
 async def open_election(client: discord.Client, e: Election):
     """Open the vote now. Raise `BallotError` if this can't be done: nothing changed."""
     async with _close_locks.setdefault(e.id, asyncio.Lock()):  # shutdown waits for it
+        if store.get(e.id) is not e:  # deleted in the meantime
+            raise v.BallotError("Poll not found.")
         if services.is_not_started(e):
             services.check_before_dates(e, time.time())
         undo = services.start_election(e)
@@ -5759,31 +5801,16 @@ async def edit(
             ephemeral=True,
         )
     await interaction.response.defer(ephemeral=True)
-    silenced = False
-    may_mention = True
-    if e.mention_role:  # before the lock, under which the reminder may be posted
-        may_mention = await _may_mention_in_poll(interaction, e)
-    async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
-        reminded = e.reminded_for is not None
-        try:
-            services.edit_election(
-                e,
-                title=title,
-                duration_minutes=duration_minutes,
-                start_at=start_at,
-                reminder_minutes=reminder_minutes,
-            )
-        except v.BallotError as err:
-            return await interaction.followup.send(
-                i18n.ballot_error(err, _language(e.guild_id)), ephemeral=True
-            )
-        changed = duration_minutes is not None or reminder_minutes is not None
-        if e.mention_role and reminded and changed and e.reminder_minutes:
-            # The reminder is posted again: that would let them mention a role they can't mention.
-            if not may_mention:
-                e.mention_role, silenced = False, True
-        await store.save(e)
-    await _refresh_poll_message(interaction.client, e)
+    try:
+        silenced = await edit_poll(
+            interaction.client, interaction.user, interaction.guild, e,
+            title=title, duration_minutes=duration_minutes, start_at=start_at,
+            reminder_minutes=reminder_minutes,
+        )
+    except v.BallotError as err:
+        return await interaction.followup.send(
+            i18n.ballot_error(err, _language(e.guild_id)), ephemeral=True
+        )
     text = _t(e.guild_id, "Poll updated.")
     if silenced:
         text += " " + _t(
@@ -5791,6 +5818,46 @@ async def edit(
             "The new reminder won't mention the role, because you can't mention it yourself.",
         )
     await interaction.followup.send(text, ephemeral=True)
+
+
+async def edit_poll(
+    client: discord.Client, member: discord.Member, guild: discord.Guild, e: Election,
+    *, seen: str | None = None, **changes,
+) -> bool:
+    """Change the settings of a poll, as `services.edit_election` does.
+
+    `seen` is the version that the person had on the screen: any other isn't changed. Return
+    whether the new reminder won't mention the role, because this member can't mention it.
+    Raises `BallotError` if this can't be done: nothing changed.
+    """
+    silenced = False
+    may_mention = True
+    if e.mention_role:  # before the lock, under which the reminder may be posted
+        may_mention = await _may_mention_in_poll(member, guild, e)
+    async with _close_locks.setdefault(e.id, asyncio.Lock()):  # an opening may be undone
+        if store.get(e.id) is not e:
+            raise v.BallotError("Poll not found.")
+        if seen is not None and seen != services.settings_version(e):
+            raise v.BallotError("This poll changed in the meantime. Check it, then try again.")
+        reminded = e.reminded_for is not None
+        undo = services.edit_election(e, **changes)
+        changed = any(changes.get(name) is not None
+                      for name in ("duration_minutes", "closes_at", "reminder_minutes"))
+        if e.mention_role and reminded and changed and e.reminder_minutes:
+            # The reminder is posted again: that would let them mention a role they can't mention.
+            if not may_mention:
+                e.mention_role, silenced = False, True
+        with _undoable_save():
+            try:
+                await store.save(e)
+            except Exception:
+                undo()
+                log.exception("Couldn't save the new settings of election %s", e.id)
+                raise v.BallotError(
+                    "The change couldn't be saved, so nothing changed. Please try again."
+                ) from None
+    await _refresh_poll_message(client, e)
+    return silenced
 
 
 async def _post_notice(bot: commands.Bot, e: Election, text: str, nonce: str):

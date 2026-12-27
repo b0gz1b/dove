@@ -681,6 +681,15 @@ def _check_before(date_options: dict, opening: float) -> None:
         raise v.BallotError(_OPENS_TOO_LATE)
 
 
+def settings_version(election: Election) -> str:
+    """Name the settings that `edit_election` changes, to notice that they changed."""
+    settings = (
+        election.status, election.title, election.starts_at, election.closes_at,
+        election.options.get("duration_minutes"), election.reminder_minutes,
+    )
+    return hashlib.sha256(repr(settings).encode()).hexdigest()[:16]
+
+
 def edit_election(
     election: Election,
     *,
@@ -688,10 +697,12 @@ def edit_election(
     duration_minutes: int | None = None,
     start_at: str | None = None,
     reminder_minutes: int | None = None,
-) -> None:
+    closes_at: float | None = None,
+):
     """Change a poll. A duration or reminder of 0 removes it.
 
-    Once voting is open, the title is fixed and the duration counts from now.
+    Once voting is open, the title is fixed, and the duration counts from now or `closes_at`
+    replaces it. Return a function that undoes the change, in case it can't be saved.
     """
     if not accepts_votes(election) and not is_not_started(election):
         raise v.BallotError(
@@ -706,10 +717,12 @@ def edit_election(
         )
     if title is not None:
         title = parse_title(title)
-    _check_minutes(duration_minutes or None, reminder_minutes or None)
+    now = time.time()
+    if closes_at is not None:
+        duration_minutes = (closes_at - now) / 60
+    _check_minutes(None if duration_minutes == 0 else duration_minutes, reminder_minutes or None)
     starts_at = _parse_start_at(start_at)
     reminder = election.reminder_minutes if reminder_minutes is None else reminder_minutes or None
-    now = time.time()
     if not election.is_open:
         duration = election.options.get("duration_minutes")
     else:
@@ -723,6 +736,15 @@ def edit_election(
 
     if starts_at is not None:
         check_before_dates(election, starts_at)
+
+    before = {name: getattr(election, name) for name in (
+        "title", "starts_at", "status", "reminded_for", "reminder_minutes", "closes_at",
+        "mention_role",  # the bot may change it too
+    )} | {"options": election.options.copy()}
+
+    def undo():
+        for name, value in before.items():
+            setattr(election, name, value)
 
     if title is not None:
         election.title = title
@@ -739,9 +761,10 @@ def edit_election(
                 election.options.pop("planned_duration", None)
             elif planned:
                 election.options["planned_duration"] = planned
-            election.closes_at = now + duration * 60 if duration else None
+            election.closes_at = closes_at or (now + duration * 60 if duration else None)
         else:
             election.options["duration_minutes"] = duration
+    return undo
 
 
 def reminder_is_due(election: Election, now: float) -> bool:

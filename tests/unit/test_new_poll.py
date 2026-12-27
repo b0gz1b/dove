@@ -39,8 +39,6 @@ def _server(number=1, *, manager=False, mentionable=True, **permissions):
     guild = _guild(number, "Book Club", channel, manager=manager)
     guild.by_category.return_value = [(None, [channel, guild.cached[100]])]
     guild.threads = []
-    guild.member.pending, guild.member.is_timed_out = False, lambda: False
-    guild.member.flags = discord.MemberFlags()
     guild.roles = []
     for role_id, name in ((number, "@everyone"), (ROLE, "Readers"), (51, "DOVE")):
         role = MagicMock(id=role_id, mentionable=mentionable)
