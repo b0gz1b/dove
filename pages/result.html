@@ -271,7 +271,7 @@
 <p>{{ ballot(data) }}
 {% if number %}<br><span class="muted">{{ t("Number {number} in the list of ballots without names.", number=number) }}</span>{% endif %}</p>
 {% endfor %}
-<p class="muted">{{ t("Only you see this.") }}</p>
+<p class="muted">{{ t("Only you see this. This poll also allows organisers to publish ballots with names.") if e.public_ballots else t("Only you see this.") }}</p>
 {% else %}
 <h2>{{ t("No ballot is recorded as yours") }}</h2>
 <p>{{ t("Either you didn't vote, or you erased your data since.") }}</p>

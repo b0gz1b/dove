@@ -172,7 +172,7 @@ Le bot ne parle que HTTP : un proxy inverse doit fournir le HTTPS. Pour activer 
 
 Si le site ne peut pas démarrer, le journal dit pourquoi et le bot fonctionne sans lui. Mettre à jour ou redémarrer le bot déconnecte tout le monde.
 
-**Avec votre propre proxy.** Envoyez toute l'adresse vers le port 8080 du bot, et limitez les requêtes de chaque visiteur, par exemple à 20 par minute pour `/sign-in` et `/callback` ensemble. DOVE ne lit jamais l'adresse des visiteurs : seul le proxy peut les distinguer. Vérifiez ce que le proxy enregistre sur les visiteurs, et ne le gardez que le temps annoncé dans votre politique.
+**Avec votre propre proxy.** Envoyez toute l'adresse vers le port 8080 du bot, et limitez les requêtes de chaque visiteur, par exemple à 20 par minute pour `/sign-in` et `/callback` ensemble. DOVE ne lit jamais l'adresse des visiteurs : seul le proxy peut les distinguer. Le proxy doit aussi recevoir une requête en entier avant de la transmettre, comme nginx le fait par défaut. Vérifiez ce que le proxy enregistre sur les visiteurs, et ne le gardez que le temps annoncé dans votre politique.
 
 Avec Docker, `compose.yaml` ne publie pas le port. Un proxy dans un conteneur peut rejoindre le réseau du bot, `compose_default` avec les répertoires ci-dessus, et le trouver à `dove:8080`. Pour un proxy installé sur la même machine, créez `compose.override.yaml` à côté de `compose.yaml` :
 

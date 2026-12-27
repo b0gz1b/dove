@@ -825,3 +825,10 @@ def test_files_are_written_one_at_a_time_away_from_the_bot(tmp_path, monkeypatch
         assert len(threads) == 2 and threading.main_thread() not in threads
 
     _run(tmp_path, scenario, _guild(manager=True))
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_voters_are_told_if_organisers_can_publish_names(tmp_path, public):
+    own = _own(_see(tmp_path, **_closed("plurality", ["Dune"]) | {
+        "ballots": {str(ME): "Dune"}, "public_ballots": public}))
+    assert "Only you see this." in own and ("publish ballots with names" in own) == public

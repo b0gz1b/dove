@@ -21,6 +21,7 @@ _FR = {
     "Your ballot was counted": "Votre bulletin a été compté",
     "Your ballots were counted": "Vos bulletins ont été comptés",
     "Number {number} in the list of ballots without names.": "Numéro {number} dans la liste des bulletins sans noms.",
+    "Only you see this. This poll also allows organisers to publish ballots with names.": "Vous seul voyez ceci. Ce sondage permet aussi aux organisateurs de publier les bulletins avec les noms.",
     "Only you see this.": "Vous seul voyez ceci.",
     "No ballot is recorded as yours": "Aucun bulletin n'est enregistré comme le vôtre",
     "Either you didn't vote, or you erased your data since.": "Soit vous n'avez pas voté, soit vous avez effacé vos données depuis.",
