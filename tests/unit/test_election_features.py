@@ -1097,6 +1097,9 @@ def test_concurrent_option_approvals_cannot_exceed_limit(tmp_path, monkeypatch):
     )
     channel = MagicMock()
     monkeypatch.setattr(bot, "store", store)
+    # Those that other tests waited for belong to their event loop.
+    monkeypatch.setattr(bot, "_close_locks", {})
+    monkeypatch.setattr(bot, "_option_approval_locks", {})
     monkeypatch.setattr(bot, "_update_submission_message", AsyncMock())
     monkeypatch.setattr(bot, "_refresh_poll_message", AsyncMock())
     monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
