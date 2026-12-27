@@ -41,7 +41,7 @@ def _channel(number, kind=discord.TextChannel, *, private=False, role=None, **pe
     """`role`: only the people who have it see the channel."""
     channel = MagicMock(spec=kind, id=number)
     channel.permissions_for.side_effect = lambda member: discord.Permissions(
-        **(permissions or {"view_channel": True})
+        **(permissions or {"view_channel": True, "read_message_history": True})
         if role is None or role in [r.id for r in member.roles] else {}
     )
     if kind is discord.Thread:
@@ -134,6 +134,19 @@ def test_only_polls_in_channels_the_person_sees(tmp_path, channel, seen, status)
         assert _titles(await site.page()) == ["Next book"] * seen
 
     _run(tmp_path, scenario, guild)
+
+
+@pytest.mark.parametrize("status", ["open", "closed", "cancelled"])
+def test_finished_polls_take_the_right_to_read_old_messages(tmp_path, status):
+    async def scenario(site):
+        await _poll(site.store, "Not mine", status=status, channel=200)
+        await _poll(site.store, "Mine", status=status, channel=200, creator_id=ME)
+        assert ("Not mine" in _titles(await site.page())) is (status == "open")
+        assert "Mine" in _titles(await site.page())
+        answer = await site.client.get("/servers/1/polls/1")
+        assert answer.status == (200 if status == "open" else 404)
+
+    _run(tmp_path, scenario, _guild(1, "Book Club", _channel(200, view_channel=True)))
 
 
 @pytest.mark.parametrize("error, seen", [

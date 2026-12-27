@@ -73,7 +73,7 @@ Réglages facultatifs de `/election create` :
 
 ### Commandes
 
-Les commandes marquées * sont réservées au créateur du sondage et aux membres ayant la permission **Gérer le serveur**. Toutes les commandes `/settings` exigent **Gérer le serveur**. Les commandes ne trouvent que les sondages des salons que vous pouvez voir.
+Les commandes marquées * sont réservées au créateur du sondage et aux membres ayant la permission **Gérer le serveur**. Toutes les commandes `/settings` exigent **Gérer le serveur**. Les commandes ne trouvent que les sondages des salons que vous pouvez voir. Pour les sondages terminés, il faut aussi la permission **Voir les anciens messages** dans leur salon, sauf pour les personnes qui les gèrent.
 
 | Usage | Commandes |
 |---|---|
