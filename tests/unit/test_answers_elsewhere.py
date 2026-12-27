@@ -11,7 +11,9 @@ from store import Store
 def _interaction(user_id, channel_id, manage_guild=False):
     interaction = MagicMock(guild_id=1, channel_id=channel_id)
     interaction.user = SimpleNamespace(id=user_id, display_name="Someone")
-    interaction.permissions = SimpleNamespace(manage_guild=manage_guild)
+    interaction.permissions = SimpleNamespace(
+        manage_guild=manage_guild, read_message_history=True
+    )
     interaction.response.defer = AsyncMock()
     interaction.response.send_message = AsyncMock()
     interaction.followup.send = AsyncMock()

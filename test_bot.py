@@ -29,7 +29,7 @@ def fake_interaction(uid, guild=1):
     i.user = SimpleNamespace(id=uid, display_name=f"Candidate {uid}")
     i.guild_id = guild
     i.channel_id = 10
-    i.permissions = SimpleNamespace(manage_guild=False)
+    i.permissions = SimpleNamespace(manage_guild=False, read_message_history=True)
     i.client = MagicMock()
     i.client.get_channel.return_value = proposal_channel
     i.response.send_message = AsyncMock()
