@@ -38,11 +38,11 @@ def _error(kind, code):
 
 
 def _channel(number, kind=discord.TextChannel, *, private=False, role=None, **permissions):
-    """`role`: only the people who have it see the channel."""
+    """`role`: only the people who have it see the channel. Old messages can be read by default."""
+    allowed = {"read_message_history": True} | (permissions or {"view_channel": True})
     channel = MagicMock(spec=kind, id=number)
     channel.permissions_for.side_effect = lambda member: discord.Permissions(
-        **(permissions or {"view_channel": True, "read_message_history": True})
-        if role is None or role in [r.id for r in member.roles] else {}
+        **allowed if role is None or role in [r.id for r in member.roles] else {}
     )
     if kind is discord.Thread:
         channel.is_private.return_value = private
@@ -136,17 +136,30 @@ def test_only_polls_in_channels_the_person_sees(tmp_path, channel, seen, status)
     _run(tmp_path, scenario, guild)
 
 
-@pytest.mark.parametrize("status", ["open", "closed", "cancelled"])
-def test_finished_polls_take_the_right_to_read_old_messages(tmp_path, status):
-    async def scenario(site):
-        await _poll(site.store, "Not mine", status=status, channel=200)
-        await _poll(site.store, "Mine", status=status, channel=200, creator_id=ME)
-        assert ("Not mine" in _titles(await site.page())) is (status == "open")
-        assert "Mine" in _titles(await site.page())
-        answer = await site.client.get("/servers/1/polls/1")
-        assert answer.status == (200 if status == "open" else 404)
+@pytest.mark.parametrize("cached", [True, False])
+@pytest.mark.parametrize("status, creator, manager, seen", [
+    ("open", CREATOR, False, True), ("closed", CREATOR, False, False),
+    ("cancelled", CREATOR, False, False), ("closed", ME, False, True),
+    ("closed", CREATOR, True, True),
+])
+def test_finished_polls_follow_the_right_to_read_old_messages(
+    tmp_path, cached, status, creator, manager, seen
+):
+    channel = _channel(200, view_channel=True, read_message_history=False)
+    guild = _guild(1, "Book Club", channel, manager=manager)
+    if not cached:
+        del guild.cached[200]
+        guild.fetch_channel.side_effect = None
+        guild.fetch_channel.return_value = channel
 
-    _run(tmp_path, scenario, _guild(1, "Book Club", _channel(200, view_channel=True)))
+    async def scenario(site):
+        await _poll(site.store, "Next book", status=status, channel=200, creator_id=creator)
+        page = await site.page()
+        assert _titles(page) == ["Next book"] * seen and "may be missing" not in page
+        page = await site.page("/servers/1/polls/1", 200 if seen else 404)
+        assert ("Next book" in page) is seen
+
+    _run(tmp_path, scenario, guild)
 
 
 @pytest.mark.parametrize("error, seen", [
