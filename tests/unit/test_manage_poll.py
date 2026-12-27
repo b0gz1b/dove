@@ -11,7 +11,9 @@ import pytest
 from test_dashboard import CREATOR, HIDDEN, ME, ROLE, _error, _own_locks, _poll
 from test_new_poll import POLLS, _run, _server
 from test_poll_page import _text
-from test_post_poll import CHANNEL, GUILD, MAY_RUN, MEMBER, P, _channel, _client, _person
+from test_post_poll import (
+    CHANNEL, GUILD, MAY_RUN, MEMBER, REAL_SLEEP, P, _channel, _client, _person,
+)
 from test_post_poll import _server as _real_server
 from test_post_poll import store as store  # a fixture
 
@@ -602,11 +604,13 @@ def test_a_poll_does_not_open_during_a_review_that_fails(store, monkeypatch):
     monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
     channel, e = _setup(**_suggested("Ulysses"))
 
-    async def fails(*_):
-        await asyncio.sleep(0.05)
-        raise OSError("disk full")
+    save = AsyncMock(side_effect=[OSError("disk full"), None])
 
-    monkeypatch.setattr(store, "save", fails)
+    async def slow(*elections):
+        await REAL_SLEEP(0.05)
+        await save(*elections)
+
+    monkeypatch.setattr(store, "save", slow)
 
     async def scenario():
         return await asyncio.gather(
