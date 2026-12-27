@@ -985,6 +985,41 @@ def approved_name(election: Election, proposal: OptionSubmission) -> str:
     return name
 
 
+def review_suggestion(election: Election, submission_id: int, reviewer_id: str, *, accept: bool):
+    """Approve or reject a suggestion. Return it, and a function that undoes this.
+
+    Other suggestions can arrive before it is undone: they stay.
+    """
+    if election.status not in ("submitting", "nominating"):
+        raise v.BallotError("Suggestions can only be approved or rejected before voting opens.")
+    proposal = next((s for s in election.pending_options if s.id == submission_id), None)
+    if proposal is None:
+        raise v.BallotError("No suggestion with that number is waiting for approval.")
+    if accept and len(election.candidates) >= 25:
+        raise v.BallotError("This poll already has 25 options, the maximum.")
+    before = proposal.name, proposal.review_status, proposal.reviewed_by
+    position = election.pending_options.index(proposal)
+    if accept:
+        name = proposal.name = approved_name(election, proposal)
+        election.candidates.append(name)
+        election.option_submitters[name] = proposal.user_id
+        if proposal.description:
+            election.option_descriptions[name] = proposal.description
+    election.pending_options.remove(proposal)
+    proposal.review_status = "approved" if accept else "rejected"
+    proposal.reviewed_by = reviewer_id
+
+    def undo():
+        if accept:
+            election.candidates.remove(name)
+            election.option_submitters.pop(name, None)
+            election.option_descriptions.pop(name, None)
+        proposal.name, proposal.review_status, proposal.reviewed_by = before
+        election.pending_options.insert(position, proposal)
+
+    return proposal, undo
+
+
 def _drop_proxy(election: Election, giver_id: str, *, by_giver: bool = True) -> str | None:
     """Remove a voter's proxy, with any ballot its holder cast. Return the holder."""
     holder = election.procurations.pop(giver_id, None)

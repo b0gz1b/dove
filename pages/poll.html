@@ -96,6 +96,9 @@
 {% if limited %}
 <p>{{ t("This server limits who can use DOVE's commands, so only people who manage the server can start, change or call off a poll on this website.") }}</p>
 {% endif %}
+{% if e.pending_options and state == "collecting" %}
+<p><a class="button" href="{{ address }}/suggestions">{{ tn(e.pending_options | length, "Review {count} suggested option", "Review {count} suggested options") }}</a></p>
+{% endif %}
 {% if e.is_open %}
 <p><a class="more" href="{{ address }}/close">{{ t("Close and count now") }}</a></p>
 {% elif not limited %}

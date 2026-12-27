@@ -18,7 +18,7 @@ from test_post_poll import store as store  # a fixture
 import bot
 import services
 import voting as v
-from store import Store
+from store import OptionSubmission, Store
 
 __all__ = ["_own_locks"]  # a fixture that applies by itself
 
@@ -513,3 +513,86 @@ def test_the_bot_refuses_a_change_made_from_an_old_page(store):
         else:
             with pytest.raises(v.BallotError, match="changed in the meantime"):
                 asyncio.run(asked)
+
+
+# ---- reviewing suggestions --------------------------------------------------
+def _suggested(*names, **fields):
+    waiting = [OptionSubmission(number, name, "", "7") for number, name in enumerate(names, 1)]
+    return {"status": "submitting", "pending_options": waiting, "option_submissions": list(waiting)} | fields
+
+
+def test_suggestions_are_reviewed(tmp_path):
+    async def scenario(site):
+        asked = _notes(site)
+        e = await _poll(site.store, "Next book", channel=POLLS, creator_id=ME, **_suggested("<i>Ulysses", "Persuasion"))
+        e.pending_options[1].description = "By Austen"
+        assert "Review 2 suggested options" in await site.get(PAGE)
+        page = await site.client.get(f"{PAGE}/suggestions")
+        page = await page.text()
+        assert "&lt;i&gt;Ulysses" in page and "By Austen" in page
+        for number, decision in (("1", "approve"), ("2", "reject")):
+            assert await site.send(f"{PAGE}/suggestions", number=number, decision=decision) == f"{PAGE}/suggestions"
+        for sent in ({"number": "x", "decision": "reject"}, {"number": "1", "decision": "keep"}, {}):
+            await site.send(f"{PAGE}/suggestions", 400, **sent)
+        assert asked == [("review", {"submission_id": 1, "accept": True}),
+                         ("review", {"submission_id": 2, "accept": False})]
+        e.pending_options.clear()
+        assert "No suggestions are waiting" in await site.get(f"{PAGE}/suggestions")
+        assert "suggested option" not in await site.get(PAGE)
+
+    _run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("fields, status", [
+    ({"creator_id": CREATOR}, 403), ({"channel": HIDDEN}, 404), ({"status": "open"}, 303),
+])
+def test_who_reviews_suggestions_and_when(tmp_path, fields, status):
+    async def scenario(site):
+        asked = _notes(site)
+        await _poll(site.store, "Next book",
+                    **{"channel": POLLS, "creator_id": ME} | _suggested("Ulysses") | fields)
+        await site.get(f"{PAGE}/suggestions", status)
+        await site.send(f"{PAGE}/suggestions", status, number="1", decision="approve")
+        assert "suggested option" not in await site.get(PAGE, 404 if status == 404 else 200)
+        assert asked == []
+
+    _run(tmp_path, scenario)
+
+
+def test_a_suggestion_that_cannot_be_approved(tmp_path):
+    async def scenario(site):
+        _notes(site, v.BallotError("This poll already has 25 options, the maximum."))
+        await _poll(site.store, "Next book", channel=POLLS, creator_id=ME, **_suggested("Ulysses"))
+        page = await site.send(f"{PAGE}/suggestions", 422, number="1", decision="approve")
+        assert "already has 25 options" in page and "Ulysses" in page
+
+    _run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("accept", [True, False])
+@pytest.mark.parametrize("saved", [True, False])
+def test_the_bot_reviews_a_suggestion(store, monkeypatch, accept, saved):
+    monkeypatch.setattr(bot, "schedule_refresh", lambda *_: None)
+    updated = AsyncMock()
+    monkeypatch.setattr(bot, "_update_submission_message", updated)
+    channel, e = _setup(**_suggested("Ulysses", "Persuasion"))
+    e.pending_options[0].description = "By Joyce"
+    if not saved:
+        monkeypatch.setattr(store, "save", AsyncMock(side_effect=OSError("disk full")))
+
+    asked = bot.manage_from_website(
+        _client(channel), GUILD, MEMBER, e.id, "review", submission_id=1, accept=accept)
+    if saved:
+        asyncio.run(asked)
+    else:
+        with pytest.raises(v.BallotError, match="nothing changed"):
+            asyncio.run(asked)
+
+    approved = saved and accept
+    assert e.candidates == ["Dune", "Emma", "Ulysses"][:3 if approved else 2]
+    assert e.option_descriptions == ({"Ulysses": "By Joyce"} if approved else {})
+    assert [item.id for item in e.pending_options] == ([2] if saved else [1, 2])
+    status = ("approved" if accept else "rejected") if saved else None
+    first = e.option_submissions[0]
+    assert (first.review_status, first.reviewed_by) == (status, str(MEMBER) if saved else None)
+    assert updated.await_count == saved

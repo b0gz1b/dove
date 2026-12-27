@@ -1,0 +1,31 @@
+{# Approving or rejecting the options that members suggest #}
+{% extends "base.html" %}
+{% block title %}{{ t("Suggested options") }} · {{ e.title }} · DOVE{% endblock %}
+
+{% block content %}
+{% include "path.html" %}
+<p class="step"><a class="more" href="{{ address }}">{{ e.title }}</a></p>
+<h1>{{ t("Suggested options") }}</h1>
+{% if problem %}
+<div class="panel warning" role="alert">
+<p><strong>{{ problem }}</strong></p>
+</div>
+{% endif %}
+{% if e.candidates %}
+<p>{{ tn(e.candidates | length, "The poll has {count} option, and can have up to 25.", "The poll has {count} options, and can have up to 25.") }}</p>
+{% endif %}
+{% for suggestion in e.pending_options %}
+<section class="panel">
+<h2 id="s{{ suggestion.id }}">{{ suggestion.name }}</h2>
+{% if suggestion.description %}<p>{{ suggestion.description }}</p>{% endif %}
+<form class="answers actions" method="post" action="{{ address }}/suggestions">
+<input type="hidden" name="token" value="{{ session.form_token }}">
+<input type="hidden" name="number" value="{{ suggestion.id }}">
+<button class="button" name="decision" value="approve" aria-describedby="s{{ suggestion.id }}">{{ t("Approve") }}</button>
+<button class="button second" name="decision" value="reject" aria-describedby="s{{ suggestion.id }}">{{ t("Reject") }}</button>
+</form>
+</section>
+{% else %}
+<p>{{ t("No suggestions are waiting for approval.") }}</p>
+{% endfor %}
+{% endblock %}

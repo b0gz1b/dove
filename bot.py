@@ -4041,37 +4041,39 @@ async def _apply_option_review(
     *,
     accept: bool,
 ) -> tuple[OptionSubmission | None, str | None]:
-    lock = _option_approval_locks.setdefault(e.id, asyncio.Lock())
-    async with lock:
-        if not can_manage(interaction, e):
-            return None, _t(
-                e.guild_id, "Only the poll creator or someone with **Manage Server** can do "
-                            "that."
-            )
-        if e.status not in ("submitting", "nominating"):
-            return None, _t(e.guild_id, "Suggestions can only be approved or rejected before "
-                                        "voting opens.")
-        proposal = next((item for item in e.pending_options if item.id == submission_id), None)
-        if proposal is None:
-            return None, _t(e.guild_id, "No suggestion with that number is waiting for "
-                                        "approval.")
-        if accept and len(e.candidates) >= 25:
-            return None, _t(e.guild_id, "This poll already has 25 options, the maximum.")
+    """Approve or reject a suggestion. Return it, or why this can't be done."""
+    try:
+        return await review_suggestion(
+            e, submission_id, str(interaction.user.id), accept=accept,
+            may_review=lambda: can_manage(interaction, e),
+        ), None
+    except v.BallotError as err:
+        return None, _refusal_text(e.guild_id, err)
 
-        if accept:
+
+async def review_suggestion(
+    e: Election, submission_id: int, reviewer_id: str, *, accept: bool, may_review=lambda: True
+) -> OptionSubmission:
+    """Approve or reject a suggestion. The messages in Discord are left to update.
+
+    Raises `BallotError` if this can't be done: nothing changed.
+    """
+    async with _option_approval_locks.setdefault(e.id, asyncio.Lock()):
+        if not may_review():
+            raise v.BallotError(
+                "Only the poll creator or someone with **Manage Server** can do that."
+            )
+        proposal, undo = services.review_suggestion(e, submission_id, reviewer_id, accept=accept)
+        with _undoable_save():
             try:
-                proposal.name = services.approved_name(e, proposal)
-            except v.BallotError as err:
-                return None, i18n.ballot_error(err, _language(e.guild_id))
-            e.candidates.append(proposal.name)
-            e.option_submitters[proposal.name] = proposal.user_id
-            if proposal.description:
-                e.option_descriptions[proposal.name] = proposal.description
-        e.pending_options.remove(proposal)
-        proposal.review_status = "approved" if accept else "rejected"
-        proposal.reviewed_by = str(interaction.user.id)
-        await store.save(e)
-    return proposal, None
+                await store.save(e)
+            except Exception:
+                undo()
+                log.exception("Couldn't save a reviewed suggestion of election %s", e.id)
+                raise v.BallotError(
+                    "The change couldn't be saved, so nothing changed. Please try again."
+                ) from None
+    return proposal
 
 
 async def _review_option(
@@ -5041,6 +5043,15 @@ async def _rename_from_website(client: discord.Client, e: Election, *, name, new
         e, name, new, i18n.language_for(store, e.guild_id), language), None))
 
 
+async def _review_from_website(
+    client: discord.Client, e: Election, *, reviewer_id: str, submission_id: int, accept: bool
+):
+    proposal = await review_suggestion(e, submission_id, reviewer_id, accept=accept)
+    await _update_submission_message(client, e, proposal)
+    if accept:
+        schedule_refresh(client, e)
+
+
 # What Discord only offers as a command. The rest also has a button.
 _COMMANDS_ONLY = ("start", "cancel", "edit")
 
@@ -5081,6 +5092,8 @@ async def manage_from_website(
             "rename": _rename_from_website,
             "remove": lambda client, e, name: change_options(client, e, lambda e: (
                 *services.remove_option(e, name, str(member.id)), None)),
+            "review": lambda client, e, **review: _review_from_website(
+                client, e, reviewer_id=str(member.id), **review),
             "remove_description": lambda client, e, name: change_options(client, e, lambda e: (
                 *services.remove_description(e, name), None)),
         }[action](client, e, **values)

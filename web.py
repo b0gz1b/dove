@@ -862,6 +862,54 @@ async def correct_option(request: web.Request) -> web.Response:
     return _redirect(str(_address(e) / "edit"))
 
 
+async def _find_collecting(
+    request: web.Request,
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find a poll that collects options, managed by this person."""
+    found = await _find_managed(request)
+    if not isinstance(found, web.Response) and found[1].status not in ("submitting", "nominating"):
+        return _redirect(str(_address(found[1])))
+    return found
+
+
+def _show_suggestions(
+    request: web.Request, visit: dashboard.Visit, e: Election, problem: v.BallotError | None = None
+) -> web.Response:
+    """Show the suggestions waiting for approval."""
+    return render(
+        request, "suggestions.html", here=_address(e) / "suggestions",
+        status=HTTPStatus.UNPROCESSABLE_ENTITY if problem else 200,
+        server=visit.guild, only_server=_only_server(request), address=str(_address(e)), e=e,
+        problem=_refusal(problem, language_of(request)) if problem else "",
+    )
+
+
+async def suggestions(request: web.Request) -> web.Response:
+    """Show the suggestions waiting for approval."""
+    found = await _find_collecting(request)
+    return found if isinstance(found, web.Response) else _show_suggestions(request, *found)
+
+
+@form
+async def review_suggestion(request: web.Request) -> web.Response:
+    """Approve or reject a suggestion."""
+    found = await _find_collecting(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    answers = await request.post()
+    number, decision = _number(str(answers.get("number"))), answers.get("decision")
+    if number is None or decision not in ("approve", "reject"):
+        raise web.HTTPBadRequest
+    problem = await _manage(
+        request, e, "review", submission_id=number, accept=decision == "approve")
+    if problem:
+        found = await _find_collecting(request)
+        return found if isinstance(found, web.Response) else _show_suggestions(
+            request, visit, e, problem)
+    return _redirect(str(_address(e) / "suggestions"))
+
+
 # ---- creating a poll --------------------------------------------------------
 async def _new_poll_place(request: web.Request) -> new_poll.Place | web.Response:
     """Return where someone can create polls, or the page to show instead."""
@@ -1126,6 +1174,8 @@ def make_app(
     app.router.add_post("/servers/{server}/polls/{poll}/edit", save_edit)
     app.router.add_get("/servers/{server}/polls/{poll}/option", show_option)
     app.router.add_post("/servers/{server}/polls/{poll}/option", correct_option)
+    app.router.add_get("/servers/{server}/polls/{poll}/suggestions", suggestions)
+    app.router.add_post("/servers/{server}/polls/{poll}/suggestions", review_suggestion)
     app.router.add_get("/servers/{server}/polls/{poll}/{action}", confirm_action)
     app.router.add_post("/servers/{server}/polls/{poll}/{action}", do_action)
     app.router.add_get("/style.css", style)
