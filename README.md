@@ -124,6 +124,8 @@ Set these as environment variables or in a `.env` file:
 | `DISCORD_TOKEN` | Bot token (required) |
 | `BALLOTBOT_DB` | Path of the SQLite database. Default: `elections.json`; the container uses `/data/elections.json` |
 | `DEV_GUILD_ID` | Syncs commands to this server only, for development. Otherwise they are synced globally, which can take time to appear |
+| `WEB_BASE_URL` | Address of the optional [website](#website), such as `https://dove.example.org`. Empty: no website |
+| `WEB_HOST`, `WEB_PORT` | Where the bot listens for the website. Default: `127.0.0.1` and `8080`; the container uses `0.0.0.0` |
 
 ### From source
 
@@ -153,6 +155,49 @@ docker compose up -d
 ```
 
 To update, see [Backing up, restoring and upgrading](#backing-up-restoring-and-upgrading). To stay on a fixed version, set it in `.env`, for example `DOVE_IMAGE=ghcr.io/b0gz1b/dove:0.1.0`.
+
+### Website
+
+DOVE can also show polls and their results on a website, where members sign in with Discord. It is off by default, and nothing changes if you leave it off.
+
+Each person finds the polls of the channels they can see in Discord. Voting stays in Discord. The poll creator and people with **Manage Server** can also read the ballots without names and download the files of `/election export`. Every server that uses your bot gets the website, and its admins can turn it off with `/settings website`. Posted results then link to their page.
+
+The bot only speaks HTTP: a reverse proxy must provide HTTPS. To turn the website on:
+
+1. Complete your privacy policy from the current [PRIVACY.md](PRIVACY.md), including what your proxy records, and publish it. Put its address in the Discord Developer Portal, under **General Information**: the pages of the website link to it.
+2. Choose an address used by nothing else, such as `dove.example.org`, and make it lead to your proxy. Sign-in cookies must not be shared with another site, and links already posted in Discord stop working if it changes.
+3. In the Developer Portal, under **OAuth2**, add `https://dove.example.org/callback` to the redirects. No client secret is needed.
+4. Set up the proxy, as described below.
+5. Add `WEB_BASE_URL=https://dove.example.org` to `.env` and restart the bot (`docker compose up -d` with Docker). The log shows `The website is at`.
+
+If the website can't start, the log says why and the bot works without it. Updating or restarting the bot signs everyone out.
+
+**With your own proxy.** Send the whole address to port 8080 of the bot, and limit the requests of each visitor, for example to 20 a minute for `/sign-in` and `/callback` together. DOVE never reads visitors' addresses, so only the proxy can tell them apart. Look at what the proxy records about visitors, and keep it only as long as your policy says.
+
+With Docker, `compose.yaml` doesn't publish the port. A proxy in a container can join the network of the bot, `compose_default` with the directories above, and find it at `dove:8080`. For a proxy installed on the same machine, create `compose.override.yaml` next to `compose.yaml`:
+
+```yaml
+services:
+  dove:
+    ports:
+      - "127.0.0.1:8080:8080"
+```
+
+If the proxy is on another machine, put the private address of the bot's machine instead of `127.0.0.1`. The traffic between the two isn't encrypted, so use a network you trust, and never publish this port on the internet.
+
+**Without a proxy.** [`deploy/caddy`](deploy/caddy) is an example with [Caddy](https://caddyserver.com), which gets the HTTPS certificate by itself. It has the limits above and records no visitor's address. Ports 80 and 443 must be free and reachable from the internet. Start the bot first, then run this from the copy of the repository:
+
+```bash
+mkdir -p /opt/appdata/compose/caddy
+cp deploy/caddy/* /opt/appdata/compose/caddy/
+cd /opt/appdata/compose/caddy
+echo "SITE=dove.example.org" > .env
+docker compose up -d --build
+```
+
+It is separate from the bot, so a problem there can't stop votes or updates. You update it yourself, by copying the files again and running the last command.
+
+To turn the website off, remove `WEB_BASE_URL` and restart the bot. Links already posted stop working.
 
 ### Backing up, restoring and upgrading
 

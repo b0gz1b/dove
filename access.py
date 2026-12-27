@@ -203,7 +203,7 @@ class Answers:
     kind and, unless it is about nobody in particular, ends with the person's ID.
     """
 
-    KEEP = 60  # seconds
+    KEEP = 60  # seconds. PRIVACY.md gives this limit
     TIMEOUT = 5  # with the wait for a turn, and when discord.py waits because of Discord's limits
     MAX_PER_PERSON = 60  # requests in KEEP seconds
     MAX_AT_ONCE = 3  # for the whole website, as Discord's limits are shared with the rest of the bot

@@ -55,6 +55,7 @@ MAX_CONNECTIONS = 64
 CONNECTION_TIMEOUT = 30  # seconds in all, from opening a connection to the end of the answer
 FORM_TIMEOUT = 5  # seconds to send a form
 MAX_FORM_SIZE = 64 * 1024  # bytes: 25 long options in any alphabet, once encoded
+CLEAN_UP_EVERY = 60  # seconds
 BALLOTS_ON_A_PAGE = 100
 FILE_TIMEOUT = 3  # seconds to wait for another file being written
 FILES = {"csv": "text/csv", "json": "application/json"}
@@ -832,6 +833,18 @@ async def _show_errors(request: web.Request, handler) -> web.StreamResponse:
     return response
 
 
+async def _drop_sessions(app: web.Application):
+    """Forget the people whose session ended, even if nobody visits: PRIVACY.md says when."""
+    async def regularly():
+        while True:
+            await asyncio.sleep(CLEAN_UP_EVERY)
+            app[_SESSIONS].drop_expired()
+
+    task = asyncio.create_task(regularly())
+    yield
+    task.cancel()
+
+
 async def _add_headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers.update(HEADERS)
     # One request per connection, so that CONNECTION_TIMEOUT never cuts a second one.
@@ -853,6 +866,7 @@ def make_app(
     app[_PAGES] = load_pages()
     app[_STYLE] = (PAGES / "style.css").read_text(encoding="utf-8")
     app.on_response_prepare.append(_add_headers)
+    app.cleanup_ctx.append(_drop_sessions)
     app.router.add_get("/", home)
     app.router.add_get("/servers/{server}", server_polls)
     app.router.add_get("/servers/{server}/new", start_new_poll)
