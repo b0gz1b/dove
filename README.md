@@ -172,7 +172,7 @@ The bot only speaks HTTP: a reverse proxy must provide HTTPS. To turn the websit
 
 If the website can't start, the log says why and the bot works without it. Updating or restarting the bot signs everyone out.
 
-**With your own proxy.** Send the whole address to port 8080 of the bot, and limit the requests of each visitor, for example to 20 a minute for `/sign-in` and `/callback` together. DOVE never reads visitors' addresses, so only the proxy can tell them apart. Look at what the proxy records about visitors, and keep it only as long as your policy says.
+**With your own proxy.** Send the whole address to port 8080 of the bot, and limit the requests of each visitor, for example to 20 a minute for `/sign-in` and `/callback` together. DOVE never reads visitors' addresses, so only the proxy can tell them apart. The proxy should also receive a whole request before passing it on, as nginx does by default. Look at what the proxy records about visitors, and keep it only as long as your policy says.
 
 With Docker, `compose.yaml` doesn't publish the port. A proxy in a container can join the network of the bot, `compose_default` with the directories above, and find it at `dove:8080`. For a proxy installed on the same machine, create `compose.override.yaml` next to `compose.yaml`:
 

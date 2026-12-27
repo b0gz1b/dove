@@ -28,5 +28,8 @@
 			ipv6_prefix 64
 		}
 	}
-	reverse_proxy dove:8080
+	reverse_proxy dove:8080 {
+		# Receive the whole request before opening a connection to DOVE, which accepts few of them.
+		request_buffers 16KiB
+	}
 }
