@@ -53,7 +53,7 @@ from counting import (
     export_files,
     tally as tally,  # for the tests
 )
-from store import Election, OptionSubmission, Store
+from store import FINISHED, Election, OptionSubmission, Store
 
 log = logging.getLogger("ballotbot")
 
@@ -2716,7 +2716,7 @@ async def _shown_poll(interaction: discord.Interaction, election_id: int) -> Ele
     e = store.get(election_id, interaction.guild_id)
     if e is None:
         text = _t(interaction.guild_id, "Poll not found.")
-    elif not await _can_see(interaction, e):
+    elif not await _can_see(interaction, e, shown=True):
         text = _t(interaction.guild_id, "There is no poll #{id} on this server.", id=election_id)
     elif e.status != "closed":
         text = _t(e.guild_id, "Results appear when the poll closes.")
@@ -5000,7 +5000,7 @@ async def copy_poll(interaction: discord.Interaction, message: discord.Message):
     guild_id = interaction.guild_id
     e = next((e for e in store.in_guild(guild_id) if e.message_id == message.id), None)
     # The same answer for a poll the person can't see, so as not to reveal it.
-    if e is None or not await _can_see(interaction, e):
+    if e is None or not await _can_see(interaction, e, shown=True):
         return await interaction.response.send_message(
             _t(guild_id, "This isn't a poll. Use this on the message where DOVE posted a poll."),
             ephemeral=True,
@@ -5578,20 +5578,31 @@ async def _send_lines(interaction: discord.Interaction, lines: list[str]):
         send = interaction.followup.send
 
 
-def _known_to_see(interaction: discord.Interaction, e: Election) -> bool | None:
-    """Tell whether the caller can see a poll, without asking Discord. None: unknown."""
+def _known_to_see(
+    interaction: discord.Interaction, e: Election, *, shown: bool = False
+) -> bool | None:
+    """Tell whether the caller can see a poll, without asking Discord. None: unknown.
+
+    `shown`: they used a message about this poll, so a finished one needs nothing more.
+    """
+    permissions = getattr(interaction, "permissions", None)
     if interaction.channel_id == e.channel_id:
-        return True
-    return access.can_see_channel(
-        interaction.guild.get_channel_or_thread(e.channel_id), interaction.user
-    )
+        return (
+            shown or e.status not in FINISHED or can_manage(interaction, e)
+            or bool(permissions and permissions.read_message_history)
+        )
+    channel = interaction.guild.get_channel_or_thread(e.channel_id)
+    if shown:
+        return access.can_see_channel(channel, interaction.user)
+    return access.can_find(channel, interaction.user, e, permissions)
 
 
-async def _can_see(interaction: discord.Interaction, e: Election) -> bool:
-    known = _known_to_see(interaction, e)
+async def _can_see(interaction: discord.Interaction, e: Election, *, shown: bool = False) -> bool:
+    known = _known_to_see(interaction, e, shown=shown)
     if known is None:
         known = await access.can_see(
-            interaction.guild, interaction.user, e, getattr(interaction, "permissions", None)
+            interaction.guild, interaction.user, e, getattr(interaction, "permissions", None),
+            shown=shown,
         )
     return bool(known)  # not shown if Discord couldn't say
 

@@ -73,7 +73,7 @@ Optional settings of `/election create`:
 
 ### Commands
 
-Commands marked with * are limited to the poll creator and members with **Manage Server**. All `/settings` commands require **Manage Server**. Commands only find polls in channels you can see.
+Commands marked with * are limited to the poll creator and members with **Manage Server**. All `/settings` commands require **Manage Server**. Commands only find polls in channels you can see. Finished polls also need the **Read Message History** permission in their channel, unless you manage them.
 
 | Purpose | Commands |
 |---|---|
