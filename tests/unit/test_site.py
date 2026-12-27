@@ -116,6 +116,15 @@ def test_the_page_has_every_text_in_both_languages():
         assert f'for="{field}"' in html, field
 
 
+def test_the_page_says_that_an_agent_wrote_it():
+    html = (SITE / "index.html").read_text(encoding="utf-8")
+    code = (SITE / "app.js").read_text(encoding="utf-8")
+
+    assert re.search(r'<footer>\s*<p [^>]*data-i18n="written_by">Written by an AI agent', html)
+    assert 'written_by: "Written by an AI agent' in code
+    assert 'written_by: "Écrit par un agent d\'IA' in code
+
+
 def test_the_site_stays_out_of_the_image():
     assert "site" not in (ROOT / "Dockerfile").read_text(encoding="utf-8").split()
     assert "site" in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()

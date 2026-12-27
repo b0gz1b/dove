@@ -12,7 +12,7 @@
 
 *Image créée à partir des vrais messages du bot, avec des bulletins fictifs. L'affichage dans Discord peut légèrement différer.*
 
-DOVE est déjà utilisé mais encore jeune : jusqu'à la version 1.0, une mise à jour peut modifier son fonctionnement.
+DOVE est prêt pour un usage courant. Les mises à jour ne changent pas la façon dont les sondages existants sont comptés, et les [numéros de version](#mettre-à-jour) indiquent aux personnes qui l'hébergent quand une mise à jour peut leur demander une action.
 
 - [Méthodes de vote](#méthodes-de-vote)
 - [Utilisation](#utilisation)
@@ -73,7 +73,7 @@ Réglages facultatifs de `/election create` :
 
 ### Commandes
 
-Les commandes marquées * sont réservées au créateur du sondage et aux membres ayant la permission **Gérer le serveur**. Toutes les commandes `/settings` exigent **Gérer le serveur**. Les commandes ne trouvent que les sondages des salons que vous pouvez voir.
+Les commandes marquées * sont réservées au créateur du sondage et aux membres ayant la permission **Gérer le serveur**. Toutes les commandes `/settings` exigent **Gérer le serveur**. Les commandes ne trouvent que les sondages des salons que vous pouvez voir. Pour les sondages terminés, il faut aussi la permission **Voir les anciens messages** dans leur salon, sauf pour les personnes qui les gèrent.
 
 | Usage | Commandes |
 |---|---|
@@ -106,7 +106,7 @@ Les commandes marquées * sont réservées au créateur du sondage et aux membre
 
 ### Bot déjà hébergé
 
-Le [bot hébergé](https://discord.com/oauth2/authorize?client_id=1582733083214483588) est ouvert à tout le monde et géré par [@b0gz1b](https://github.com/b0gz1b), qui maintient le projet. Consultez sa [politique de confidentialité](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) et ses [conditions d'utilisation](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). Il utilise toujours la dernière version du code de `main`.
+Le [bot hébergé](https://discord.com/oauth2/authorize?client_id=1582733083214483588) est ouvert à tout le monde et géré par [@b0gz1b](https://github.com/b0gz1b), qui maintient le projet. Consultez sa [politique de confidentialité](https://gist.github.com/b0gz1b/5b21652370eaa32cce50a67a6d4ca835) et ses [conditions d'utilisation](https://gist.github.com/b0gz1b/d6002b162d1781a02014170b0cad4f7e). Il utilise toujours la dernière version du code de `main`.
 
 Pour héberger le vôtre, suivez les étapes ci-dessous.
 
@@ -225,7 +225,7 @@ Le journal affiche `Logged in as` avec le nombre de sondages en cours. Après un
 
 #### Mettre à jour
 
-Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. Jusqu'à la version 1.0, un nouveau numéro central (0.**2**.0) peut demander une action de votre part, et un nouveau dernier numéro (0.1.**1**) n'apporte que des corrections.
+Les [releases](https://github.com/b0gz1b/dove/releases) décrivent les changements. À partir de la version 1.0, un nouveau premier numéro (**2**.0.0) peut demander une action de votre part, un nouveau numéro central (1.**1**.0) ajoute des fonctions sans rien vous demander, et un nouveau dernier numéro (1.0.**1**) n'apporte que des corrections.
 
 Avec Docker, le [timer](#déploiement-continu) fait tout cela de lui-même. Sans lui, modifiez d'abord `DOVE_IMAGE` si vous l'avez défini, puis lancez ces commandes. La copie est faite avant que la nouvelle version n'ouvre la base :
 
