@@ -78,7 +78,7 @@ def test_a_new_count_without_an_option_says_so_too(store):
     e = _poll(store)
     e.ballots = {"1": ["A"], "2": ["B"]}
     services.close_election(e)
-    outcome = asyncio.run(bot._count_without(e, ["A"]))
+    outcome = asyncio.run(bot.count_without(e, ["A"]))
     assert "Quorum not reached" in bot.withdrawal_embed(e, ["A"], outcome).description
 
 
