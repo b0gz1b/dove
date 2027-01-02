@@ -40,8 +40,11 @@ def _error(kind, code):
 def _channel(number, kind=discord.TextChannel, *, private=False, role=None, **permissions):
     """`role`: only the people who have it see the channel."""
     channel = MagicMock(spec=kind, id=number)
+    default_perms = {"view_channel": True}
+    if kind is discord.TextChannel:
+        default_perms["read_message_history"] = True
     channel.permissions_for.side_effect = lambda member: discord.Permissions(
-        **(permissions or {"view_channel": True})
+        **(permissions or default_perms)
         if role is None or role in [r.id for r in member.roles] else {}
     )
     if kind is discord.Thread:

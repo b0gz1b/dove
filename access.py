@@ -78,11 +78,16 @@ def reads_history(
         return False
 
 
+async def _ask_now(key: tuple, request: Callable[[], Awaitable]):
+    return await request()
+
+
 async def can_see(
     guild: discord.Guild,
     member: discord.Member,
     e: Election,
     permissions: discord.Permissions | None,
+    ask=_ask_now,
     *,
     shown: bool = False,
 ) -> bool | None:
@@ -91,18 +96,18 @@ async def can_see(
 
     Without the members intent, the roles of a cached member can be out of date. Pass the member
     of an interaction, or one just fetched. `permissions` are the same as for `can_manage`.
+    `ask` makes the requests to Discord: `Answers.ask` reuses recent answers.
     `shown`: a message about this poll is on their screen, so only its channel matters.
     """
     try:
-        channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
-            e.channel_id
+        channel = guild.get_channel_or_thread(e.channel_id) or await ask(
+            ("channel", e.channel_id), lambda: guild.fetch_channel(e.channel_id)
         )
-        known = (
-            can_see_channel(channel, member) if shown
-            else can_find(channel, member, e, permissions)
-        )
+        known = can_see_channel(channel, member) if shown else can_find(channel, member, e, permissions)
         if known is None:
-            await channel.fetch_member(member.id)  # NotFound if not in the thread
+            await ask(  # NotFound if not in the thread
+                ("thread", channel.id, member.id), lambda: channel.fetch_member(member.id)
+            )
             known = True
         return known
     except (discord.NotFound, discord.Forbidden) as exc:

@@ -2993,6 +2993,10 @@ def _results_view(e: Election, outcome: v.Outcome, *, requested: bool = False) -
     return {"view": view} if view.children else {}
 
 
+def _example_ranking(e: Election) -> str:
+    return describe_plain_ranking([[c] for c in e.candidates], e.candidates)
+
+
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
 class ProxyBallotView(_Menu):
     PAGE_SIZE = 24
