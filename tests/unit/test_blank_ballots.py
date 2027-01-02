@@ -12,6 +12,7 @@ import bot
 import i18n
 import services
 import voting as v
+from result_facts import facts_of
 from store import Store
 
 NAMES = ["Alpha", "Beta", "Gamma"]
@@ -116,13 +117,13 @@ def test_blank_ballots_never_reach_the_method(store, rule):
     e = _poll(store, rule, **settings)
     e.ballots = {str(n): BALLOTS[e.ballot_kind] for n in range(1, 4)}
     services.close_election(e)
-    expected, chart = bot.tally(e), bot._result_chart(e, bot.tally(e))
+    expected, chart = bot.tally(e), facts_of(e, bot.tally(e)).chart
     e.ballots = {"50": BLANK} | dict(e.ballots) | {"51": BLANK}
 
     for recompute in (False, True):
         assert bot.tally(e, recompute=recompute) == expected
     embed = bot.results_embed(e, bot.tally(e))
-    assert bot._result_chart(e, bot.tally(e)) == chart
+    assert facts_of(e, bot.tally(e)).chart == chart
     assert _fields(embed)["Ballots"] == "5, including 2 blank ones"
 
 

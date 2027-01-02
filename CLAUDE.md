@@ -25,6 +25,9 @@ The owner asked for these:
 
 - `voting.py`: rule registry (`_SPECS`), ballot parsing and tallying. No Discord code.
 - `services.py`: election workflows on top of `Store`. No Discord code.
+- `counting.py`: which ballots count, their published order, the count in a thread and the export. No Discord code.
+- `result_facts.py`: what to tell about a result (notices, ranking, chart, turnout), for Discord and the website. No Discord code.
+- `access.py`: what a server member may see and do.
 - `store.py`: `Election` dataclass and SQLite persistence.
 - `bot.py`: Discord views, embeds and slash commands. Put new logic in the modules above so it can be tested without Discord.
 - `backup.py`: copies the database; `deploy/dove-update.sh` runs it on the host before each update.
