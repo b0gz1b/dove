@@ -54,12 +54,18 @@ def find_zone(text: str) -> str:
                           "`America/Montreal`.") from None
 
 
-def label(timestamp: int, zone: str, language: str) -> str:
-    """Write a date as the name of an option."""
+def label(timestamp: float, zone: str, language: str) -> str:
+    """Write a date and its time, as in the name of an option."""
+    when = datetime.fromtimestamp(timestamp, zoneinfo.ZoneInfo(zone))
+    hour = f"{when:%Hh%M}" if language == "fr" else f"{when:%H:%M}"
+    return f"{day_label(timestamp, zone, language)} {hour} ({zone})"
+
+
+def day_label(timestamp: float, zone: str, language: str) -> str:
+    """Write a date without its time."""
     when = datetime.fromtimestamp(timestamp, zoneinfo.ZoneInfo(zone))
     days, months = _WRITTEN["fr" if language == "fr" else "en"]
-    hour = f"{when:%Hh%M}" if language == "fr" else f"{when:%H:%M}"
-    return f"{days[when.weekday()]} {when.day} {months[when.month - 1]} {when.year} {hour} ({zone})"
+    return f"{days[when.weekday()]} {when.day} {months[when.month - 1]} {when.year}"
 
 
 def _number_of(word: str, *names: list[str]) -> int | None:

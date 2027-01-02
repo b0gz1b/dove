@@ -11,6 +11,9 @@
 {% elif problem == "unavailable" %}
 <h1>{{ t("Signing in doesn't work right now") }}</h1>
 <p>{{ t("Please try again in a minute.") }}</p>
+{% elif problem == "discord" %}
+<h1>{{ t("Discord isn't answering") }}</h1>
+<p>{{ t("DOVE couldn't check which polls you can see, so it shows none. Please try again in a minute.") }}</p>
 {% else %}
 <h1>{{ t("Something went wrong") }}</h1>
 <p>{{ t("Please try again later.") }}</p>

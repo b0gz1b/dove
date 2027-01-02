@@ -2993,6 +2993,10 @@ def _results_view(e: Election, outcome: v.Outcome, *, requested: bool = False) -
     return {"view": view} if view.children else {}
 
 
+def _example_ranking(e: Election) -> str:
+    return describe_plain_ranking([[c] for c in e.candidates], e.candidates)
+
+
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
 class ProxyBallotView(_Menu):
     PAGE_SIZE = 24
@@ -4225,6 +4229,8 @@ class BallotBot(commands.Bot):
         self.website = web.Website(web.BotFacts(
             application_id=lambda: self.application_id,
             server_ids=lambda: {guild.id for guild in self.guilds} if self.is_ready() else None,
+            server=self.get_guild,
+            store=lambda: store,
         ))
 
     def _on_sigterm(self):

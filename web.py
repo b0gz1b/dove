@@ -11,19 +11,30 @@ import functools
 import hmac
 import logging
 import os
+import time
 import traceback
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import jinja2
 from aiohttp import web
 from yarl import URL
 
+import access
+import dashboard
+import dates
 import i18n
 import sign_in
+import voting as v
+
+if TYPE_CHECKING:
+    import discord
+
+    from store import Store
 
 log = logging.getLogger("ballotbot")
 
@@ -72,10 +83,12 @@ class Settings:
 
 @dataclass(frozen=True)
 class BotFacts:
-    """What the website asks the bot. Both return None while the bot isn't connected."""
+    """What the website asks the bot. The first two return None while the bot isn't connected."""
 
     application_id: Callable[[], int | None] = lambda: None
     server_ids: Callable[[], Collection[int] | None] = lambda: None
+    server: Callable[[int], discord.Guild | None] = lambda number: None
+    store: Callable[[], Store | None] = lambda: None
 
 
 def read_settings(environ: Mapping[str, str]) -> Settings | None:
@@ -148,6 +161,7 @@ _FACTS = web.AppKey("facts", BotFacts)
 _SESSIONS = web.AppKey("sessions", sign_in.Sessions)
 _ATTEMPTS = web.AppKey("attempts", sign_in.Attempts)
 _DISCORD = web.AppKey("discord", sign_in.Discord)
+_ANSWERS = web.AppKey("answers", access.Answers)
 
 
 def _cookie_name(request: web.Request, name: str) -> str:
@@ -178,22 +192,102 @@ def _same(one: str, other: str) -> bool:
     return hmac.compare_digest(one.encode(errors="replace"), other.encode(errors="replace"))
 
 
-def render(request: web.Request, page: str, *, status: int = 200, **values) -> web.Response:
+def _time_left(timestamp: float) -> tuple[str, int]:
+    """Say how far a date is, in the largest unit that gives at least two."""
+    minutes = max(1, int((timestamp - time.time()) // 60))
+    if minutes >= 2 * 24 * 60:
+        return "days", minutes // (24 * 60)
+    return ("hours", minutes // 60) if minutes >= 120 else ("minutes", minutes)
+
+
+def render(
+    request: web.Request, page: str, *, status: int = 200, here: URL = URL("/"), **values
+) -> web.Response:
+    """Make a page. `here` is its address, for the links that change the language."""
     language, session = language_of(request), session_of(request)
     if session:
         session.language = language  # keep the one just chosen with a link
 
-    def t(text: str, **parts) -> str:
+    def t(text: str, /, **parts) -> str:
         return i18n.translate(language, text, **parts)
 
+    def tn(count: int, one: str, many: str, /, **parts) -> str:
+        return t(one if v.is_singular(count, language) else many, count=count, **parts)
+
     html = request.app[_PAGES].get_template(page).render(
-        t=t, language=language, languages=LANGUAGES, session=session, **values
+        t=t, tn=tn, language=language, languages=LANGUAGES, session=session,
+        links={code: str(here.update_query(lang=code)) for code in LANGUAGES},
+        # Discord doesn't tell a website the person's time zone.
+        moment=lambda timestamp: dates.label(timestamp, "UTC", language),
+        day=lambda timestamp: dates.day_label(timestamp, "UTC", language),
+        time_left=_time_left, **values,
     )
     return web.Response(text=html, status=status, content_type="text/html")
 
 
+def _server_number(text: str) -> int | None:
+    """Read the number of a server in an address."""
+    return int(text) if text.isascii() and text.isdecimal() and len(text) <= 20 else None
+
+
 async def home(request: web.Request) -> web.Response:
-    return render(request, "home.html")
+    """Show the person's servers, or how to sign in."""
+    session, facts = session_of(request), request.app[_FACTS]
+    if session is None:
+        return render(request, "home.html", server=None)
+    shared = facts.server_ids()
+    if shared is None:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
+    numbers = session.account.server_ids & set(shared)
+    if len(numbers) == 1:
+        session.language = language_of(request)
+        return _redirect(f"/servers/{min(numbers)}")
+    servers = await dashboard.servers(
+        [guild for guild in map(facts.server, numbers) if guild],
+        session.account.user_id, facts.store(), request.app[_ANSWERS],
+    )
+    return render(request, "servers.html", servers=servers)
+
+
+async def server_polls(request: web.Request) -> web.Response:
+    """Show the polls of a server. A server that the person isn't in looks like a missing one."""
+    number = _server_number(request.match_info["server"])
+    if number is None:
+        raise web.HTTPNotFound
+    session, facts = session_of(request), request.app[_FACTS]
+    if session is None:
+        return render(request, "home.html", server=number, here=URL(f"/servers/{number}"))
+    if number not in session.account.server_ids:
+        raise web.HTTPNotFound
+    if facts.server_ids() is None:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
+    try:
+        visit = await dashboard.start_visit(
+            facts.server(number), session.account.user_id, request.app[_ANSWERS]
+        )
+    except dashboard.Unavailable:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
+    if visit is None:
+        raise web.HTTPNotFound
+    shown = request.query.get("show", "all")
+    if shown not in dashboard.SHOWN:
+        shown = "all"
+    text = " ".join(request.query.get("q", "")[:dashboard.MAX_SEARCH].split())
+    before = request.query.get("before", "")
+    if dashboard.position(before) is None:
+        before = ""
+    polls = await dashboard.server_polls(
+        visit, facts.store(), shown=shown, text=text, before=before
+    )
+    address = URL(f"/servers/{number}")
+    query = ({"show": shown} if shown != "all" else {}) | ({"q": text} if text else {})
+    return render(
+        request, "server.html", here=address.with_query(query | ({"before": before} if before else {})),
+        server=visit.guild, polls=polls, shown=shown, text=text, before=before,
+        only_server=len(session.account.server_ids) == 1, address=str(address),
+        older=str(address.with_query(query | {"before": polls.finished.older}))
+        if polls.finished and polls.finished.older else "",
+    )
 
 
 def _redirect(address: str) -> web.Response:
@@ -205,7 +299,8 @@ async def start_sign_in(request: web.Request) -> web.Response:
     client_id = request.app[_FACTS].application_id()
     if client_id is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
-    attempt, cookie = request.app[_ATTEMPTS].start(_chosen_language(request))
+    server = _server_number(request.query.get("server", ""))
+    attempt, cookie = request.app[_ATTEMPTS].start(_chosen_language(request), server)
     response = _redirect(sign_in.authorize_url(
         client_id, request.app[_SETTINGS].callback, attempt.state, attempt.verifier
     ))
@@ -247,7 +342,9 @@ async def _finish_sign_in(request: web.Request) -> web.Response:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
     language = attempt.language or account.language or "en"
     app[_SESSIONS].close(_cookie(request, "session"))
-    response = _redirect("/")
+    server = attempt.server
+    # The server whose page they opened before signing in.
+    response = _redirect(f"/servers/{server}" if server in account.server_ids else "/")
     _set_cookie(
         request, response, "session", app[_SESSIONS].open(account, language), sign_in.MAX_AGE
     )
@@ -331,10 +428,12 @@ def make_app(
     app[_SESSIONS] = sign_in.Sessions()
     app[_ATTEMPTS] = sign_in.Attempts()
     app[_DISCORD] = sign_in.Discord()
+    app[_ANSWERS] = access.Answers()
     app[_PAGES] = load_pages()
     app[_STYLE] = (PAGES / "style.css").read_text(encoding="utf-8")
     app.on_response_prepare.append(_add_headers)
     app.router.add_get("/", home)
+    app.router.add_get("/servers/{server}", server_polls)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)
@@ -399,6 +498,7 @@ class Website:
         """Sign someone out, when they erase their data."""
         if self._runner is not None:
             self._runner.app[_SESSIONS].forget(user_id)
+            self._runner.app[_ANSWERS].forget(user_id)
 
     async def stop(self) -> None:
         runner, self._runner = self._runner, None

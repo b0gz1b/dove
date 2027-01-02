@@ -104,6 +104,7 @@ class Attempt:
     state: str
     verifier: str
     language: str  # "" if none was chosen
+    server: int | None = None  # the one whose page they opened before signing in
 
 
 class Attempts:
@@ -120,10 +121,10 @@ class Attempts:
     def _signature(self, content: str) -> str:
         return hmac.new(self._key, content.encode(errors="replace"), hashlib.sha256).hexdigest()
 
-    def start(self, language: str) -> tuple[Attempt, str]:
-        """Return a new attempt and its cookie."""
-        attempt = Attempt(secrets.token_urlsafe(32), secrets.token_urlsafe(64), language)
-        content = f"{attempt.state}.{attempt.verifier}.{language}.{int(self._clock())}"
+    def start(self, language: str, server: int | None = None) -> tuple[Attempt, str]:
+        """Return a new attempt and its cookie. `server` is the one whose page they asked for."""
+        attempt = Attempt(secrets.token_urlsafe(32), secrets.token_urlsafe(64), language, server)
+        content = f"{attempt.state}.{attempt.verifier}.{language}.{server or ''}.{int(self._clock())}"
         return attempt, f"{content}.{self._signature(content)}"
 
     def check(self, cookie: str, state: str) -> Attempt:
@@ -133,14 +134,14 @@ class Attempts:
             self._signature(content).encode(), signature.encode(errors="replace")
         ):
             raise Refused
-        own_state, verifier, language, started = content.split(".")
+        own_state, verifier, language, server, started = content.split(".")
         if (
             not hmac.compare_digest(own_state.encode(), state.encode(errors="replace"))
             or self._clock() - int(started) >= ATTEMPT_AGE
             or own_state in self._used
         ):
             raise Refused
-        return Attempt(own_state, verifier, language)
+        return Attempt(own_state, verifier, language, int(server) if server else None)
 
     def use(self, attempt: Attempt) -> None:
         now = self._clock()
