@@ -103,10 +103,7 @@ async def can_see(
         channel = guild.get_channel_or_thread(e.channel_id) or await ask(
             ("channel", e.channel_id), lambda: guild.fetch_channel(e.channel_id)
         )
-        known = (
-            can_see_channel(channel, member) if shown
-            else can_find(channel, member, e, permissions)
-        )
+        known = can_see_channel(channel, member) if shown else can_find(channel, member, e, permissions)
         if known is None:
             await ask(  # NotFound if not in the thread
                 ("thread", channel.id, member.id), lambda: channel.fetch_member(member.id)

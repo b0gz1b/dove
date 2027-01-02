@@ -48,9 +48,9 @@ from counting import (
     effective_ballot_for,
     effective_ballots,
     ensure_ballot_order,
-    export_data as export_data,  # for the tests
+    export_data as export_data,
     export_files,
-    tally as tally,  # for the tests
+    tally as tally,
 )
 from result_facts import Chart, Place, ResultFacts, Turnout, facts_of, missed_quorum
 from store import FINISHED, Election, OptionSubmission, Store
@@ -2996,6 +2996,10 @@ def _results_view(e: Election, outcome: v.Outcome, *, requested: bool = False) -
                 label=_t(e.guild_id, "See it on the website"), url=address
             ))
     return {"view": view} if view.children else {}
+
+
+def _example_ranking(e: Election) -> str:
+    return describe_plain_ranking([[c] for c in e.candidates], e.candidates)
 
 
 # ---- persistent buttons (survive restarts via DynamicItem) -----------------
