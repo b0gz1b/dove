@@ -30,6 +30,7 @@ The owner asked for these:
 - `access.py`: what a server member may see and do.
 - `store.py`: `Election` dataclass and SQLite persistence.
 - `bot.py`: Discord views, embeds and slash commands. Put new logic in the modules above so it can be tested without Discord.
+- `web.py` and `pages/`: the web dashboard (#231), in the bot's process and off unless `WEB_BASE_URL` is set. It must never stop the bot, nor log who visits. `sign_in.py`: Discord sign-in and sessions, kept in memory only.
 - `backup.py`: copies the database; `deploy/dove-update.sh` runs it on the host before each update.
 - `i18n.py`: English and French messages.
 

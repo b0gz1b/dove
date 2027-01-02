@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Error") }} · DOVE{% endblock %}
+{% block content %}
+{% if problem == "missing" %}
+<h1>{{ t("This page doesn't exist") }}</h1>
+<p>{{ t("It may have been removed, or you may not have access to it.") }}</p>
+{% elif problem == "sign-in" %}
+<h1>{{ t("You aren't signed in") }}</h1>
+<p>{{ t("This sign-in was too old, already used or incomplete. Please try again.") }}</p>
+<p><a class="button" href="/sign-in">{{ t("Sign in with Discord") }}</a></p>
+{% elif problem == "unavailable" %}
+<h1>{{ t("Signing in doesn't work right now") }}</h1>
+<p>{{ t("Please try again in a minute.") }}</p>
+{% else %}
+<h1>{{ t("Something went wrong") }}</h1>
+<p>{{ t("Please try again later.") }}</p>
+{% endif %}
+<p><a href="/?lang={{ language }}">{{ t("Go to the home page") }}</a></p>
+{% endblock %}
