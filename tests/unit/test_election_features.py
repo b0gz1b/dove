@@ -28,7 +28,9 @@ def _interaction(user_id, channel=None, *, manage_guild=False):
     interaction.guild_id = 1
     interaction.channel_id = 10
     interaction.user = SimpleNamespace(id=user_id, display_name=f"User {user_id}")
-    interaction.permissions = SimpleNamespace(manage_guild=manage_guild)
+    interaction.permissions = SimpleNamespace(
+        manage_guild=manage_guild, read_message_history=True
+    )
     interaction.response.send_message = AsyncMock()
     interaction.response.edit_message = AsyncMock()
     interaction.response.defer = AsyncMock()
@@ -107,13 +109,13 @@ def test_proxy_delegation_counts_proxy_ballot_and_reverts_after_revocation(tmp_p
     election.procurations = {"200": "100"}
     monkeypatch.setattr(bot, "store", store)
 
-    assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Beta", "Beta"]
+    assert sorted(bot.counted_ballots(election)) == ["Alpha", "Beta", "Beta"]
 
     interaction = _interaction(200)
     asyncio.run(bot.revoke_proxy.callback(interaction, election.id))
 
     assert "200" not in election.procurations
-    assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Beta", "Beta"]
+    assert sorted(bot.counted_ballots(election)) == ["Alpha", "Beta", "Beta"]
     assert Store(store.path).get(election.id).procurations == {}
 
 
@@ -250,7 +252,7 @@ def test_proxy_holder_can_cast_different_ballots_for_multiple_delegators(tmp_pat
     assert asyncio.run(bot._save_ballot(_interaction(100), election, "Beta", ballot_owner="200"))
     assert asyncio.run(bot._save_ballot(_interaction(100), election, "Alpha", ballot_owner="300"))
 
-    assert sorted(bot._get_proxy_effective_ballots(election)) == ["Alpha", "Alpha", "Beta"]
+    assert sorted(bot.counted_ballots(election)) == ["Alpha", "Alpha", "Beta"]
     persisted = Store(store.path).get(election.id)
     assert persisted.proxy_ballots == {"100": {"200": "Beta", "300": "Alpha"}}
 
@@ -386,7 +388,7 @@ def test_dummy_election_retains_every_ballot(tmp_path, monkeypatch):
     asyncio.run(bot._save_ballot(_interaction(100), election, "Beta"))
 
     assert election.ballots == {"100": ["Alpha", "Beta"]}
-    assert bot._get_proxy_effective_ballots(election) == ["Alpha", "Beta"]
+    assert bot.counted_ballots(election) == ["Alpha", "Beta"]
     persisted = Store(store.path).get(election.id)
     assert persisted.dummy is True
     assert persisted.ballots == {"100": ["Alpha", "Beta"]}
@@ -402,7 +404,7 @@ def test_dummy_proxy_ranking_counts_one_ballot_with_tiers(tmp_path, monkeypatch)
 
     assert asyncio.run(bot._save_ballot(_interaction(100), election, ranking, ballot_owner="200"))
 
-    assert bot._get_proxy_effective_ballots(election) == [ranking]
+    assert bot.counted_ballots(election) == [ranking]
 
 
 def test_dummy_direct_ranking_ballots_remain_independent(tmp_path, monkeypatch):
@@ -416,7 +418,7 @@ def test_dummy_direct_ranking_ballots_remain_independent(tmp_path, monkeypatch):
     asyncio.run(bot._save_ballot(_interaction(100), election, first_ranking))
     asyncio.run(bot._save_ballot(_interaction(100), election, second_ranking))
 
-    assert bot._get_proxy_effective_ballots(election) == [
+    assert bot.counted_ballots(election) == [
         first_ranking,
         second_ranking,
     ]
@@ -430,7 +432,7 @@ def test_dummy_legacy_proxy_counts_each_stored_ballot(tmp_path):
     election.ballots = {"200": [first_ranking, second_ranking]}
     election.procurations = {"200": "100"}
 
-    assert bot._get_proxy_effective_ballots(election) == [
+    assert bot.counted_ballots(election) == [
         first_ranking,
         second_ranking,
     ]
@@ -1923,20 +1925,26 @@ def _thread(*, manage=False, members=(), fetched=False):
     thread.is_private.return_value = True
     thread.owner_id = 1
     thread.members = [SimpleNamespace(id=user_id) for user_id in members]
-    thread.permissions_for.return_value = SimpleNamespace(view_channel=True, manage_threads=manage)
+    thread.permissions_for.return_value = SimpleNamespace(
+        view_channel=True, manage_threads=manage, read_message_history=True
+    )
     thread.fetch_member = AsyncMock(side_effect=None if fetched else _channel_error(10007))
     return thread
 
 
 def _voice_channel(connect):
     channel = MagicMock(spec=discord.VoiceChannel)
-    channel.permissions_for.return_value = SimpleNamespace(view_channel=True, connect=connect)
+    channel.permissions_for.return_value = SimpleNamespace(
+        view_channel=True, connect=connect, read_message_history=True
+    )
     return channel
 
 
-def _text_channel(visible):
+def _text_channel(visible, history=True):
     channel = MagicMock(spec=discord.TextChannel)
-    channel.permissions_for.return_value = SimpleNamespace(view_channel=visible)
+    channel.permissions_for.return_value = SimpleNamespace(
+        view_channel=visible, read_message_history=history
+    )
     return channel
 
 
@@ -1976,6 +1984,34 @@ def test_commands_hide_polls_whose_channel_the_caller_cannot_see(
         assert hidden != visible, command.name
         if hidden:
             assert len(replies) == 1 and not interaction.followup.send.await_args_list
+
+
+@pytest.mark.parametrize("asked_in", [10, 20])  # elsewhere, or in the poll's channel
+@pytest.mark.parametrize("status, user_id, history, visible", [
+    ("closed", 300, False, False), ("cancelled", 300, False, False), ("open", 300, False, True),
+    ("closed", 300, True, True), ("closed", 99, False, True),
+])
+def test_finished_polls_follow_the_right_to_read_old_messages(
+    tmp_path, monkeypatch, asked_in, status, user_id, history, visible
+):
+    store = Store(str(tmp_path / "elections.json"))
+    election = _election(store, status=status, channel_id=20, title="Next book")
+    monkeypatch.setattr(bot, "store", store)
+    interaction = _interaction(user_id)
+    interaction.channel_id = asked_in
+    # The permissions of an interaction are those of the channel where it is.
+    interaction.permissions.read_message_history = history or asked_in != 20
+    interaction.guild.get_channel_or_thread = {20: _text_channel(True, history)}.get
+
+    asyncio.run(bot.list_.callback(interaction))
+    assert ("Next book" in str(interaction.response.send_message.await_args)) is visible
+    assert bool(asyncio.run(bot._polls()(interaction, ""))) is visible
+    interaction.response.send_message.reset_mock()
+    asyncio.run(bot.results.callback(interaction, election.id))
+    assert ("There is no poll" in str(interaction.response.send_message.await_args)) is not visible
+    # The buttons under a result that is on their screen still work.
+    if status == "closed":
+        assert asyncio.run(bot._shown_poll(interaction, election.id)) is election
 
 
 def test_election_list_leaves_out_hidden_polls(tmp_path, monkeypatch):
@@ -2023,7 +2059,7 @@ def test_test_polls_are_labelled_on_the_poll_and_its_results(tmp_path, monkeypat
 def test_database_path_is_read_from_the_env_file(tmp_path):
     (tmp_path / ".env").write_text("BALLOTBOT_DB=custom.db\n")
     root = os.path.dirname(bot.__file__)
-    for name in ("bot.py", "dates.py", "i18n.py", "phragmen.py", "services.py", "sign_in.py", "store.py", "tie_search.py", "voting.py", "web.py"):
+    for name in ("access.py", "bot.py", "counting.py", "dates.py", "i18n.py", "phragmen.py", "result_facts.py", "services.py", "sign_in.py", "store.py", "tie_search.py", "voting.py", "web.py"):
         shutil.copy(os.path.join(root, name), tmp_path)
     environment = {
         key: value for key, value in os.environ.items()

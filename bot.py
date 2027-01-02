@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import dataclasses
 import functools
 import inspect
 import io
@@ -24,21 +23,37 @@ import sys
 import time
 import traceback
 import weakref
-from concurrent.futures import ThreadPoolExecutor
-from fractions import Fraction
 from pathlib import Path
 
-import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+import access
 import dates
 import i18n
 import services
 import voting as v
 import web
-from store import Election, OptionSubmission, Store
+from access import DISCORD_ERRORS
+from counting import (
+    ballot_keys,
+    best_pairs,
+    compare_methods,
+    count_closed,
+    count_effective_ballots,
+    count_rounds,
+    count_without,
+    counted_ballots,
+    effective_ballot_for,
+    effective_ballots,
+    ensure_ballot_order,
+    export_data as export_data,
+    export_files,
+    tally as tally,
+)
+from result_facts import Chart, Place, ResultFacts, Turnout, facts_of, missed_quorum
+from store import FINISHED, Election, OptionSubmission, Store
 
 log = logging.getLogger("ballotbot")
 
@@ -61,9 +76,6 @@ if __name__ == "__main__":  # before the settings below are read; tests must not
 store = Store(os.environ.get("BALLOTBOT_DB", "elections.json"))
 _option_approval_locks: dict[int, asyncio.Lock] = {}
 _close_locks: dict[int, asyncio.Lock] = {}
-# Counting can take seconds. Each server gets one thread at most, so it can't hold up the others.
-_count_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="count")
-_count_locks: dict[int, asyncio.Lock] = {}
 # Python threads take turns. With the default of 5 ms per turn, saving a few votes during two slow
 # counts takes longer than the 3 s Discord allows. On Linux, these turns make two counts at once
 # 5 to 15% slower; one count alone is not slowed.
@@ -73,9 +85,6 @@ _publish_retry_at: dict[int, float] = {}
 PUBLISH_RETRY_PERIOD = 24 * 3600
 # Seconds to wait for the number of members with a role before posting the results without it.
 ROLE_COUNT_TIMEOUT = 3
-
-# What a Discord request can raise, including when the network is down.
-DISCORD_ERRORS = (discord.DiscordException, aiohttp.ClientError, OSError, TimeoutError)
 
 
 # The language of the member being answered, or None for the server's. Each click, form or command
@@ -401,27 +410,23 @@ def _score_text(unit: str, score: str, guild_id: int | None, decimals: int) -> s
     return _t(guild_id, template, **{key: _num(guild_id, x) for key, x in values.items()})
 
 
-def _rank_lines(outcome: v.Outcome, guild_id: int | None, shown=_md, grade_word=None) -> str:
-    """Write the ranking. `grade_word` names a grade, if the poll uses words."""
-    lines, pos = [], 1
+def _rank_lines(e: Election, outcome: v.Outcome, ranking: list[Place]) -> list[str]:
+    """Write the ranking. Grades are in words if the poll uses them."""
+    lines = []
     decimals = v.score_decimals((outcome.scores or {}).values())
-    for level in outcome.order:
-        names = ", ".join(f"**{shown(c)}**" for c in level)
+    for place in ranking:
+        names = ", ".join(f"**{_option_text(e, c)}**" for c in place.options)
         score = ""
-        if outcome.scores:
-            vals = {outcome.scores.get(c) for c in level}
-            if len(vals) == 1 and None not in vals:
-                score = vals.pop()
-                text = (
-                    _t(guild_id, "median grade: {grade}", grade=grade_word(int(score)))
-                    if grade_word
-                    else _score_text(outcome.score_unit, score, guild_id, decimals)
-                )
-                score = f" — {text}"
-        tie = _t(guild_id, " *(tied)*") if len(level) > 1 else ""
-        lines.append(f"`{pos}.` {names}{tie}{score}")
-        pos += len(level)
-    return "\n".join(lines)
+        if place.score is not None:
+            text = (
+                _t(e.guild_id, "median grade: {grade}", grade=_grade_word(e, int(place.score)))
+                if e.options.get("grade_words")
+                else _score_text(outcome.score_unit, place.score, e.guild_id, decimals)
+            )
+            score = f" — {text}"
+        tie = _t(e.guild_id, " *(tied)*") if len(place.options) > 1 else ""
+        lines.append(f"`{place.rank}.` {names}{tie}{score}")
+    return lines
 
 
 def _round_lines(round_result: v.RoundResult, guild_id: int | None) -> list[str]:
@@ -489,120 +494,44 @@ def _bar(share: float) -> str:
     return ("█" * full + " ▏▎▍▌▋▊▉"[rest].strip()).ljust(10, "░")
 
 
-def _result_chart(
-    e: Election, outcome: v.Outcome, *, recompute: bool = False
-) -> tuple[str, list[str]]:
-    ballots = _flatten_ballots(e)
-
-    def number(value, **how) -> str:
-        return _num(e.guild_id, v.format_number(value, **how))
-
-    def of_ballots(count, **how) -> str:
-        share = _num(e.guild_id, f"{float(count / len(ballots)):.0%}")
-        return f"{number(count, **how)} / {len(ballots)} ({share})"
-
-    counts = dict.fromkeys(e.candidates, 0.0)
-    if e.ballot_kind == "single":
-        for choice in ballots:
-            counts[choice] += 1
-        label = _tn(
-            e.guild_id, len(ballots), "Votes ({count} ballot)", "Votes ({count} ballots)",
-            count=len(ballots),
-        )
-        scale = max(counts.values(), default=0)
-        values = {
-            candidate: of_ballots(count)
-            for candidate, count in counts.items()
-        }
-    elif e.ballot_kind == "approval":
-        for choices in ballots:
-            for choice in choices:
-                counts[choice] += 1
-        label = _tn(
-            e.guild_id, len(ballots), "Approvals ({count} ballot)", "Approvals ({count} ballots)",
-            count=len(ballots),
-        )
-        scale = max(counts.values(), default=0)
-        values = {
-            candidate: of_ballots(count)
-            for candidate, count in counts.items()
-        }
-    elif e.ballot_kind == "veto":
-        for choice in ballots:
-            counts[choice] += 1
-        label = _tn(
-            e.guild_id, len(ballots), "Votes against ({count} ballot, fewer is better)",
-            "Votes against ({count} ballots, fewer is better)", count=len(ballots),
-        )
-        scale = max(counts.values(), default=0)
-        values = {
-            candidate: of_ballots(count)
-            for candidate, count in counts.items()
-        }
-    elif e.rule_key == "majority_judgment":  # the medians that the count used
-        maximum = e.options.get("max_grade", 10)
-        counts = {c: Fraction(outcome.scores[c]) for c in e.candidates}
-        label = _t(e.guild_id, "Median grade (out of {max_grade})", max_grade=maximum)
+def _chart_label(e: Election, chart: Chart) -> str:
+    if chart.measure == "median_grade":
         if e.options.get("grade_words"):
-            label = _t(e.guild_id, "Median grade")
-        scale = maximum
-        values = {
-            candidate: _grade_word(e, int(median))
-            if e.options.get("grade_words")
-            else f"{number(median)} / {maximum}"
-            for candidate, median in counts.items()
-        }
-    elif e.ballot_kind == "grades":
-        for ballot in ballots:
-            for candidate, grade in ballot.items():
-                counts[candidate] += grade
-        counts = {
-            candidate: Fraction(int(total), len(ballots)) for candidate, total in counts.items()
-        }
-        maximum = e.options.get("max_grade", 10)
-        label = _t(
-            e.guild_id, "Average grade (out of {max_grade})", max_grade=maximum
-        )
-        scale = maximum
-        decimals = v.decimals_needed(counts.values())
-        values = {
-            candidate: f"{number(grade, decimals=decimals, trim=False)} / {maximum}"
-            for candidate, grade in counts.items()
-        }
-    else:
-        if e.rule_key in ("irv", "two_round"):  # the chart must agree with round 1
-            counted, rules_version = _ballots_to_count(e, recompute)
-            counts = v.first_choices(counted, e.candidates, rules_version)
-        else:
-            counts = dict.fromkeys(e.candidates, Fraction())
-            for ballot in ballots:
-                if ballot:
-                    first_choices = ballot[0]
-                    for candidate in first_choices:
-                        counts[candidate] += Fraction(1, len(first_choices))
-        label = _tn(
-            e.guild_id, len(ballots), "First choices ({count} ballot)",
-            "First choices ({count} ballots)", count=len(ballots),
-        )
-        scale = max(counts.values(), default=0)
-        decimals = v.decimals_needed(counts.values())
-        values = {
-            candidate: of_ballots(count, decimals=decimals)
-            for candidate, count in counts.items()
-        }
+            return _t(e.guild_id, "Median grade")
+        return _t(e.guild_id, "Median grade (out of {max_grade})", max_grade=chart.scale)
+    if chart.measure == "average_grade":
+        return _t(e.guild_id, "Average grade (out of {max_grade})", max_grade=chart.scale)
+    count = chart.ballots
+    if chart.measure == "votes":
+        return _tn(e.guild_id, count, "Votes ({count} ballot)", "Votes ({count} ballots)",
+                   count=count)
+    if chart.measure == "approvals":
+        return _tn(e.guild_id, count, "Approvals ({count} ballot)", "Approvals ({count} ballots)",
+                   count=count)
+    if chart.measure == "votes_against":
+        return _tn(e.guild_id, count, "Votes against ({count} ballot, fewer is better)",
+                   "Votes against ({count} ballots, fewer is better)", count=count)
+    return _tn(e.guild_id, count, "First choices ({count} ballot)",
+               "First choices ({count} ballots)", count=count)
 
-    reverse = e.ballot_kind != "veto"
-    ordered = sorted(
-        e.candidates, key=lambda candidate: -counts[candidate] if reverse else counts[candidate]
-    )
-    if e.rule_key == "majority_judgment":  # equal medians: the winner of the two goes first
-        place = {c: i for i, level in enumerate(outcome.order) for c in level}
-        ordered = sorted(e.candidates, key=place.__getitem__)
-    lines = []
-    for candidate in ordered:
-        bar = _bar(counts[candidate] / scale if scale > 0 else 0)
-        lines.append(f"{_md(candidate)}  {bar}  {values[candidate]}")
-    return label, lines
+
+def _chart_lines(e: Election, chart: Chart) -> list[str]:
+    decimals = v.decimals_needed(chart.values.values())
+
+    def shown(value) -> str:
+        if chart.measure == "median_grade" and e.options.get("grade_words"):
+            return _grade_word(e, int(value))
+        number = _num(e.guild_id, v.format_number(
+            value, decimals=decimals, trim=chart.measure != "average_grade"))
+        if chart.measure in ("median_grade", "average_grade"):
+            return f"{number} / {chart.scale}"
+        share = _num(e.guild_id, f"{float(value / chart.ballots):.0%}")
+        return f"{number} / {chart.ballots} ({share})"
+
+    return [
+        f"{_md(option)}  {_bar(value / chart.scale if chart.scale > 0 else 0)}  {shown(value)}"
+        for option, value in chart.values.items()
+    ]
 
 
 def _fit_title(title: str, frame=lambda shown: shown, suffix: str = "") -> str:
@@ -623,84 +552,65 @@ _LEFT_OUT_NOTE = ("Older ballots don't show which options were left out, so seve
                   "tied for last are treated as left out.")
 
 
-def _rules_note(e: Election, recompute: bool) -> str:
+def _rules_note(e: Election, facts: ResultFacts) -> str:
     """Say which rules counted a poll, if the method has changed since the poll was created."""
-    if not v.rules_changed_since(e.rule_key, e.rules_version):
-        if not recompute:
-            return ""
-        return _t(e.guild_id, "This method hasn't changed since the poll was created.") + "\n\n"
-    if not recompute:
-        return _t(
-            e.guild_id,
-            "This method has changed since the poll was created. This is the result with the "
-            "original rules. To count again with the current ones, use `/election results` with "
-            "`recompute`.",
-        ) + "\n\n"
+    if not facts.rules:
+        return ""
     note = _t(
         e.guild_id,
-        "**Counted again with the current rules.** The poll's official result hasn't changed.",
+        "This method hasn't changed since the poll was created."
+        if facts.rules == "unchanged"
+        else "This method has changed since the poll was created. This is the result with the "
+             "original rules. To count again with the current ones, use `/election results` with "
+             "`recompute`."
+        if facts.rules == "original"
+        else "**Counted again with the current rules.** The poll's official result hasn't "
+             "changed.",
     )
-    if e.rule_key == "bucklin_rounds":
+    if facts.assumed_left_out:
         note += " " + _t(e.guild_id, _LEFT_OUT_NOTE)
     return note + "\n\n"
 
 
-def _lower_places_notice(e: Election, outcome: v.Outcome) -> list[str]:
-    # Without a seed, ties were settled by alphabetical order: nothing was drawn.
-    if not outcome.lower_places_drawn or e.tie_break_seed is None:
-        return []
-    return [_t(e.guild_id, "Some places below the winner were settled by random draw.")]
-
-
-def _grade_counts(e: Election, outcome: v.Outcome) -> list[str]:
+def _grade_counts(e: Election, facts: ResultFacts) -> list[str]:
     """Say how many people gave each word to each option, best option and best word first."""
-    ballots, lines = _flatten_ballots(e), []
-    for name in (name for level in outcome.order for name in level):
-        given = [ballot[name] for ballot in ballots]
-        counts = ", ".join(
-            f"{_grade_word(e, grade)} ({given.count(grade)})" for grade in sorted(set(given))[::-1]
-        )
+    lines = []
+    for name, given in facts.grades_given.items():
+        counts = ", ".join(f"{_grade_word(e, grade)} ({count})" for grade, count in given.items())
         lines.append(f"**{_md(name)}**{_t(e.guild_id, ': ')}{counts}")
     return lines
 
 
 def _missed_quorum(e: Election, *, result: bool = True) -> str:
     """Return the lines that open the results if too few people voted, or an empty text."""
-    cast = count_effective_ballots(e)
-    if not e.quorum or cast >= e.quorum:
+    missed = missed_quorum(e)
+    if not missed:
         return ""
     return _t(
         e.guild_id,
         "**Quorum not reached: {count} of {quorum}.** This result is only indicative."
         if result
         else "**Quorum not reached: {count} of {quorum}.**",
-        count=cast, quorum=e.quorum,
+        count=missed.cast, quorum=missed.needed,
     ) + "\n"
 
 
-def _turnout(e: Election) -> str | None:
-    """Compare the ballots with the members who had the poll's role when it closed."""
-    if not e.role_members or e.dummy or e.eligible_role_id is None:
-        return None
-    cast = count_effective_ballots(e)
-    share = cast / e.role_members
+def _turnout_text(e: Election, turnout: Turnout) -> str:
     text = _tn(
-        e.guild_id, cast, "{count} ballot for {members} members with <@&{role}>",
+        e.guild_id, turnout.cast, "{count} ballot for {members} members with <@&{role}>",
         "{count} ballots for {members} members with <@&{role}>",
-        count=cast, members=e.role_members, role=e.eligible_role_id,
+        count=turnout.cast, members=turnout.members, role=turnout.role_id,
     )
-    if share <= 1:  # some may have lost the role after voting
-        text += f" ({_num(e.guild_id, f'{share:.0%}')})"
+    if turnout.share is not None:
+        text += f" ({_num(e.guild_id, f'{turnout.share:.0%}')})"
     return text
 
 
-def _ballot_total(e: Election) -> str:
-    ballots = effective_ballots(e)
-    blank = sum(v.is_blank(ballot) for _, ballot in ballots)
-    total = str(len(ballots))
-    if blank:
-        total = _tn(e.guild_id, blank, "{count}, including {blank} blank",
-                    "{count}, including {blank} blank ones", count=len(ballots), blank=blank)
+def _ballot_total(e: Election, facts: ResultFacts) -> str:
+    total = str(facts.cast)
+    if facts.blank:
+        total = _tn(e.guild_id, facts.blank, "{count}, including {blank} blank",
+                    "{count}, including {blank} blank ones", count=facts.cast, blank=facts.blank)
     if e.quorum:
         total += "\n" + _t(e.guild_id, "Quorum: {quorum}", quorum=e.quorum)
     return total
@@ -752,36 +662,28 @@ def _seats_lines(e: Election, outcome: v.Outcome, shown=None) -> list[str]:
     return lines
 
 
-def _seats_note(e: Election, outcome: v.Outcome) -> list[str]:
-    """Explain why an option can be elected with fewer approvals than another that isn't."""
-    seats, approvals = outcome.seats, {c: int(n) for c, n in outcome.scores.items()}
-    others = [approvals[c] for c in e.candidates
-              if c in approvals and c not in seats.elected and c not in seats.tied]
-    chosen = [approvals[c] for c in (*seats.elected, *seats.tied)]
-    if not others or not chosen or min(chosen) >= max(others):
-        return []
-    return [_t(e.guild_id, "An option can be elected with fewer approvals than another: each seat "
-                           "goes to the option whose supporters have had the least so far.")]
-
-
 def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -> discord.Embed:
-    if outcome.error:
-        voted = count_effective_ballots(e)
+    facts = facts_of(e, outcome, recompute=recompute)
+    if facts.no_result:
         return discord.Embed(
             title=_fit_title(e.title, lambda title: title + _t(e.guild_id, ": no result")),
             color=GREY,
             description=_missed_quorum(e, result=False) + (
-                _t(e.guild_id, "Every ballot is blank. Ballots: {count}.", count=voted)
-                if outcome.error == v.NO_BALLOTS and voted
+                _t(e.guild_id, "Every ballot is blank. Ballots: {count}.", count=facts.cast)
+                if facts.no_result == "all_blank"
                 else _t(e.guild_id, "Nobody voted.")
-                if outcome.error == v.NO_BALLOTS
+                if facts.no_result == "nobody_voted"
                 else _t(e.guild_id, "The count failed: {error}", error=outcome.error)
             ),
         )
     quorum = _missed_quorum(e)
     if outcome.seats:
-        head = "\n".join(_seats_lines(e, outcome, functools.partial(_option_text, e))
-                         + _seats_note(e, outcome))
+        lines = _seats_lines(e, outcome, functools.partial(_option_text, e))
+        if facts.fewer_approvals_elected:
+            lines.append(_t(e.guild_id, "An option can be elected with fewer approvals than "
+                                        "another: each seat goes to the option whose supporters "
+                                        "have had the least so far."))
+        head = "\n".join(lines)
     elif len(outcome.winners) == 1:
         head = _t(
             e.guild_id, "Result: **{winner}**", winner=_option_text(e, outcome.winners[0])
@@ -792,20 +694,15 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             "Tie between {winners}.",
             winners=", ".join(f"**{_option_text(e, w)}**" for w in outcome.winners),
         )
-    if outcome.tie_break_decided:
-        head += "\n" + (
-            _t(
-                e.guild_id,
-                "A tie during the count decided this result. It was settled by random draw "
-                "(seed `{seed}`).",
-                seed=e.tie_break_seed,
-            )
-            if e.tie_break_seed is not None
-            else _t(
-                e.guild_id,
-                "A tie during the count decided this result. It was settled by alphabetical "
-                "order.",
-            )
+    if facts.decided_by:
+        head += "\n" + _t(
+            e.guild_id,
+            "A tie during the count decided this result. It was settled by random draw "
+            "(seed `{seed}`)."
+            if facts.decided_by == "draw"
+            else "A tie during the count decided this result. It was settled by alphabetical "
+                 "order.",
+            seed=e.tie_break_seed,
         )
     em = discord.Embed(
         title=_fit_title(
@@ -813,21 +710,21 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             lambda title: f"{title}{_t(e.guild_id, ': ')}{_t(e.guild_id, 'Results')}",
             _t(e.guild_id, " (continued)"),
         ),
-        description=_test_poll_notice(e) + _rules_note(e, recompute) + quorum + head,
+        description=_test_poll_notice(e) + _rules_note(e, facts) + quorum + head,
         color=GOLD,
     )
     ranking_label = "Full ranking (indicative)" if quorum else "Full ranking"
-    shown = functools.partial(_option_text, e)
-    words = e.options.get("grade_words")
-    grade_word = functools.partial(_grade_word, e) if words else None
-    if not outcome.seats:  # nothing ranks the options that aren't elected
-        ranking = _rank_lines(outcome, e.guild_id, shown, grade_word).splitlines()
+    if facts.ranking:
+        ranking = _rank_lines(e, outcome, facts.ranking)
         if outcome.ranking_note:
             ranking.append(_t(e.guild_id, outcome.ranking_note))
+        if facts.lower_places_drawn:
+            ranking.append(_t(e.guild_id, "Some places below the winner were settled by random "
+                                          "draw."))
         _add_chunked_lines(
             em,
             _t(e.guild_id, ranking_label),
-            ranking + _lower_places_notice(e, outcome),
+            ranking,
             _t(e.guild_id, "Full ranking (continued)"),
         )
     round_labels = {
@@ -841,20 +738,21 @@ def results_embed(e: Election, outcome: v.Outcome, *, recompute: bool = False) -
             _round_lines(round_result, e.guild_id),
             _t(e.guild_id, "Round results (continued)"),
         )
-    chart_label, chart_lines = _result_chart(e, outcome, recompute=recompute)
     _add_chunked_lines(
-        em, chart_label, chart_lines, _t(e.guild_id, "Chart (continued)")
+        em, _chart_label(e, facts.chart), _chart_lines(e, facts.chart),
+        _t(e.guild_id, "Chart (continued)"),
     )
-    if words:
+    if facts.grades_given:
         _add_chunked_lines(
-            em, _t(e.guild_id, "Grades given"), _grade_counts(e, outcome),
+            em, _t(e.guild_id, "Grades given"), _grade_counts(e, facts),
             _t(e.guild_id, "Grades given (continued)"),
         )
     em.add_field(name=_t(e.guild_id, "Voting method"), value=_rule_line(e), inline=True)
-    em.add_field(name=_t(e.guild_id, "Ballots"), value=_ballot_total(e), inline=True)
-    turnout = _turnout(e)
-    if turnout:
-        em.add_field(name=_t(e.guild_id, "Turnout"), value=turnout, inline=True)
+    em.add_field(name=_t(e.guild_id, "Ballots"), value=_ballot_total(e, facts), inline=True)
+    if facts.turnout:
+        em.add_field(
+            name=_t(e.guild_id, "Turnout"), value=_turnout_text(e, facts.turnout), inline=True
+        )
     em.add_field(
         name=_t(e.guild_id, "Publishing ballots"),
         value=_t(
@@ -2287,9 +2185,7 @@ async def _send_dm(
 
 
 def _is_eligible(interaction: discord.Interaction, e: Election) -> bool:
-    return e.eligible_role_id is None or any(
-        role.id == e.eligible_role_id for role in interaction.user.roles
-    )
+    return access.is_eligible(interaction.user, e)
 
 
 def _not_eligible_text(e: Election) -> str:
@@ -2709,7 +2605,7 @@ async def _shown_poll(interaction: discord.Interaction, election_id: int) -> Ele
     e = store.get(election_id, interaction.guild_id)
     if e is None:
         text = _t(interaction.guild_id, "Poll not found.")
-    elif not await _can_see(interaction, e):
+    elif not await _can_see(interaction, e, shown=True):
         text = _t(interaction.guild_id, "There is no poll #{id} on this server.", id=election_id)
     elif e.status != "closed":
         text = _t(e.guild_id, "Results appear when the poll closes.")
@@ -2771,15 +2667,7 @@ class CountButton(
         e = await _shown_poll(interaction, self.election_id)
         if e is None:
             return
-        rounds = await _count_once(e, "rounds", lambda: functools.partial(
-            v.count_rounds,
-            e.rule_key,
-            _ballots_to_count(e, False)[0],
-            e.candidates,
-            e.options,
-            seed=e.tie_break_seed,
-            rules_version=e.rules_version,
-        ))
+        rounds = await count_rounds(e)
         if not rounds:
             return await interaction.followup.send(
                 _t(e.guild_id, "Nobody voted."), ephemeral=True
@@ -2802,30 +2690,6 @@ async def _withdrawal_poll(
         return e
     await interaction.followup.send(_not_manager_text(e), ephemeral=True)
     return None
-
-
-async def _count_without(
-    e: Election, removed: list[str], still_wanted=lambda: True
-) -> v.Outcome | None:
-    """Count a closed poll again without some options. None: fewer than two would be left."""
-    remaining = [c for c in e.candidates if c not in removed]
-    if len(remaining) < 2:
-        return None
-
-    def prepare():
-        ballots, rules_version = _ballots_to_count(e, False)
-        return functools.partial(
-            v.evaluate,
-            e.rule_key,
-            e.ballot_kind,
-            [v.without_options(e.ballot_kind, ballot, set(removed)) for ballot in ballots],
-            remaining,
-            dict(e.options),
-            seed=e.tie_break_seed,
-            rules_version=rules_version,
-        )
-
-    return await _count_once(e, f"without:{json.dumps(sorted(removed))}", prepare, still_wanted)
 
 
 def _bold_names(names: list[str]) -> str:
@@ -2931,7 +2795,7 @@ class WithdrawView(_Menu):
         def still_wanted() -> bool:  # not after a newer choice, or once published
             return removed is self.selected and not self.is_finished()
 
-        outcome = await _count_without(e, removed, still_wanted)
+        outcome = await count_without(e, removed, still_wanted)
         if not still_wanted():
             return
         self.previewed = removed
@@ -2951,7 +2815,7 @@ class WithdrawView(_Menu):
         self.publishing = True
         try:
             removed = self.previewed
-            outcome = await _count_without(e, removed)
+            outcome = await count_without(e, removed)
             if outcome is None or outcome.error:
                 return
             channel = interaction.client.get_channel(
@@ -3095,7 +2959,6 @@ class PairButton(
         e = await _shown_poll(interaction, self.election_id)
         if e is None:
             return
-        ballots, rules_version = _ballots_to_count(e, False)
         if not services.pairs_are_public(e, effective_ballots(e)) and _publication_refusal(
             interaction, e, False
         ):
@@ -3106,14 +2969,11 @@ class PairButton(
                    count=services.MIN_PEOPLE_FOR_PAIRS),
                 ephemeral=True,
             )
-        if not ballots:
+        if not counted_ballots(e):
             return await interaction.followup.send(
                 _t(e.guild_id, "Nobody voted."), ephemeral=True
             )
-        outcome = await count_closed(e)
-        found = await _count_once(e, "pairs", lambda: functools.partial(
-            v.best_pairs, e.ballot_kind, ballots, e.candidates, outcome.order, rules_version,
-        ))
+        found = await best_pairs(e)
         await interaction.followup.send(embed=pairs_embed(e, found), ephemeral=True)
 
 
@@ -3318,7 +3178,7 @@ async def _send_ballot_numbers(
 
     Return False, without answering, if the poll turns out not to be closed.
     """
-    order = _ensure_ballot_order(e)
+    order = ensure_ballot_order(e)
     ballots = effective_ballots(e)
     try:
         # Older polls draw the order now: a number must not be given before it is kept.
@@ -3337,7 +3197,7 @@ async def _send_ballot_numbers(
     if e.status != "closed":  # the closure couldn't be saved
         return False
     found = services.published_ballots_of(
-        order, _effective_ballot_order_keys(ballots), ballots, user_id
+        order, ballot_keys(ballots), ballots, user_id
     )
     if not found:
         await interaction.response.send_message(
@@ -4144,8 +4004,7 @@ def poll_view(e: Election) -> discord.ui.View | None:
 
 
 def can_manage(interaction: discord.Interaction, e: Election) -> bool:
-    perms = interaction.permissions if hasattr(interaction, "permissions") else None
-    return interaction.user.id == e.creator_id or bool(perms and perms.manage_guild)
+    return access.can_manage(interaction.user, e, getattr(interaction, "permissions", None))
 
 
 def _not_manager_text(e: Election) -> str:
@@ -4232,173 +4091,6 @@ async def _review_option(
 # ============================================================================
 # Closing / tallying
 # ============================================================================
-def _effective_ballot_order_keys(ballots: list[tuple[str, object]]) -> list[str]:
-    counts: dict[str, int] = {}
-    for voter, _ in ballots:
-        counts[voter] = counts.get(voter, 0) + 1
-    occurrences: dict[str, int] = {}
-    keys = []
-    for voter, _ in ballots:
-        occurrence = occurrences.get(voter, 0)
-        occurrences[voter] = occurrence + 1
-        if counts[voter] == 1:
-            keys.append(voter)
-        else:
-            keys.append(json.dumps(["effective-ballot", voter, occurrence]))
-    return keys
-
-
-def _ensure_ballot_order(e: Election) -> list[str]:
-    keys = _effective_ballot_order_keys(effective_ballots(e))
-    if e.ballot_order is None:
-        secrets.SystemRandom().shuffle(keys)
-        e.ballot_order = keys
-        return keys
-
-    present = set(keys)
-    order = [key for key in e.ballot_order if key in present]
-    included = set(order)
-    missing = [key for key in keys if key not in included]
-    if missing:
-        secrets.SystemRandom().shuffle(missing)
-        order.extend(missing)
-    if order != e.ballot_order:
-        e.ballot_order = order
-    return order
-
-
-def _flatten_ballots(e: Election) -> list:
-    """Flatten effective ballots, including votes cast through proxies."""
-    return _get_proxy_effective_ballots(e)
-
-
-def effective_ballots(e: Election) -> list[tuple[str, object]]:
-    """Return each counted ballot with the voter identity it belongs to."""
-    result: list[tuple[str, object]] = []
-    delegated = set(e.procurations)
-
-    for voter, data in e.ballots.items():
-        if voter in delegated:
-            continue
-        result.extend((voter, ballot) for ballot in _expand_dummy_ballots(e, data))
-
-    for holder, delegated_ballots in getattr(e, "proxy_ballots", {}).items():
-        for giver, data in delegated_ballots.items():
-            if e.procurations.get(giver) != holder:
-                continue
-            # An empty list holds no ballot, except for approval: approving nothing is one.
-            if e.dummy and data == [] and e.ballot_kind != "approval":
-                continue
-            # Proxy payloads are already one delegated ballot. A ranked ballot
-            # is list-shaped, so do not split its tiers into separate ballots.
-            result.append((giver, data))
-
-    # Legacy assignments and ballots cast before proxy_ballots existed keep
-    # the giver's own ballot as its delegated ballot.
-    for giver, holder in e.procurations.items():
-        if giver in getattr(e, "proxy_ballots", {}).get(holder, {}):
-            continue
-        data = e.ballots.get(giver)
-        if data is None:
-            continue
-        result.extend((giver, ballot) for ballot in _expand_dummy_ballots(e, data))
-    return result
-
-
-def count_effective_ballots(e: Election) -> int:
-    """Return the number of `effective_ballots` without reading them all, as each vote needs it."""
-    if e.dummy:  # one person can cast several ballots
-        return len(effective_ballots(e))
-    count = e.ballot_count
-    for giver, holder in e.procurations.items():
-        own = giver in e.ballots
-        cast = giver in e.proxy_ballots.get(holder, {}) or e.ballots.get(giver) is not None
-        count += cast - own
-    return count
-
-
-def effective_ballot_for(e: Election, voter_id: str) -> object | None:
-    """Return the most recent ballot attributed to a voter in the effective ballot set."""
-    return next(
-        (ballot for voter, ballot in reversed(effective_ballots(e)) if voter == voter_id),
-        None,
-    )
-
-
-def _expand_dummy_ballots(e: Election, data: object) -> list:
-    if not e.dummy or not isinstance(data, list):
-        return [data]
-    if (
-        e.ballot_kind == "ranking"
-        and data
-        and all(
-            isinstance(tier, list) and all(isinstance(candidate, str) for candidate in tier)
-            for tier in data
-        )
-    ):
-        return [data]
-    return data
-
-
-def _get_proxy_effective_ballots(e: Election) -> list:
-    """Return the ballots to count: those of `effective_ballots`, without the blank ones."""
-    return [data for _, data in effective_ballots(e) if not v.is_blank(data)]
-
-
-def _ballots_to_count(e: Election, recompute: bool) -> tuple[list, int]:
-    """Return the ballots of a poll and the version of the rules that counts them."""
-    ballots = _get_proxy_effective_ballots(e)
-    if not recompute:
-        return ballots, e.rules_version
-    if e.ballot_kind == "ranking" and e.rules_version < 1:
-        ballots = [v.assume_left_out(ballot) for ballot in ballots]
-    return ballots, v.CURRENT_RULES
-
-
-def _prepare_count(e: Election, recompute: bool):
-    """Return a function that counts a poll. It doesn't read the poll, so a thread can run it."""
-    ballots, rules_version = _ballots_to_count(e, recompute)
-    return functools.partial(
-        v.evaluate,
-        e.rule_key,
-        e.ballot_kind,
-        ballots,
-        e.candidates,
-        e.options,
-        seed=e.tie_break_seed,
-        rules_version=rules_version,
-    )
-
-
-def tally(e: Election, *, recompute: bool = False) -> v.Outcome:
-    """Count a poll with its own rules, or with the current ones if `recompute`."""
-    return _prepare_count(e, recompute)()
-
-
-async def _count_once(e: Election, key: str, prepare, still_wanted=lambda: True):
-    """Run a slow count of a closed poll in a thread, or return the result of the last time.
-
-    `prepare` returns the function to run. It is called here, not in the thread, so that the poll
-    can't change while it reads the ballots. The result is shared between callers, so they must not change it.
-    `still_wanted` is asked after waiting for other counts: if it says no, return None.
-    """
-    # A closure that couldn't be saved is undone, and people can vote before the next one.
-    key = (e.closed_at, e.tie_break_seed, key)
-    async with _count_locks.setdefault(e.guild_id, asyncio.Lock()):
-        if key not in e._counts:
-            if not still_wanted():
-                return None
-            e._counts[key] = await asyncio.get_running_loop().run_in_executor(
-                _count_threads, prepare()
-            )
-        return e._counts[key]
-
-
-async def count_closed(e: Election, *, recompute: bool = False) -> v.Outcome:
-    """Count a closed poll without blocking the bot. See `tally`."""
-    return await _count_once(e, f"result:{recompute}", lambda: _prepare_count(e, recompute))
-
-
 async def close_election(bot: commands.Bot, e: Election):
     lock = _close_locks.setdefault(e.id, asyncio.Lock())
     async with lock:
@@ -4408,7 +4100,7 @@ async def close_election(bot: commands.Bot, e: Election):
         with _undoable_save():
             services.close_election(e)
             await _cancel_refresh(e)
-            _ensure_ballot_order(e)
+            ensure_ballot_order(e)
             try:
                 await store.save(e)
             except Exception:
@@ -5207,7 +4899,7 @@ async def copy_poll(interaction: discord.Interaction, message: discord.Message):
     guild_id = interaction.guild_id
     e = next((e for e in store.in_guild(guild_id) if e.message_id == message.id), None)
     # The same answer for a poll the person can't see, so as not to reveal it.
-    if e is None or not await _can_see(interaction, e):
+    if e is None or not await _can_see(interaction, e, shown=True):
         return await interaction.response.send_message(
             _t(guild_id, "This isn't a poll. Use this on the message where DOVE posted a poll."),
             ephemeral=True,
@@ -5785,55 +5477,33 @@ async def _send_lines(interaction: discord.Interaction, lines: list[str]):
         send = interaction.followup.send
 
 
-def _can_see_channel(interaction: discord.Interaction, channel) -> bool | None:
-    """Tell whether the caller can see a poll's channel. None: only Discord can tell."""
-    if channel is None:
-        return None
-    try:
-        permissions = channel.permissions_for(interaction.user)
-    except discord.ClientException:  # a thread whose parent channel isn't cached
-        return None
-    if not permissions.view_channel:
-        return False
-    # Reading the chat of a voice channel also takes the right to join it.
-    if isinstance(channel, discord.VoiceChannel | discord.StageChannel) and not permissions.connect:
-        return False
-    if isinstance(channel, discord.Thread) and channel.is_private():
-        if permissions.manage_threads:
-            return True
-        # Not channel.members: without the members intent, it can keep people who left.
-        return None
-    return True
+def _known_to_see(
+    interaction: discord.Interaction, e: Election, *, shown: bool = False
+) -> bool | None:
+    """Tell whether the caller can see a poll, without asking Discord. None: unknown.
 
-
-def _known_to_see(interaction: discord.Interaction, e: Election) -> bool | None:
-    """Tell whether the caller can see a poll, without asking Discord. None: unknown."""
+    `shown`: they used a message about this poll, so a finished one needs nothing more.
+    """
+    permissions = getattr(interaction, "permissions", None)
     if interaction.channel_id == e.channel_id:
-        return True
-    return _can_see_channel(interaction, interaction.guild.get_channel_or_thread(e.channel_id))
+        return (
+            shown or e.status not in FINISHED or can_manage(interaction, e)
+            or bool(permissions and permissions.read_message_history)
+        )
+    channel = interaction.guild.get_channel_or_thread(e.channel_id)
+    if shown:
+        return access.can_see_channel(channel, interaction.user)
+    return access.can_find(channel, interaction.user, e, permissions)
 
 
-async def _can_see(interaction: discord.Interaction, e: Election) -> bool:
-    known = _known_to_see(interaction, e)
-    if known is not None:
-        return known
-    try:
-        channel = interaction.guild.get_channel_or_thread(
-            e.channel_id
-        ) or await interaction.guild.fetch_channel(e.channel_id)
-        known = _can_see_channel(interaction, channel)
-        if known is None:
-            await channel.fetch_member(interaction.user.id)  # NotFound if not in the thread
-            known = True
-        return known
-    except (discord.NotFound, discord.Forbidden) as exc:
-        # The channel was deleted or is closed to the bot: its poll can still be managed.
-        # Any other NotFound means that the caller isn't in the thread.
-        channel_is_gone = isinstance(exc, discord.Forbidden) or exc.code == 10003
-        return channel_is_gone and can_manage(interaction, e)
-    except DISCORD_ERRORS as exc:
-        log.warning("Couldn't check who can see election %s: %s", e.id, exc)
-        return False
+async def _can_see(interaction: discord.Interaction, e: Election, *, shown: bool = False) -> bool:
+    known = _known_to_see(interaction, e, shown=shown)
+    if known is None:
+        known = await access.can_see(
+            interaction.guild, interaction.user, e, getattr(interaction, "permissions", None),
+            shown=shown,
+        )
+    return bool(known)  # not shown if Discord couldn't say
 
 
 async def _get(interaction: discord.Interaction, election_id: int) -> Election | None:
@@ -6245,8 +5915,7 @@ async def _send_results(
         )
         await interaction.followup.send(embed=result_page, ephemeral=private, **buttons)
     if compare:
-        ballots, rules_version = _ballots_to_count(e, recompute)
-        if not ballots:
+        if not counted_ballots(e):
             comparison = discord.Embed(
                 description=_t(e.guild_id, "There are no ballots to compare."), color=GREY
             )
@@ -6260,19 +5929,7 @@ async def _send_results(
                 color=GREY,
             )
         else:
-            res = await _count_once(
-                e,
-                f"compare:{recompute}",
-                lambda: functools.partial(
-                    v.compare_rankings,
-                    ballots,
-                    e.candidates,
-                    seed=e.tie_break_seed,
-                    rules_version=rules_version,
-                    rule_key=e.rule_key,
-                    options=dict(e.options),
-                ),
-            )
+            res = await compare_methods(e, recompute=recompute)
             comparison = compare_embed(e, res, recompute=recompute)
         for comparison_page in _result_pages(comparison, e.guild_id):
             await interaction.followup.send(embed=comparison_page, ephemeral=private)
@@ -6571,17 +6228,10 @@ def _publication_refusal(
     interaction: discord.Interaction, e: Election, identified: bool
 ) -> str | None:
     """Explain why the caller can't get this poll's ballots, if they can't."""
-    if not can_manage(interaction, e):
-        return _t(
-            e.guild_id,
-            "Only the poll creator or someone with **Manage Server** can publish ballots.",
-        )
-    if identified and not e.public_ballots:
-        return _t(e.guild_id, "This poll doesn't allow publishing names.")
-    if e.status == "cancelled":
-        return _not_open_text(e)
-    if e.status != "closed":
-        return _t(e.guild_id, "Ballots can only be published once the poll is closed.")
+    try:
+        services.check_can_publish(e, identified, is_manager=can_manage(interaction, e))
+    except v.BallotError as err:
+        return i18n.ballot_error(err, _language(e.guild_id))
     return None
 
 
@@ -6592,7 +6242,7 @@ def _ballot_list(
     header = _t(e.guild_id, "Ballots of poll #{id}", id=e.id)
     colon = _t(e.guild_id, ": ")
     lines = []
-    by_key = dict(zip(_effective_ballot_order_keys(ballots), ballots))
+    by_key = dict(zip(ballot_keys(ballots), ballots))
     for i, key in enumerate(order, 1):
         user_id, data = by_key[key]
         identity = ""
@@ -6638,7 +6288,7 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
             _t(e.guild_id, "Nobody voted."), ephemeral=True
         )
 
-    order = _ensure_ballot_order(e)
+    order = ensure_ballot_order(e)
     await store.save(e)
     private = _is_elsewhere(interaction, e)
     with _server_language(not private):
@@ -6650,56 +6300,6 @@ async def ballots(interaction: discord.Interaction, election_id: int, identified
         await interaction.followup.send(
             chunk, ephemeral=private, allowed_mentions=discord.AllowedMentions.none()
         )
-
-
-def export_data(e: Election, outcome: v.Outcome, *, identified: bool) -> dict:
-    """Return everything needed to count a closed poll again, in the published ballot order."""
-    ballots = effective_ballots(e)
-    by_key = {
-        # Older ballots kept the order in which their options were typed.
-        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
-        for key, (voter, ballot) in zip(_effective_ballot_order_keys(ballots), ballots)
-    }
-    return {
-        "poll": {
-            "id": e.id,
-            "title": e.title,
-            "method": e.rule_key,
-            "ballot": e.ballot_kind,
-            "options": e.candidates,
-            "settings": e.options,
-            # The words behind the grades 0, 1, 2…
-            **({"grade_words": v.GRADE_WORDS[_language(e.guild_id)]}
-               if e.options.get("grade_words") else {}),
-            "test_poll": e.dummy,
-            "blank_ballots": e.blank_ballots,
-            "quorum": e.quorum,
-            "role_members_at_closing": e.role_members,
-            "created_at": e.created_at,
-            "closed_at": e.closed_at,
-            "tie_break_seed": e.tie_break_seed,
-            "rules_version": e.rules_version,
-        },
-        "results": {
-            "winners": outcome.winners,
-            "ranking": outcome.order,
-            "scores": outcome.scores,
-            "rounds": [dataclasses.asdict(round_result) for round_result in outcome.rounds],
-            "decided_by_tie_break": outcome.tie_break_decided,
-            **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
-            "error": outcome.error,
-        },
-        "ballots": [
-            {
-                "voter_id": by_key[key][0],
-                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
-                "ballot": by_key[key][1],
-            }
-            if identified
-            else {"ballot": by_key[key][1]}
-            for key in _ensure_ballot_order(e)
-        ],
-    }
 
 
 @election.command(
@@ -6718,20 +6318,12 @@ async def export(interaction: discord.Interaction, election_id: int, identified:
     if refusal:
         return await interaction.response.send_message(refusal, ephemeral=True)
     await interaction.response.defer(ephemeral=True)
-    data = export_data(e, await count_closed(e), identified=identified)
-    await store.save(e)  # exporting may have drawn the ballot order
-    content = json.dumps(data, ensure_ascii=False, indent=2).encode()
-    table = services.ballots_csv(
-        data,
-        labels=tuple(_t(e.guild_id, label) for label in ("Ballot", "Voter", "By proxy")),
-        # What a spreadsheet expects where decimals are written with a comma
-        delimiter=";" if _language(e.guild_id) == "fr" else ",",
+    files = export_files(
+        e, await count_closed(e), identified=identified, language=_language(e.guild_id)
     )
+    await store.save(e)  # exporting may have drawn the ballot order
     await interaction.followup.send(
-        files=[
-            discord.File(io.BytesIO(content), f"dove-poll-{e.id}.json"),
-            discord.File(io.BytesIO(table), f"dove-poll-{e.id}.csv"),
-        ],
+        files=[discord.File(io.BytesIO(content), name) for name, content in files.items()],
         ephemeral=True,
     )
 
