@@ -4,6 +4,7 @@
 {% if problem == "missing" %}
 <h1>{{ t("This page doesn't exist") }}</h1>
 <p>{{ t("It may have been removed, or you may not have access to it.") }}</p>
+<p>{{ t("DOVE may also have been unable to check your access. If this page should exist, please try again in a minute.") }}</p>
 {% elif problem == "sign-in" %}
 <h1>{{ t("You aren't signed in") }}</h1>
 <p>{{ t("This sign-in was too old, already used or incomplete. Please try again.") }}</p>
@@ -14,6 +15,18 @@
 {% elif problem == "discord" %}
 <h1>{{ t("Discord isn't answering") }}</h1>
 <p>{{ t("DOVE couldn't check which polls you can see, so it shows none. Please try again in a minute.") }}</p>
+{% elif problem == "organisers" %}
+<h1>{{ t("This page is for organisers") }}</h1>
+<p>{{ t("Only the person who created the poll and people with Manage Server can open it.") }}</p>
+{% elif problem == "turned off" %}
+<h1>{{ t("This server doesn't use the website") }}</h1>
+<p>{{ t("Someone who manages the server turned it off. Its polls are still in Discord.") }}</p>
+{% elif problem == "busy" %}
+<h1>{{ t("DOVE is preparing other files") }}</h1>
+<p>{{ t("Please try again in a minute.") }}</p>
+{% elif problem == "not saved" %}
+<h1>{{ t("The ballots can't be shown yet") }}</h1>
+<p>{{ t("Their order was just drawn, but couldn't be saved. Please try again in a minute.") }}</p>
 {% else %}
 <h1>{{ t("Something went wrong") }}</h1>
 <p>{{ t("Please try again later.") }}</p>

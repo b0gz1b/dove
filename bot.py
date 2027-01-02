@@ -2990,6 +2990,11 @@ def _results_view(e: Election, outcome: v.Outcome, *, requested: bool = False) -
             view.add_item(WithdrawButton(e.id))
         if requested and v.can_pair(e.rule_key, e.candidates):
             view.add_item(PairButton(e.id))
+        address = bot.website.address_of(e)
+        if address:
+            view.add_item(discord.ui.Button(
+                label=_t(e.guild_id, "See it on the website"), url=address
+            ))
     return {"view": view} if view.children else {}
 
 
@@ -4231,6 +4236,7 @@ class BallotBot(commands.Bot):
             server_ids=lambda: {guild.id for guild in self.guilds} if self.is_ready() else None,
             server=self.get_guild,
             store=lambda: store,
+            privacy_policy=lambda: self.application and self.application.privacy_policy_url,
         ))
 
     def _on_sigterm(self):
@@ -4275,6 +4281,8 @@ class BallotBot(commands.Bot):
             WithdrawSuggestionButton,
             CorrectButton,
         )
+        if not web.is_wanted():
+            settings.remove_command("website")
         dev_guild = os.environ.get("DEV_GUILD_ID")  # instant command sync while developing
         if dev_guild:
             try:
@@ -6459,6 +6467,37 @@ async def set_retention(
         view=ConfirmView(guild_id, _t(guild_id, "Delete old polls"), action).sent_by(interaction),
         ephemeral=True,
     )
+
+
+@settings.command(
+    name="website", description="Show this server's polls on DOVE's website / Afficher les sondages sur le site"
+)
+@app_commands.describe(
+    show="Leave empty to see the current choice / Laisser vide pour voir le choix actuel"
+)
+async def set_website(interaction: discord.Interaction, show: bool | None = None):
+    guild_id = interaction.guild_id
+    if not interaction.permissions.manage_guild:
+        return await interaction.response.send_message(
+            _t(guild_id, "Only someone with **Manage Server** can change this setting."),
+            ephemeral=True,
+        )
+    if show is not None:
+        await store.set_guild_setting(guild_id, "website", show)
+    if not services.website_is_on(store, guild_id):
+        text = _t(guild_id, "DOVE's website doesn't show this server's polls.")
+    else:
+        text = _t(
+            guild_id,
+            "DOVE's website shows this server's polls. After signing in with Discord, each member "
+            "finds the polls of the channels they can see.",
+        )
+        address = interaction.client.website.address
+        text += "\n" + (
+            f"{address}/servers/{guild_id}" if address
+            else _t(guild_id, "The website isn't running at the moment.")
+        )
+    await interaction.response.send_message(text, ephemeral=True)
 
 
 privacy = app_commands.Group(

@@ -6,7 +6,6 @@ It returns facts. The pages put them into words.
 from __future__ import annotations
 
 import asyncio
-import functools
 import logging
 import re
 import time
@@ -107,13 +106,13 @@ async def start_visit(
 class OpenPoll:
     election: Election
     # "waiting" for their vote, "voted", "proxy given", "proxy voted", "not allowed" to vote,
-    # "closing" (time is up), "scheduled" or "collecting" options
+    # "closing" (time is up), "scheduled", "draft" (someone will open it) or "collecting" options
     state: str
 
 
-def _state(e: Election, member: discord.Member) -> str:
+def state_of(e: Election, member: discord.Member) -> str:
     if services.is_not_started(e):
-        return "scheduled" if e.status == "scheduled" else "collecting"
+        return e.status if e.status in ("scheduled", "draft") else "collecting"
     if not services.accepts_votes(e):
         return "closing"
     user_id = str(member.id)
@@ -128,7 +127,7 @@ def _state(e: Election, member: discord.Member) -> str:
 
 def _urgency(poll: OpenPoll) -> tuple:
     e = poll.election
-    not_started = poll.state in ("scheduled", "collecting")
+    not_started = poll.state in ("scheduled", "draft", "collecting")
     when = e.starts_at if not_started else e.closes_at
     return poll.state != "waiting", not_started, when or float("inf"), -e.id
 
@@ -136,7 +135,7 @@ def _urgency(poll: OpenPoll) -> tuple:
 async def open_polls(visit: Visit, polls: list[Election]) -> list[OpenPoll]:
     """Return those of `polls` that aren't finished, those waiting for this person's vote first."""
     seen = await visit.visible([e for e in polls if e.status not in FINISHED])
-    return sorted((OpenPoll(e, _state(e, visit.member)) for e in seen), key=_urgency)
+    return sorted((OpenPoll(e, state_of(e, visit.member)) for e in seen), key=_urgency)
 
 
 # ---- finished polls ---------------------------------------------------------
@@ -157,10 +156,6 @@ class FinishedPoll:
     voted: str  # "voted", "proxy voted" or ""
 
 
-# The website counts one poll at a time, so that a poll that closes never waits for many of them.
-_running: asyncio.Task | None = None
-
-
 def _summary(e: Election, outcome: v.Outcome) -> Result:
     if e.quorum:
         ballots = counting.count_effective_ballots(e)
@@ -178,46 +173,22 @@ def _summary(e: Election, outcome: v.Outcome) -> Result:
     return Result("winner" if len(outcome.winners) == 1 else "tie", outcome.winners)
 
 
-def _summary_key(e: Election) -> tuple:
-    # A closure that couldn't be saved is undone, and the next one has another time and seed.
-    return "summary", e.closed_at, e.tie_break_seed
-
-
-async def _count(store: Store, e: Election) -> None:
-    await store.load_ballots(e)
-    e._counts[_summary_key(e)] = _summary(e, await counting.count_closed(e))
-
-
-def _is_published(e: Election) -> bool:
+def is_published(e: Election) -> bool:
     """Tell whether a closed poll's results were posted. Before that, its closure can be undone."""
     return e.pending_results_page is None
 
 
-def _log_failure(number: int, task: asyncio.Task) -> None:
-    # Even if the page is gone: asyncio would log the message, which could quote a ballot.
-    if not task.cancelled() and task.exception():
-        log.error("Couldn't count election %d for the website: %s",
-                  number, type(task.exception()).__name__)
-
-
 async def _result(store: Store, e: Election, deadline: float) -> Result:
     """Return how a poll ended, or "counting" if that isn't known at the `deadline`."""
-    global _running
-    mine = None
-    while _summary_key(e) not in e._counts:
-        if mine and mine.done():
-            return Result("failed")
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return Result("counting")
-        if _running and not _running.done():
-            await asyncio.wait({_running}, timeout=left)  # this doesn't cancel it
-        elif counting.is_busy():
-            await asyncio.sleep(min(left, 0.05))
-        else:
-            mine = _running = asyncio.create_task(_count(store, e))
-            mine.add_done_callback(functools.partial(_log_failure, e.id))
-    return e._counts[_summary_key(e)]
+    async def count() -> Result:
+        await store.load_ballots(e)
+        return _summary(e, await counting.count_closed(e))
+
+    try:
+        found = await counting.count_for_website(e, "summary", count, deadline)
+    except counting.CountFailed:
+        return Result("failed")
+    return found or Result("counting")
 
 
 async def _results(store: Store, polls: list[Election]) -> dict[int, Result]:
@@ -226,7 +197,7 @@ async def _results(store: Store, polls: list[Election]) -> dict[int, Result]:
     deadline = time.monotonic() + COUNT_TIMEOUT
     return {
         e.id: await _result(store, e, deadline)
-        for e in polls if e.status == "closed" and _is_published(e)
+        for e in polls if e.status == "closed" and is_published(e)
     }
 
 
@@ -330,6 +301,7 @@ class Server:
     open: int = 0
     waiting: int = 0
     unsure: bool = False  # Discord didn't answer
+    turned_off: bool = False  # by an admin of the server
 
 
 async def _server(
@@ -341,6 +313,8 @@ async def _server(
         return Server(guild.id, guild.name, unsure=True)
     if visitor is None:
         return None
+    if not services.website_is_on(store, guild.id):
+        return Server(guild.id, guild.name, turned_off=True)
     polls = await open_polls(visitor, store.in_guild(guild.id))
     return Server(
         guild.id, guild.name, len(polls), sum(poll.state == "waiting" for poll in polls),

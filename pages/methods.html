@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ e.title }} · DOVE{% endblock %}
+
+{% macro list(methods) %}
+<ul>
+{% for method in methods %}
+<li>{{ (method.label_fr or translated(method.label)) if language == "fr" else method.label }}{% if method.drawn %} <span class="muted">({{ t("after a tie settled during the count") }})</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% block content %}
+{% include "path.html" %}
+<h1>{{ t("Would another way of counting change the result?") }}</h1>
+<p><a class="more" href="{{ address }}">{{ t("Back to the result: {title}", title=e.title) }}</a></p>
+{% if not comparison %}
+<p role="status"><strong>
+{% if problem == "failed" %}{{ t("The count failed") }}{% else %}{{ t("The result isn't ready yet. Try again in a minute.") }}{% endif %}
+</strong></p>
+{% else %}
+{% set winners = comparison.outcome.winners %}
+{% set label = method.label_fr if language == "fr" else method.label %}
+<section class="panel">
+<p><strong>{{ t("The result is {option}, with the method announced for this poll: {method}.", option=winners[0], method=label) if winners | length == 1 else t("The result is a tie between {options}, with the method announced for this poll: {method}.", options=winners | join(", "), method=label) }}</strong></p>
+<p>{{ t("The rest only shows what the other methods give with the same ballots. With another method, people might also have voted differently.") }}</p>
+</section>
+{% if older_than_now %}
+<p>{{ t("This comparison uses the rules from when the poll was created.") }}</p>
+{% endif %}
+{% if comparison.same %}
+<section>
+<h2>{{ tn(comparison.same | length, "Same result with {count} other method", "Same result with {count} other methods") }}</h2>
+{{ list(comparison.same) }}
+</section>
+{% endif %}
+{% for names, methods in comparison.others %}
+<section>
+<h2>{{ t("{option} would win", option=names[0]) if names | length == 1 else t("A tie between {options}", options=names | join(", ")) }}</h2>
+{{ list(methods) }}
+</section>
+{% endfor %}
+{% if comparison.failed %}
+<section>
+<h2>{{ t("The count failed") }}</h2>
+{{ list(comparison.failed) }}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

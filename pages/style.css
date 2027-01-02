@@ -5,6 +5,8 @@
   --muted: #4a5673;
   --border: #d5dae5;
   --field: #6b7590;
+  --panel: #eef2f9;
+  --bar: #6f7c99;
   --accent: #1b56b3;
 }
 
@@ -14,7 +16,9 @@
     --text: #eef1f7;
     --muted: #b4bdd0;
     --border: #3a4661;
-  --field: #8995b0;
+    --field: #8995b0;
+    --panel: #1c2740;
+    --bar: #8995b0;
     --accent: #9dc1ff;
   }
 }
@@ -81,4 +85,71 @@ main > nav { margin-top: -1.5rem; }
 @media (min-width: 40rem) {
   .search { grid-template-columns: 2fr 1fr auto; align-items: end; }
   .search label { display: grid; gap: .5rem; }
+}
+
+nav { display: flex; flex-wrap: wrap; align-items: center; column-gap: .5rem; }
+h3 { margin: 1rem 0 .35rem; font-size: 1rem; line-height: 1.4; }
+section { margin: 1.75rem 0; }
+section > h2, .panel > :first-child { margin: 0 0 .6rem; }
+section > :last-child, .outcome > :last-child { margin-bottom: 0; }
+.panel { padding: 1rem; border-radius: .6rem; background: var(--panel); }
+.ballots { padding-left: 3rem; }
+.ballots li { margin-bottom: .6rem; }
+.options { padding-left: 1.5rem; }
+.options li { margin-bottom: .35rem; }
+.options .muted { display: block; font-size: .95rem; }
+
+/* What won, and why. Amber means a winner, and only that. */
+.outcome {
+  padding: 1.25rem 1rem 1.5rem; border-radius: .6rem; background: #e3e8f3; color: #0b1a3a;
+}
+.outcome.won { background: #f8b633; }
+.outcome h1 { margin-bottom: .75rem; font-size: 2.6rem; line-height: 1.05; }
+.outcome h1.long { font-size: 1.75rem; line-height: 1.15; }
+.outcome h1 span { display: block; font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
+.outcome p { margin-bottom: .6rem; font-size: 1.0625rem; }
+
+.bars, .grades, .grades ul, .ranking { list-style: none; margin: 0 0 1rem; padding: 0; }
+.bars li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; row-gap: .2rem;
+  margin-bottom: .7rem;
+}
+.bars li > strong { font-variant-numeric: tabular-nums; }
+.bars svg, .bars li > .muted { grid-column: 1 / -1; }
+.bars li > .muted { font-size: .9rem; }
+.bar { display: block; width: 100%; height: .9rem; overflow: visible; }
+.bar rect { fill: var(--bar); rx: 3px; }
+.bar.won rect { fill: #f8b633; stroke: var(--text); stroke-width: 1.5px; }
+.bar rect[width="0.00%"] { display: none; }
+.rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ranking li { display: flex; gap: .5rem; margin-bottom: .35rem; }
+.ranking li > :last-child { min-width: 0; }
+
+.grades > li { margin-bottom: 1.5rem; }
+.grades p { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: .75rem; max-width: none; margin-bottom: .4rem; }
+.grades p > span { min-width: 0; }
+.grades ul { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: .4rem 0 0; font-size: .95rem; }
+.grades ul li { display: inline-flex; align-items: center; gap: .4rem; }
+.grades ul svg { width: .9rem; height: .9rem; outline: 1px solid var(--field); }
+.stack { display: block; width: 100%; height: 1.9rem; overflow: visible; outline: 1px solid var(--field); }
+.stack rect { stroke: var(--background); stroke-width: 1px; }
+.stack line { stroke: #ffffff; stroke-width: 3px; }
+.stack line.under { stroke: #0b1a3a; stroke-width: 6px; }
+.grade5 { fill: #f8b633; }
+.grade4 { fill: #fbd58a; }
+.grade3 { fill: #b8c2d6; }
+.grade2 { fill: #8f9bb5; }
+.grade1 { fill: #8d6a73; }
+.grade0 { fill: #5d3340; }
+
+details { border-block: 1px solid var(--border); margin: 0 0 1rem; }
+details + details { margin-top: calc(-1rem - 1px); }
+summary { padding: .75rem 0; font-weight: 600; cursor: pointer; }
+details > :last-child { margin-bottom: 1rem; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem 1rem; margin: 0 0 1rem; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+@media (max-width: 30rem) {
+  dl { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  dd { margin-bottom: .5rem; }
 }

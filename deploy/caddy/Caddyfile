@@ -1,0 +1,35 @@
+# HTTPS for DOVE's website. Its address is SITE in .env, and Caddy gets the certificate by itself.
+{
+	# Caddy writes no access log. Its errors would hold visitors' addresses and what they asked for.
+	log default {
+		format filter {
+			remote_ip delete
+			request delete
+		}
+	}
+}
+
+{$SITE} {
+	# Per visitor, as DOVE never reads their addresses. An IPv6 visitor often has a whole /64.
+	rate_limit {
+		zone sign_in {
+			match {
+				path /sign-in /callback
+			}
+			key {remote_host}
+			window 1m
+			events 20
+			ipv6_prefix 64
+		}
+		zone everything {
+			key {remote_host}
+			window 1m
+			events 300
+			ipv6_prefix 64
+		}
+	}
+	reverse_proxy dove:8080 {
+		# Receive the whole request before opening a connection to DOVE, which accepts few of them.
+		request_buffers 16KiB
+	}
+}

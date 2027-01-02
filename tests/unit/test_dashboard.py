@@ -30,7 +30,7 @@ SITE = web.Settings("http://localhost:8080")
 def _own_locks(monkeypatch):
     # A lock that was waited for belongs to one event loop, and each test runs its own.
     monkeypatch.setattr(dashboard.counting, "_count_locks", {})
-    monkeypatch.setattr(dashboard, "_running", None)
+    monkeypatch.setattr(dashboard.counting, "_running", None)
 
 
 def _error(kind, code):
@@ -38,14 +38,11 @@ def _error(kind, code):
 
 
 def _channel(number, kind=discord.TextChannel, *, private=False, role=None, **permissions):
-    """`role`: only the people who have it see the channel."""
+    """`role`: only the people who have it see the channel. Old messages can be read by default."""
+    allowed = {"read_message_history": True} | (permissions or {"view_channel": True})
     channel = MagicMock(spec=kind, id=number)
-    default_perms = {"view_channel": True}
-    if kind is discord.TextChannel:
-        default_perms["read_message_history"] = True
     channel.permissions_for.side_effect = lambda member: discord.Permissions(
-        **(permissions or default_perms)
-        if role is None or role in [r.id for r in member.roles] else {}
+        **allowed if role is None or role in [r.id for r in member.roles] else {}
     )
     if kind is discord.Thread:
         channel.is_private.return_value = private
@@ -134,6 +131,32 @@ def test_only_polls_in_channels_the_person_sees(tmp_path, channel, seen, status)
         guild.fetch_channel.side_effect = None
         guild.fetch_channel.return_value = channel
         assert _titles(await site.page()) == ["Next book"] * seen
+
+    _run(tmp_path, scenario, guild)
+
+
+@pytest.mark.parametrize("cached", [True, False])
+@pytest.mark.parametrize("status, creator, manager, seen", [
+    ("open", CREATOR, False, True), ("closed", CREATOR, False, False),
+    ("cancelled", CREATOR, False, False), ("closed", ME, False, True),
+    ("closed", CREATOR, True, True),
+])
+def test_finished_polls_follow_the_right_to_read_old_messages(
+    tmp_path, cached, status, creator, manager, seen
+):
+    channel = _channel(200, view_channel=True, read_message_history=False)
+    guild = _guild(1, "Book Club", channel, manager=manager)
+    if not cached:
+        del guild.cached[200]
+        guild.fetch_channel.side_effect = None
+        guild.fetch_channel.return_value = channel
+
+    async def scenario(site):
+        await _poll(site.store, "Next book", status=status, channel=200, creator_id=creator)
+        page = await site.page()
+        assert _titles(page) == ["Next book"] * seen and "may be missing" not in page
+        page = await site.page("/servers/1/polls/1", 200 if seen else 404)
+        assert ("Next book" in page) is seen
 
     _run(tmp_path, scenario, guild)
 
@@ -419,7 +442,7 @@ def test_open_polls_say_where_the_vote_stands(tmp_path):
         assert re.search(r"Closes in 3 days: .* \(UTC\)", page)
         assert re.search(r"Closes in 5 hours: .* \(UTC\)", page)
         assert _titles(await site.page("/servers/1?show=waiting")) == ["Soon", "Later", "No end"]
-        assert 'href="https://discord.com/channels/1/100/900"' in page
+        assert re.search(r'href="/servers/1/polls/[0-9]+"', page)
 
     _run(tmp_path, scenario, _guild(roles=[ROLE]))
 
@@ -530,7 +553,7 @@ def test_a_count_that_fails_after_the_page_is_gone_logs_no_message(tmp_path, mon
         await _poll(site.store, "Damaged", status="closed", ballots={"8": "Dune"})
         assert "The result isn't ready yet" in await site.page()
         await asyncio.sleep(0.15)
-        dashboard._running = None
+        dashboard.counting._running = None
         gc.collect()
 
     _run(tmp_path, scenario, _guild())

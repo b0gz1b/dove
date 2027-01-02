@@ -10,7 +10,9 @@ import asyncio
 import functools
 import hmac
 import logging
+import math
 import os
+import re
 import time
 import traceback
 from collections.abc import Callable, Collection, Mapping
@@ -25,16 +27,20 @@ from aiohttp import web
 from yarl import URL
 
 import access
+import counting
 import dashboard
 import dates
 import i18n
+import poll_page
+import services
 import sign_in
 import voting as v
+from store import FINISHED
 
 if TYPE_CHECKING:
     import discord
 
-    from store import Store
+    from store import Election, Store
 
 log = logging.getLogger("ballotbot")
 
@@ -47,6 +53,10 @@ MAX_CONNECTIONS = 64
 CONNECTION_TIMEOUT = 30  # seconds in all, from opening a connection to the end of the answer
 FORM_TIMEOUT = 5  # seconds to send a form
 MAX_FORM_SIZE = 16 * 1024  # bytes
+CLEAN_UP_EVERY = 60  # seconds
+BALLOTS_ON_A_PAGE = 100
+FILE_TIMEOUT = 3  # seconds to wait for another file being written
+FILES = {"csv": "text/csv", "json": "application/json"}
 
 HEADERS = {
     "Content-Security-Policy": (
@@ -89,6 +99,13 @@ class BotFacts:
     server_ids: Callable[[], Collection[int] | None] = lambda: None
     server: Callable[[int], discord.Guild | None] = lambda number: None
     store: Callable[[], Store | None] = lambda: None
+    # Its address, if one is given in Discord's developer portal
+    privacy_policy: Callable[[], str | None] = lambda: None
+
+
+def is_wanted(environ: Mapping[str, str] = os.environ) -> bool:
+    """Tell whether whoever runs the bot asked for the website, even if its settings are wrong."""
+    return bool(environ.get("WEB_BASE_URL", "").strip())
 
 
 def read_settings(environ: Mapping[str, str]) -> Settings | None:
@@ -162,6 +179,7 @@ _SESSIONS = web.AppKey("sessions", sign_in.Sessions)
 _ATTEMPTS = web.AppKey("attempts", sign_in.Attempts)
 _DISCORD = web.AppKey("discord", sign_in.Discord)
 _ANSWERS = web.AppKey("answers", access.Answers)
+_WRITING = web.AppKey("writing", asyncio.Lock)  # held while a file is written, one at a time
 
 
 def _cookie_name(request: web.Request, name: str) -> str:
@@ -200,6 +218,11 @@ def _time_left(timestamp: float) -> tuple[str, int]:
     return ("hours", minutes // 60) if minutes >= 120 else ("minutes", minutes)
 
 
+def _privacy_policy(request: web.Request) -> str:
+    address = request.app[_FACTS].privacy_policy() or ""
+    return address if address.startswith("https://") else ""
+
+
 def render(
     request: web.Request, page: str, *, status: int = 200, here: URL = URL("/"), **values
 ) -> web.Response:
@@ -220,13 +243,18 @@ def render(
         # Discord doesn't tell a website the person's time zone.
         moment=lambda timestamp: dates.label(timestamp, "UTC", language),
         day=lambda timestamp: dates.day_label(timestamp, "UTC", language),
-        time_left=_time_left, **values,
+        time_left=_time_left, privacy_policy=_privacy_policy(request),
+        number=lambda value, decimals=2, trim=True: i18n.local_number(
+            v.format_number(value, decimals=decimals, trim=trim), language
+        ),
+        percent=lambda share: i18n.local_number(f"{share:.0%}", language),
+        **values,
     )
     return web.Response(text=html, status=status, content_type="text/html")
 
 
-def _server_number(text: str) -> int | None:
-    """Read the number of a server in an address."""
+def _number(text: str) -> int | None:
+    """Read the number of a server or of a poll in an address."""
     return int(text) if text.isascii() and text.isdecimal() and len(text) <= 20 else None
 
 
@@ -234,7 +262,7 @@ async def home(request: web.Request) -> web.Response:
     """Show the person's servers, or how to sign in."""
     session, facts = session_of(request), request.app[_FACTS]
     if session is None:
-        return render(request, "home.html", server=None)
+        return render(request, "home.html", server=None, poll=None)
     shared = facts.server_ids()
     if shared is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
@@ -249,26 +277,41 @@ async def home(request: web.Request) -> web.Response:
     return render(request, "servers.html", servers=servers)
 
 
-async def server_polls(request: web.Request) -> web.Response:
-    """Show the polls of a server. A server that the person isn't in looks like a missing one."""
-    number = _server_number(request.match_info["server"])
-    if number is None:
-        raise web.HTTPNotFound
+async def _start_visit(
+    request: web.Request, server: int, poll: int | None = None
+) -> dashboard.Visit | web.Response:
+    """Start a visit to a page about a server, or return the page to show instead.
+
+    A server that the person isn't in looks like a missing one."""
     session, facts = session_of(request), request.app[_FACTS]
     if session is None:
-        return render(request, "home.html", server=number, here=URL(f"/servers/{number}"))
-    if number not in session.account.server_ids:
+        return render(request, "home.html", server=server, poll=poll, here=URL(request.path))
+    if server not in session.account.server_ids:
         raise web.HTTPNotFound
     if facts.server_ids() is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
     try:
         visit = await dashboard.start_visit(
-            facts.server(number), session.account.user_id, request.app[_ANSWERS]
+            facts.server(server), session.account.user_id, request.app[_ANSWERS]
         )
     except dashboard.Unavailable:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "discord")
     if visit is None:
         raise web.HTTPNotFound
+    if not services.website_is_on(facts.store(), server):
+        return _error(request, HTTPStatus.FORBIDDEN, "turned off")
+    return visit
+
+
+async def server_polls(request: web.Request) -> web.Response:
+    """Show the polls of a server."""
+    number = _number(request.match_info["server"])
+    if number is None:
+        raise web.HTTPNotFound
+    visit = await _start_visit(request, number)
+    if isinstance(visit, web.Response):
+        return visit
+    session, facts = session_of(request), request.app[_FACTS]
     shown = request.query.get("show", "all")
     if shown not in dashboard.SHOWN:
         shown = "all"
@@ -290,6 +333,190 @@ async def server_polls(request: web.Request) -> web.Response:
     )
 
 
+async def _find_poll(
+    request: web.Request,
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find the poll of an address, or return the page to show instead.
+
+    A hidden poll looks like a missing one."""
+    server, number = (_number(request.match_info[name]) for name in ("server", "poll"))
+    if server is None or number is None:
+        raise web.HTTPNotFound
+    visit = await _start_visit(request, server, number)
+    if isinstance(visit, web.Response):
+        return visit
+    e = request.app[_FACTS].store().get(number, server)
+    if e is None:
+        raise web.HTTPNotFound
+    if not await visit.can_see(e):  # or Discord didn't say: the page mentions it
+        raise web.HTTPNotFound
+    return visit, e
+
+
+def _address(e: Election) -> URL:
+    return URL(f"/servers/{e.guild_id}/polls/{e.id}")
+
+
+async def _count(e: Election, count, store: Store) -> tuple[object | None, str]:
+    """Return what `count` gives for a closed poll, and why if it gives nothing."""
+    if not dashboard.is_published(e):
+        return None, "not posted"
+    try:
+        found = await count(store, e)
+    except counting.CountFailed:
+        return None, "failed"
+    return found, "" if found else "counting"
+
+
+async def poll(request: web.Request) -> web.Response:
+    """Show a poll, with its result once it is posted."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    session, store = session_of(request), request.app[_FACTS].store()
+    result, problem = None, ""
+    if e.status == "closed":
+        result, problem = await _count(e, poll_page.result_of, store)
+    manages = _manages(visit, e)
+    show_duels = bool(result and result.duels) and (
+        manages or await poll_page.duels_are_public(store, e)
+    )
+    language = language_of(request)
+    decimals = v.score_decimals(result.outcome.scores.values()) if (
+        result and result.outcome.scores) else 2
+
+    def score(exact: str) -> str:
+        """Write a score of the ranking, such as "3 votes"."""
+        text, values = v.score_message(
+            result.outcome.score_unit, exact, language, decimals=decimals
+        )
+        return i18n.translate(language, text, **{
+            name: i18n.local_number(value, language) for name, value in values.items()
+        })
+
+    role = visit.guild.get_role(e.eligible_role_id) if e.eligible_role_id else None
+    return render(
+        request, "poll.html", here=_address(e),
+        server=visit.guild, only_server=len(session.account.server_ids) == 1,
+        e=e, method=v.RULES[e.rule_key], role=role.name if role else "", problem=problem,
+        state=dashboard.state_of(e, visit.member) if e.status not in FINISHED else "",
+        ballots=counting.count_effective_ballots(e) if e.is_open else 0,
+        address=str(_address(e)), own=await poll_page.own_ballots(store, e, str(visit.member.id))
+        if result else None, manages=manages, show_duels=show_duels, can_compare=poll_page.can_compare(e), left_out=v.left_out,
+        is_blank=v.is_blank, result=result, score=score, grade_words=v.GRADE_WORDS[language],
+        old_rules=v.rules_changed_since(e.rule_key, e.rules_version),
+        # A poll that collects options keeps the settings as typed until voting opens.
+        k=e.options.get("k") or e.options.get("pending_k"),
+        points=e.options.get("points") or re.findall(r"\d+", e.options.get("pending_points") or ""),
+    )
+
+
+async def methods(request: web.Request) -> web.Response:
+    """Show what the other methods give with the ballots of a closed poll, if they are rankings."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    if e.status != "closed" or not poll_page.can_compare(e):
+        return _redirect(str(_address(e)))
+    comparison, problem = await _count(e, poll_page.comparison_of, request.app[_FACTS].store())
+    if comparison and comparison.outcome.error:  # nothing to compare
+        return _redirect(str(_address(e)))
+    return render(
+        request, "methods.html", here=_address(e) / "methods", server=visit.guild,
+        only_server=len(session_of(request).account.server_ids) == 1, address=str(_address(e)),
+        e=e, method=v.RULES[e.rule_key], comparison=comparison, problem=problem,
+        translated=lambda text: i18n.translate(language_of(request), text),
+        older_than_now=e.rules_version != v.CURRENT_RULES,
+    )
+
+
+def _manages(visit: dashboard.Visit, e: Election) -> bool:
+    return access.can_manage(visit.member, e, visit.member.guild_permissions)
+
+
+async def _find_published(
+    request: web.Request, *, identified: bool = False
+) -> tuple[dashboard.Visit, Election] | web.Response:
+    """Find a closed poll whose ballots this person may have, or return the page to show instead."""
+    found = await _find_poll(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    manages = _manages(visit, e)
+    if not manages:
+        return _error(request, HTTPStatus.FORBIDDEN, "organisers")
+    if e.status != "closed" or not dashboard.is_published(e):  # the page of the poll says why
+        return _redirect(str(_address(e)))
+    try:
+        services.check_can_publish(e, identified, is_manager=manages)
+    except v.BallotError:  # nothing leads to the voters of a poll that doesn't allow it
+        raise web.HTTPNotFound from None
+    return visit, e
+
+
+async def ballots(request: web.Request) -> web.Response:
+    """Show the ballots of a closed poll to the people who run it. Never whose they are."""
+    found = await _find_published(request)
+    if isinstance(found, web.Response):
+        return found
+    visit, e = found
+    store = request.app[_FACTS].store()
+    page = max(1, _number(request.query.get("page", "")) or 1)
+    last = max(1, math.ceil(counting.count_effective_ballots(e) / BALLOTS_ON_A_PAGE))
+    page = min(page, last)
+    start = (page - 1) * BALLOTS_ON_A_PAGE
+    try:
+        count, published = await poll_page.published_ballots(
+            store, e, slice(start, start + BALLOTS_ON_A_PAGE)
+        )
+    except poll_page.NotSaved:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
+    here = _address(e) / "ballots"
+    return render(
+        request, "ballots.html", here=here.with_query(page=page) if page > 1 else here,
+        server=visit.guild, only_server=len(session_of(request).account.server_ids) == 1,
+        address=str(_address(e)), e=e, count=count, first=start + 1, ballots=published, part=page, last=last,
+        left_out=v.left_out, is_blank=v.is_blank, grade_words=v.GRADE_WORDS[language_of(request)],
+    )
+
+
+async def poll_file(request: web.Request) -> web.Response:
+    """Give a file of `/election export`. With voter IDs only on request, if the poll allows it."""
+    kind = request.match_info["kind"]
+    if kind not in FILES:
+        raise web.HTTPNotFound
+    identified = "voters" in request.query
+    found = await _find_published(request, identified=identified)
+    if isinstance(found, web.Response):
+        return found
+    _, e = found
+    store = request.app[_FACTS].store()
+    result, _ = await _count(e, poll_page.result_of, store)
+    if result is None:  # the page of the poll says why
+        return _redirect(str(_address(e)))
+    writing = request.app[_WRITING]
+    try:
+        async with asyncio.timeout(FILE_TIMEOUT):
+            await writing.acquire()
+    except TimeoutError:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "busy")
+    try:
+        content = await poll_page.file_of(
+            store, e, result.outcome, kind, identified=identified, language=language_of(request)
+        )
+    except poll_page.NotSaved:
+        return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "not saved")
+    finally:
+        writing.release()
+    name = counting.export_name(e, kind)
+    return web.Response(
+        body=content, content_type=FILES[kind], charset="utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
 def _redirect(address: str) -> web.Response:
     return web.Response(status=HTTPStatus.SEE_OTHER, headers={"Location": address})
 
@@ -299,8 +526,8 @@ async def start_sign_in(request: web.Request) -> web.Response:
     client_id = request.app[_FACTS].application_id()
     if client_id is None:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
-    server = _server_number(request.query.get("server", ""))
-    attempt, cookie = request.app[_ATTEMPTS].start(_chosen_language(request), server)
+    server, poll = (_number(request.query.get(name, "")) for name in ("server", "poll"))
+    attempt, cookie = request.app[_ATTEMPTS].start(_chosen_language(request), server, poll)
     response = _redirect(sign_in.authorize_url(
         client_id, request.app[_SETTINGS].callback, attempt.state, attempt.verifier
     ))
@@ -342,9 +569,11 @@ async def _finish_sign_in(request: web.Request) -> web.Response:
         return _error(request, HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
     language = attempt.language or account.language or "en"
     app[_SESSIONS].close(_cookie(request, "session"))
-    server = attempt.server
-    # The server whose page they opened before signing in.
-    response = _redirect(f"/servers/{server}" if server in account.server_ids else "/")
+    # The page they opened before signing in
+    page = f"/servers/{attempt.server}" if attempt.server in account.server_ids else "/"
+    if page != "/" and attempt.poll is not None:
+        page += f"/polls/{attempt.poll}"
+    response = _redirect(page)
     _set_cookie(
         request, response, "session", app[_SESSIONS].open(account, language), sign_in.MAX_AGE
     )
@@ -412,6 +641,18 @@ async def _show_errors(request: web.Request, handler) -> web.StreamResponse:
     return response
 
 
+async def _drop_sessions(app: web.Application):
+    """Forget the people whose session ended, even if nobody visits: PRIVACY.md says when."""
+    async def regularly():
+        while True:
+            await asyncio.sleep(CLEAN_UP_EVERY)
+            app[_SESSIONS].drop_expired()
+
+    task = asyncio.create_task(regularly())
+    yield
+    task.cancel()
+
+
 async def _add_headers(request: web.Request, response: web.StreamResponse) -> None:
     response.headers.update(HEADERS)
     # One request per connection, so that CONNECTION_TIMEOUT never cuts a second one.
@@ -429,11 +670,17 @@ def make_app(
     app[_ATTEMPTS] = sign_in.Attempts()
     app[_DISCORD] = sign_in.Discord()
     app[_ANSWERS] = access.Answers()
+    app[_WRITING] = asyncio.Lock()
     app[_PAGES] = load_pages()
     app[_STYLE] = (PAGES / "style.css").read_text(encoding="utf-8")
     app.on_response_prepare.append(_add_headers)
+    app.cleanup_ctx.append(_drop_sessions)
     app.router.add_get("/", home)
     app.router.add_get("/servers/{server}", server_polls)
+    app.router.add_get("/servers/{server}/polls/{poll}", poll)
+    app.router.add_get("/servers/{server}/polls/{poll}/methods", methods)
+    app.router.add_get("/servers/{server}/polls/{poll}/ballots", ballots)
+    app.router.add_get("/servers/{server}/polls/{poll}/files/{kind}", poll_file)
     app.router.add_get("/style.css", style)
     app.router.add_get("/sign-in", start_sign_in, allow_head=False)
     app.router.add_get("/callback", finish_sign_in, allow_head=False)
@@ -471,6 +718,17 @@ class Website:
         self._facts = facts
         self._runner: web.AppRunner | None = None
         self._listener: asyncio.Server | None = None
+
+    @property
+    def address(self) -> str | None:
+        """Where it is. None: it is off, or it couldn't start."""
+        return self._runner.app[_SETTINGS].base_url if self._runner else None
+
+    def address_of(self, e: Election) -> str | None:
+        """Return the address of a poll, unless the website doesn't show it."""
+        if self.address is None or not services.website_is_on(self._facts.store(), e.guild_id):
+            return None
+        return f"{self.address}{_address(e)}"
 
     async def start(self, environ: Mapping[str, str] = os.environ) -> None:
         runner = None

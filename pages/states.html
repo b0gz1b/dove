@@ -1,0 +1,36 @@
+{# Where an open poll stands, in words #}
+{% macro closing(e) %}
+{% if e.closes_at %}
+{% set unit, count = time_left(e.closes_at) %}
+{% set when = moment(e.closes_at) %}
+{% if unit == "days" %}
+{{ t("Closes in {count} days: {when}", count=count, when=when) }}
+{% elif unit == "hours" %}
+{{ t("Closes in {count} hours: {when}", count=count, when=when) }}
+{% else %}
+{{ tn(count, "Closes in {count} minute: {when}", "Closes in {count} minutes: {when}", when=when) }}
+{% endif %}
+{% else %}
+{{ t("No closing time") }}
+{% endif %}
+{% endmacro %}
+
+{% macro state(state) %}
+{% if state == "collecting" %}
+{{ t("Collecting options") }}
+{% elif state in ("scheduled", "draft") %}
+{{ t("Voting isn't open yet") }}
+{% elif state == "closing" %}
+{{ t("Closed, the result is on its way") }}
+{% elif state == "waiting" %}
+{{ t("You haven't voted yet") }}
+{% elif state == "voted" %}
+{{ t("You voted") }}
+{% elif state == "proxy voted" %}
+{{ t("Your proxy voted for you") }}
+{% elif state == "proxy given" %}
+{{ t("You gave your proxy, and it hasn't been used yet") }}
+{% else %}
+{{ t("Only members with a certain role can vote") }}
+{% endif %}
+{% endmacro %}

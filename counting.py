@@ -6,13 +6,17 @@ import asyncio
 import dataclasses
 import functools
 import json
+import logging
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import i18n
 import services
 import voting as v
 from store import Election
+
+log = logging.getLogger("ballotbot")
 
 # Counting can take seconds. Each server gets one thread at most, so it can't hold up the others.
 _count_threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="count")
@@ -188,6 +192,52 @@ def is_busy() -> bool:
     return any(lock.locked() for lock in _count_locks.values())
 
 
+class CountFailed(Exception):
+    """A count of the website failed. Its error is logged, without its message."""
+
+
+# The website counts one poll at a time, so that a poll that closes never waits for many of them.
+_running: asyncio.Task | None = None
+
+
+def _log_failure(number: int, task: asyncio.Task) -> None:
+    # Even if the page is gone: asyncio would log the message, which could quote a ballot.
+    if not task.cancelled() and task.exception():
+        log.error("Couldn't count election %d for the website: %s",
+                  number, type(task.exception()).__name__)
+
+
+async def count_for_website(e: Election, name: str, count, deadline: float):
+    """Return what the coroutine function `count` gives for a closed poll, or None if it isn't known
+    at the `deadline`, in `time.monotonic()`. Raises CountFailed.
+
+    The result is kept under `name`. A count already started goes on after the deadline, for the
+    next visit.
+    """
+    global _running
+    # A closure that couldn't be saved is undone, and the next one has another time and seed.
+    key = (e.closed_at, e.tie_break_seed, f"website:{name}")
+
+    async def keep():
+        e._counts[key] = await count()
+
+    mine = None
+    while key not in e._counts:
+        if mine and mine.done():
+            raise CountFailed
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        if _running and not _running.done():
+            await asyncio.wait({_running}, timeout=left)  # this doesn't cancel it
+        elif is_busy():
+            await asyncio.sleep(min(left, 0.05))
+        else:
+            mine = _running = asyncio.create_task(keep())
+            mine.add_done_callback(functools.partial(_log_failure, e.id))
+    return e._counts[key]
+
+
 async def count_closed(e: Election, *, recompute: bool = False) -> v.Outcome:
     """Count a closed poll without blocking the bot. See `tally`."""
     return await _count_once(e, f"result:{recompute}", lambda: _prepare_count(e, recompute))
@@ -230,6 +280,13 @@ async def count_rounds(e: Election) -> list[v.CountRound]:
     ))
 
 
+async def count_duels(e: Election, option: str) -> dict[str, tuple[int, int]]:
+    """Compare an option of a closed poll with each of the others. For rankings: `voting.duels`."""
+    return await _count_once(e, f"duels:{option}", lambda: functools.partial(
+        v.duels, option, ballots_to_count(e, False)[0], e.candidates,
+    ))
+
+
 async def compare_methods(e: Election, *, recompute: bool = False) -> dict[str, v.Outcome]:
     """Count the rankings of a closed poll with every method that takes rankings and needs no
     setting, and with its own. Empty: nobody voted."""
@@ -258,20 +315,17 @@ async def best_pairs(e: Election) -> v.PairResult:
 
 
 # ---- export -----------------------------------------------------------------
-def export_data(
-    e: Election, outcome: v.Outcome, *, identified: bool, language: str = "en"
-) -> dict:
-    """Return everything needed to count a closed poll again, in the published ballot order.
-
-    This can draw that order: see `ensure_ballot_order`. `services.check_can_publish` tells who
-    may have it, and with names."""
+def _prepare_export(e: Election, outcome: v.Outcome, *, identified: bool, language: str):
+    """Return a function that makes `export_data`. It doesn't read the poll's voters or ballots, so
+    that a thread can run it."""
     ballots = effective_ballots(e)
-    by_key = {
-        # Older ballots kept the order in which their options were typed.
-        key: (voter, v.in_poll_order(e.ballot_kind, ballot, e.candidates))
-        for key, (voter, ballot) in zip(ballot_keys(ballots), ballots)
-    }
-    return {
+    by_key = dict(zip(ballot_keys(ballots), ballots))
+    entries = [
+        ({"voter_id": voter, "by_proxy": services.proxy_ballot_is_cast(e, voter)}
+         if identified else {}, ballot)
+        for voter, ballot in map(by_key.__getitem__, ensure_ballot_order(e))
+    ]
+    data = {
         "poll": {
             "id": e.id,
             "title": e.title,
@@ -300,17 +354,41 @@ def export_data(
             **({"seats": dataclasses.asdict(outcome.seats)} if outcome.seats else {}),
             "error": outcome.error,
         },
-        "ballots": [
-            {
-                "voter_id": by_key[key][0],
-                "by_proxy": services.proxy_ballot_is_cast(e, by_key[key][0]),
-                "ballot": by_key[key][1],
-            }
-            if identified
-            else {"ballot": by_key[key][1]}
-            for key in ensure_ballot_order(e)
-        ],
     }
+
+    def finish() -> dict:
+        kind, options = data["poll"]["ballot"], data["poll"]["options"]
+        # Older ballots kept the order in which their options were typed.
+        return data | {"ballots": [
+            voter | {"ballot": v.in_poll_order(kind, ballot, options)} for voter, ballot in entries
+        ]}
+
+    return finish
+
+
+def export_data(
+    e: Election, outcome: v.Outcome, *, identified: bool, language: str = "en"
+) -> dict:
+    """Return everything needed to count a closed poll again, in the published ballot order.
+
+    This can draw that order: see `ensure_ballot_order`. `services.check_can_publish` tells who
+    may have it, and with names."""
+    return _prepare_export(e, outcome, identified=identified, language=language)()
+
+
+EXPORTS = ("json", "csv")
+
+
+def _write_export(data: dict, kind: str, language: str) -> bytes:
+    if kind == "json":
+        return json.dumps(data, ensure_ascii=False, indent=2).encode()
+    labels = tuple(i18n.translate(language, text) for text in ("Ballot", "Voter", "By proxy"))
+    # What a spreadsheet expects where decimals are written with a comma
+    return services.ballots_csv(data, labels=labels, delimiter=";" if language == "fr" else ",")
+
+
+def export_name(e: Election, kind: str) -> str:
+    return f"dove-poll-{e.id}.{kind}"
 
 
 def export_files(
@@ -318,10 +396,10 @@ def export_files(
 ) -> dict[str, bytes]:
     """Return the files of `export_data` by name: JSON, and CSV for a spreadsheet."""
     data = export_data(e, outcome, identified=identified, language=language)
-    labels = tuple(i18n.translate(language, text) for text in ("Ballot", "Voter", "By proxy"))
-    # What a spreadsheet expects where decimals are written with a comma
-    delimiter = ";" if language == "fr" else ","
-    return {
-        f"dove-poll-{e.id}.json": json.dumps(data, ensure_ascii=False, indent=2).encode(),
-        f"dove-poll-{e.id}.csv": services.ballots_csv(data, labels=labels, delimiter=delimiter),
-    }
+    return {export_name(e, kind): _write_export(data, kind, language) for kind in EXPORTS}
+
+
+def prepare_file(e: Election, outcome: v.Outcome, kind: str, *, identified: bool, language: str):
+    """Return a function that makes one of `export_files`, and that a thread can run."""
+    finish = _prepare_export(e, outcome, identified=identified, language=language)
+    return lambda: _write_export(finish(), kind, language)

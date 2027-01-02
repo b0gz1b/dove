@@ -1,0 +1,463 @@
+{# The result of a closed poll. It is part of poll.html. #}
+{% set facts, outcome = result.facts, result.outcome %}
+{% set seats = outcome.seats %}
+{% set winner = outcome.winners[0] if outcome.winners | length == 1 and not seats else none %}
+{% set missed = facts.missed_quorum %}
+
+{% macro names(options) %}{% for option in options %}<strong>{{ option }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}{% endmacro %}
+
+{# ---- bars ---- #}
+{% macro bar(share, kind="") %}
+<svg class="bar {{ kind }}" aria-hidden="true"><rect width="{{ "%.2f" % (100 * share) }}%" height="100%"/></svg>
+{% endmacro %}
+
+{% macro mark(option) %}
+{% if seats %}
+{% if option in seats.elected %}{{ t("Elected") }}{% elif option in seats.tied %}{{ t("Tied for a seat") }}{% endif %}
+{% elif option in outcome.winners %}
+{% if not winner %}{{ t("Tied for first") }}{% elif missed %}{{ t("First") }}{% else %}{{ t("Winner") }}{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro chart(shown, removed=()) %}
+<ul class="bars">
+{% for row in shown.bars %}
+{% set said = mark(row.option) | trim %}
+<li>
+<span>{% if row.rank %}<span class="rank">{{ row.rank }}.</span> {% endif %}{% if said %}<strong>{{ row.option }}</strong>{% else %}{{ row.option }}{% endif %}</span>
+<strong>{{ number(row.value, shown.decimals, shown.measure not in ("average", "average_grade")) }}{% if row.voters %} ({{ row.voters }}){% elif row.gain %} (+{{ number(row.gain, shown.decimals) }}){% endif %}</strong>
+{{ bar(row.share, "won" if said else "") }}
+{% if row.option in removed %}<span class="muted">{{ t("Removed") }}</span>{% elif said %}<span class="muted">{{ said }}</span>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro counted(shown) %}
+{% set n = shown.ballots %}
+{% if shown.measure == "votes" and e.rule_key == "bucklin_rounds" %}
+{{ t("Ballots that support each option when the count stops, out of {count}.", count=n) }}
+{% elif shown.measure == "votes" %}
+{{ t("Ballots for each option, out of {count}.", count=n) }}
+{% elif shown.measure == "votes_against" %}
+{{ t("Ballots against each option, out of {count}. The fewest win.", count=n) }}
+{% elif shown.measure == "approvals" %}
+{{ t("Ballots that name each option, out of {count}.", count=n) }}
+{% elif shown.measure == "average" %}
+{{ t("Average grade of each option, out of {maximum}.", maximum=e.options.get("max_grade", 10)) }}
+{% elif shown.measure == "median_grade" %}
+{{ t("Middle grade of each option, out of {maximum}.", maximum=e.options.get("max_grade", 10)) }}
+{% elif shown.measure == "points" %}
+{{ t("Points of each option.") }}
+{% elif shown.measure == "median" %}
+{{ t("Middle number of points of each option and, in brackets, how many ballots give it at least as many.") }}
+{% elif shown.measure == "worst_duel" %}
+{{ t("Ballots for each option in its worst duel, out of {count}. A ballot that ranks both equal counts for half.", count=n) }}
+{% elif shown.measure == "duel_deficit" %}
+{{ t("How many votes each option is behind in the duels it lost. The fewest win.") }}
+{% elif shown.measure == "options_below" %}
+{{ t("How many options each one is ahead of.") }}
+{% elif shown.measure == "first_choices" %}
+{{ t("Ballots that put each option first, out of {count}.", count=n) }}
+{% elif shown.measure == "runoff" %}
+{{ t("Ballots that prefer each of the two options, out of {count}.", count=n) }}
+{% elif shown.measure == "last_places" %}
+{{ t("Ballots that rank each option last, out of {count}. The fewer, the better.", count=n) }}
+{% elif shown.measure == "borda" %}
+{{ t("Points of each option in this round.") }}
+{% elif shown.measure == "cost" %}
+{{ t("What each supporter would have paid in all if the option got this seat. The lowest gets it.") }}
+{% endif %}
+{% if shown.average is not none %}
+{{ t("Average: {average}.", average=number(shown.average, shown.decimals)) }}
+{% endif %}
+{% if shown.bars | selectattr("gain") | list %}
+{{ t("In brackets: ballots that moved to it from the options removed in the round before.") }}
+{% endif %}
+{% endmacro %}
+
+{# ---- why it won ---- #}
+{% macro settled(by_draw, by_alphabet) %}{{ by_alphabet if e.tie_break_seed is none else by_draw }}{% endmacro %}
+
+{% macro equal_grades() %}
+{% if e.rules_version >= 1 %}
+{{ t("To compare options with the same middle grade, that grade is removed once from each, and the new middle grades are compared, as many times as needed.") }}
+{% else %}
+{{ t("Options with the same middle grade are compared by their shares of grades above and below it.") }}
+{% endif %}
+{% endmacro %}
+
+{% macro against(shown) %}
+{# "18 of 31 ballots, against 13 for Piranesi." #}
+{% set fine = shown.measure != "average" %}
+{% set value, second = shown.value_of(winner), shown.value_of(result.runner_up) %}
+{% set n = number(value, shown.decimals, fine) %}
+{% set other = result.runner_up if second is not none else none %}
+{% set m = number(second, shown.decimals, fine) if other else "" %}
+{% set total, maximum = shown.ballots, e.options.get("max_grade", 10) %}
+{% set same = other and second == value %}
+{% if shown.measure in ("votes", "approvals", "runoff") or shown is sameas result.final and e.rule_key == "irv" %}
+{% if other %}
+{{ t("{n} of {count} ballots, against {m} for {option}.", n=n, count=total, m=m, option=other) }}
+{% else %}
+{{ t("{n} of {count} ballots.", n=n, count=total) }}
+{% endif %}
+{% elif shown.measure == "votes_against" %}
+{{ t("The fewest ballots against it: {n} of {count}.", n=n, count=total) }}
+{% elif shown.measure == "first_choices" %}
+{{ t("In the last round, {n} of {count} ballots put it first: more than half.", n=n, count=total) }}
+{% elif shown.measure == "points" %}
+{% if other %}
+{{ tn(value, "{n} point, against {m} for {option}.", "{n} points, against {m} for {option}.", n=n, m=m, option=other) }}
+{% else %}
+{{ tn(value, "{n} point, the most.", "{n} points, the most.", n=n) }}
+{% endif %}
+{% elif shown.measure == "average" %}
+{% if other %}
+{{ t("Average grade: {n} out of {maximum}, against {m} for {option}.", n=n, maximum=maximum, m=m, option=other) }}
+{% else %}
+{{ t("Average grade: {n} out of {maximum}.", n=n, maximum=maximum) }}
+{% endif %}
+{% elif shown.measure == "median_grade" %}
+{% if e.options.get("grade_words") %}
+{% set n = t("“{grade}”", grade=grade_words[value | int]) %}
+{% set m = t("“{grade}”", grade=grade_words[second | int]) if other else "" %}
+{% endif %}
+{% if same %}
+{{ t("Middle grade: {n}, the same as {option}.", n=n, option=other) }}
+{% elif other %}
+{{ t("Middle grade: {n}, against {m} for {option}.", n=n, m=m, option=other) }}
+{% else %}
+{{ t("Middle grade: {n}.", n=n) }}
+{% endif %}
+{% elif shown.measure == "median" %}
+{% if same %}
+{{ t("Middle number of points: {n}, the same as {option}, but more ballots give it at least that.", n=n, option=other) }}
+{% elif other %}
+{{ t("Middle number of points: {n}, against {m} for {option}.", n=n, m=m, option=other) }}
+{% else %}
+{{ t("Middle number of points: {n}, the highest.", n=n) }}
+{% endif %}
+{% else %}
+{{ t("It is the last option left.") }}
+{% endif %}
+{% endmacro %}
+
+{% macro duels_won() %}
+{% set closest = result.duels[0] %}
+{% if result.duels | length == 1 and result.wins_all_duels and not show_duels %}
+{{ t("More ballots prefer it to {option}.", option=closest.other) }}
+{% elif result.duels | length == 1 and result.wins_all_duels %}
+{{ t("More ballots prefer it to {option}: {n} to {m}.", option=closest.other, n=closest.ahead, m=closest.behind) }}
+{% elif result.wins_all_duels %}
+{{ t("Against each of the other options, more ballots prefer it.") }}
+{% elif not show_duels %}
+{{ t("No option wins all its duels.") }}
+{% else %}
+{% set won = result.duels | selectattr("won") | list | length %}
+{{ t("No option wins all its duels. This one wins {count} of {total}.", count=won, total=result.duels | length) }}
+{% endif %}
+{% endmacro %}
+
+{# ---- the top of the page: what won, and why ---- #}
+{% if facts.no_result %}
+{% set headline = t("No result") %}
+{% elif missed and winner %}
+{% set headline = t("Not enough ballots") %}
+{% elif missed %}
+{% set headline = t("Not enough ballots") if seats else t("A tie, and not enough ballots") %}
+{% elif winner %}
+{% set headline = t("{option} won", option=winner) %}
+{% elif not seats %}
+{% set headline = t("A tie") %}
+{% elif seats.empty == seats.count %}
+{% set headline = t("Nobody is elected") %}
+{% elif seats.elected %}
+{% set headline = t("{option} is elected", option=seats.elected[0]) if seats.elected | length == 1 else t("Elected: {options}", options=seats.elected | join(", ")) %}
+{% else %}
+{% set headline = t("A tie") %}
+{% endif %}
+<div class="outcome{% if not missed and not facts.no_result and outcome.winners and (winner or seats) %} won{% endif %}">
+<h1{% if headline | length > 24 %} class="long"{% endif %}><span>{{ e.title }}</span> {{ headline }}</h1>
+{% if facts.test_poll %}
+<p><strong>{{ t("Test poll: one person can vote several times.") }}</strong></p>
+{% endif %}
+{% if missed %}
+<p><strong>{{ tn(missed.cast, "{count} ballot, and this poll needed {quorum}.", "{count} ballots, and this poll needed {quorum}.", quorum=missed.needed) }}</strong>
+{% if not facts.no_result %}{{ t("The result below is only indicative.") }}{% endif %}</p>
+{% endif %}
+
+{% if facts.no_result == "nobody_voted" %}
+<p>{{ t("Nobody voted.") }}</p>
+{% elif facts.no_result == "all_blank" %}
+<p>{{ t("Every ballot is blank. Ballots: {count}.", count=facts.cast) }}</p>
+{% elif facts.no_result %}
+<p>{{ t("The count failed") }}</p>
+{% else %}
+{% if winner %}
+{% if missed %}
+<p>{{ t("First: {option}", option=winner) }}</p>
+{% endif %}
+<p><strong>{{ duels_won() if result.duels else against(result.final or result.scores) }}</strong></p>
+{% elif not seats %}
+<p>{{ t("Tied for first") }}{{ t(": ") }}{{ names(outcome.winners) }}</p>
+{% elif seats.empty == seats.count %}
+<p>{{ t("No option was approved.") }}</p>
+{% else %}
+{% if missed and seats.elected %}
+<p>{{ t("Elected") }}{{ t(": ") }}{{ names(seats.elected) }}</p>
+{% endif %}
+{% for tie in seats.ties %}
+<p>{{ tn(tie.seats, "Tied for {count} seat", "Tied for {count} seats") }}{{ t(": ") }}{{ names(tie.options) }}
+{% if not tie.any_of_them %}<br>{{ t("Not every combination of them is possible.") }}{% endif %}</p>
+{% endfor %}
+{% if seats.tied %}
+<p>{% if e.tie_break_seed is none %}
+{{ t("If you need to decide now, the alphabetical order gives {options}.", options=seats.drawn | join(", ")) }}
+{% else %}
+{{ t("If you need to decide now, the random draw gives {options}.", options=seats.drawn | join(", ")) }}
+{% endif %}</p>
+{% endif %}
+{% if seats.unchecked %}
+<p>{% if e.tie_break_seed is none %}
+{{ t("There were too many ties to check whether they change who is elected. They were settled by alphabetical order.") }}
+{% else %}
+{{ t("There were too many ties to check whether they change who is elected. A random draw settled them.") }}
+{% endif %}</p>
+{% endif %}
+{% if seats.empty %}
+<p>{{ tn(seats.empty, "{count} seat stays empty, as no other option was approved.", "{count} seats stay empty, as no other option was approved.") }}</p>
+{% endif %}
+{% endif %}
+<p>{{ methods.how(e, k, points) }}</p>
+{% if result.led_at_first and not missed %}
+{% set firsts = result.first_choices %}
+<p>{{ t("At first, {option} was ahead, {n} to {m}. Then ballots moved to their next choice.", option=result.led_at_first, n=number(firsts.bars[0].value, firsts.decimals), m=number(firsts.value_of(winner), firsts.decimals)) }}</p>
+{% endif %}
+{% if outcome.ranking_note and result.runner_up and result.scores.value_of(winner) == result.scores.value_of(result.runner_up) %}
+<p>{{ equal_grades() }}</p>
+{% endif %}
+{% if facts.fewer_approvals_elected %}
+<p>{{ t("So an option can be elected with fewer approvals than another.") }}</p>
+{% endif %}
+{% if facts.decided_by == "draw" %}
+<p><strong>{{ t("A tie during the count decided this result. A random draw settled it.") }}</strong></p>
+{% elif facts.decided_by %}
+<p><strong>{{ t("A tie during the count decided this result. It was settled by alphabetical order.") }}</strong></p>
+{% endif %}
+{% endif %}
+</div>
+
+{% if not facts.no_result %}
+{# ---- the person's own ballot ---- #}
+{% macro ballot(data) %}
+{% if is_blank(data) %}
+{{ t("It is blank: it shows that you took part, without counting for or against any option.") }}
+{% elif e.ballot_kind == "single" %}
+{{ t("You chose {option}.", option=data) }}
+{% elif e.ballot_kind == "veto" %}
+{{ t("You voted against {option}.", option=data) }}
+{% elif e.ballot_kind == "approval" %}
+{{ t("You chose: {options}", options=data | join(", ")) if data else t("You chose no option.") }}
+{% else %}
+{{ t("Your grades:") if e.ballot_kind == "grades" else t("Your ranking:") }}
+{{ written.ballot(e, data) }}
+{% endif %}
+{% endmacro %}
+<section class="panel">
+{% if own.ballots %}
+<h2>{{ t("Your proxy's ballot was counted for you") if own.by_proxy else t("Your ballot was counted") if own.ballots | length == 1 else t("Your ballots were counted") }}</h2>
+{% for number, data in own.ballots %}
+<p>{{ ballot(data) }}
+{% if number %}<br><span class="muted">{{ t("Number {number} in the list of ballots without names.", number=number) }}</span>{% endif %}</p>
+{% endfor %}
+<p class="muted">{{ t("Only you see this. This poll also allows organisers to publish ballots with names.") if e.public_ballots else t("Only you see this.") }}</p>
+{% else %}
+<h2>{{ t("No ballot is recorded as yours") }}</h2>
+<p>{{ t("Either you didn't vote, or you erased your data since.") }}</p>
+{% endif %}
+</section>
+
+{# ---- the count ---- #}
+{% if facts.grades_given and e.rule_key == "majority_judgment" %}
+<section>
+<h2>{{ t("The grades given") }}</h2>
+<p>{{ t("The line marks the middle: half of the ballots are on each side. If it falls between two grades, the one on its right counts.") }}</p>
+<ol class="grades">
+{% for row in result.scores.bars %}
+{% set given = facts.grades_given[row.option] %}
+{% set said = mark(row.option) | trim %}
+<li>
+<p><span><span class="rank">{{ row.rank }}.</span> <strong>{{ row.option }}</strong>{% if said %} · {{ said }}{% endif %}</span>
+<span>{{ t("Middle grade: {n}", n=grade_words[row.value | int]) }}</span></p>
+<svg class="stack" aria-hidden="true">
+{% set place = namespace(start=0) %}
+{% for grade, count in given.items() %}
+<rect class="grade{{ grade }}" x="{{ "%.3f" % (100 * place.start / result.scores.ballots) }}%" width="{{ "%.3f" % (100 * count / result.scores.ballots) }}%" height="100%"/>
+{% set place.start = place.start + count %}
+{% endfor %}
+<line x1="50%" x2="50%" y1="0" y2="100%" class="under"/><line x1="50%" x2="50%" y1="0" y2="100%"/>
+</svg>
+<ul>
+{% for grade, count in given.items() %}
+<li><svg aria-hidden="true"><rect class="grade{{ grade }}" width="100%" height="100%"/></svg>{{ grade_words[grade] }}{{ t(": ") }}{{ count }}</li>
+{% endfor %}
+</ul>
+</li>
+{% endfor %}
+</ol>
+</section>
+{% elif show_duels %}
+<section>
+<h2>{{ t("{option} against each option", option=winner) }}</h2>
+{% for duel in result.duels %}
+<h3>{{ t("Against {option}", option=duel.other) }}</h3>
+<ul class="bars">
+{% for option, n in ((winner, duel.ahead), (duel.other, duel.behind)) %}
+<li>
+<span>{% if option == winner %}<strong>{{ option }}</strong>{% else %}{{ option }}{% endif %}</span>
+<strong>{{ n }}</strong>
+{{ bar(n / result.first_choices.ballots, "won" if option == winner else "") }}
+</li>
+{% endfor %}
+</ul>
+{% if duel.equal %}
+<p class="muted">{{ tn(duel.equal, "{count} ballot ranks both equal.", "{count} ballots rank both equal.") }}</p>
+{% endif %}
+{% endfor %}
+</section>
+{% elif result.final or result.scores %}
+{% set shown = result.final or result.scores %}
+<section>
+<h2>{{ t("The final round") if result.final else t("The count") }}</h2>
+<p>{{ counted(shown) }}</p>
+{{ chart(shown) }}
+</section>
+{% endif %}
+{% if result.duels and not show_duels %}
+<p>{{ t("Few people voted. The votes of each duel aren't shown, because they could reveal how someone voted.") }}</p>
+{% endif %}
+{% if seats %}
+<details>
+<summary>{{ t("How the seats were filled") }}</summary>
+<p>{{ t("Each seat costs 1, shared by everyone who chose the option that gets it.") }}</p>
+{% for round in result.rounds %}
+<h3>{{ t("Seat {round}: {option}", round=loop.index, option=round.winners[0]) }}</h3>
+<p>{{ counted(round.bars) }}</p>
+{{ chart(round.bars) }}
+{% if round.drawn %}<p>{{ settled(t("A tie for this seat. The random draw is followed here."), t("A tie for this seat. The alphabetical order is followed here.")) }}</p>{% endif %}
+{% endfor %}
+</details>
+{% endif %}
+{% if result.rounds and not seats %}
+{% set last = result.rounds[-1] %}
+{% if last.drawn %}
+<p>{{ settled(t("A tie for last place in this round was settled by random draw."), t("A tie for last place in this round was settled by alphabetical order.")) }}</p>
+{% endif %}
+{% if last.majority and facts.ranking | length > 2 %}
+<p>{{ t("The other options are ranked in the order in which the next rounds would have removed them.") }}</p>
+{% endif %}
+{% for round in result.rounds[:-1] %}
+<details>
+<summary>{{ t("Round {round}: {options} removed", round=loop.index, options=round.removed[0]) if round.removed | length == 1 else tn(round.removed | length, "Round {round}: {count} option removed", "Round {round}: {count} options removed", round=loop.index) }}</summary>
+<p>{{ counted(round.bars) }}</p>
+{{ chart(round.bars, round.removed) }}
+{% if round.drawn %}<p>{{ settled(t("A tie for last place in this round was settled by random draw."), t("A tie for last place in this round was settled by alphabetical order.")) }}</p>{% endif %}
+</details>
+{% endfor %}
+{% endif %}
+{% if result.first %}
+<details>
+<summary>{{ t("The first round") }}</summary>
+<p>{{ counted(result.first) }}</p>
+{{ chart(result.first) }}
+</details>
+{% elif result.first_choices and e.rule_key != "irv" %}
+<details>
+<summary>{{ t("First choices") }}</summary>
+<p>{{ counted(result.first_choices) }}</p>
+<p>{{ t("They don't decide the result by themselves with this method.") }}</p>
+{{ chart(result.first_choices) }}
+</details>
+{% endif %}
+
+{% if outcome.ranking_note %}
+<p>{{ equal_grades() }}</p>
+{% endif %}
+
+{# ---- ranking ---- #}
+{% if facts.ranking and (result.final or show_duels or not result.scores) %}
+<section>
+<h2>{{ t("Full ranking (indicative)") if missed else t("Full ranking") }}</h2>
+<ol class="ranking">
+{% for place in facts.ranking %}
+<li><span class="rank">{{ place.rank }}.</span>
+<span>{% if loop.first %}{{ names(place.options) }}{% else %}{{ place.options | join(", ") }}{% endif %}
+{% if place.options | length > 1 %} <span class="muted">({{ t("tied") }})</span>{% endif %}
+{% if place.score is not none %} <span class="muted">· {{ score(place.score) }}</span>{% endif %}</span></li>
+{% endfor %}
+</ol>
+</section>
+{% endif %}
+{% if facts.lower_places_drawn %}
+<p>{{ t("Some places below the winner were settled by random draw.") }}</p>
+{% endif %}
+{% endif %}
+
+{% macro files(query="") %}
+<ul>
+<li><a class="more" href="{{ address }}/files/csv{{ query }}">{{ t("Table for a spreadsheet (CSV)") }}</a></li>
+<li><a class="more" href="{{ address }}/files/json{{ query }}">{{ t("Everything needed to count again (JSON)") }}</a></li>
+</ul>
+{% endmacro %}
+
+{# ---- about the poll ---- #}
+<section>
+<h2>{{ t("About this poll") }}</h2>
+<dl>
+<dt>{{ t("Voting method") }}</dt><dd>{{ label }}</dd>
+{% if seats %}<dt>{{ t("Seats") }}</dt><dd>{{ seats.count }}</dd>{% endif %}
+{% if not facts.no_result %}
+<dt>{{ t("Ballots") }}</dt>
+<dd>{{ facts.cast }}{% if facts.blank %} ({{ tn(facts.blank, "{count} blank", "{count} blank ones") }}){% endif %}</dd>
+{% endif %}
+{% if e.quorum %}<dt>{{ t("Quorum") }}</dt><dd>{{ tn(e.quorum, "{count} ballot", "{count} ballots") }}</dd>{% endif %}
+{% if facts.turnout %}
+<dt>{{ t("Turnout") }}</dt>
+<dd>{{ t("{count} of {members} members with the role {role}", count=facts.turnout.cast, members=facts.turnout.members, role=role) if role else t("{count} of {members} members who could vote", count=facts.turnout.cast, members=facts.turnout.members) }}{% if facts.turnout.share is not none %} ({{ percent(facts.turnout.share) }}){% endif %}</dd>
+{% endif %}
+{% if e.closed_at %}<dt>{{ t("Closed") }}</dt><dd>{{ moment(e.closed_at) }}</dd>{% endif %}
+{% if e.tie_break_seed and (facts.decided_by or facts.lower_places_drawn or result.rounds | selectattr("drawn") | list or seats and (seats.tied or seats.unchecked)) %}
+<dt>{{ t("Seed of the random draw") }}</dt><dd>{{ e.tie_break_seed }}</dd>
+{% endif %}
+</dl>
+{{ about_method() }}
+{% if e.option_descriptions or facts.no_result %}
+<details>
+<summary>{{ t("Options") }}</summary>
+{{ options() }}
+</details>
+{% endif %}
+</section>
+{% if manages and facts.cast %}
+<section>
+<h2>{{ t("For organisers") }}</h2>
+<p>{{ t("Only the person who created the poll and people with Manage Server see this part.") }}</p>
+<p><a class="more" href="{{ address }}/ballots">{{ t("Read the ballots without names") }}</a></p>
+<h3>{{ t("Files without names") }}</h3>
+{{ files() }}
+{% if e.public_ballots %}
+<details>
+<summary>{{ t("Files that say who voted what") }}</summary>
+<p>{{ t("This poll allows publishing ballots with names. These files give the Discord ID of each voter.") }}</p>
+{{ files("?voters") }}
+</details>
+{% endif %}
+</section>
+{% endif %}
+<section>
+{% if can_compare and not facts.no_result %}
+<p><a class="more" href="{{ address }}/methods">{{ t("Would another way of counting change the result?") }}</a></p>
+{% endif %}
+<p><a class="more" href="{{ discord_link }}">{{ t("Open in Discord") }}</a></p>
+</section>

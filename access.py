@@ -55,6 +55,10 @@ def can_see_channel(channel, member: discord.Member) -> bool | None:
     return True
 
 
+async def _ask_now(key: tuple, request: Callable[[], Awaitable]):
+    return await request()
+
+
 def can_find(
     channel, member: discord.Member, e: Election, permissions: discord.Permissions | None
 ) -> bool | None:
@@ -76,10 +80,6 @@ def reads_history(
         return channel.permissions_for(member).read_message_history
     except discord.ClientException:  # a thread whose parent channel isn't cached
         return False
-
-
-async def _ask_now(key: tuple, request: Callable[[], Awaitable]):
-    return await request()
 
 
 async def can_see(
@@ -131,7 +131,7 @@ class Answers:
     kind and, unless it is about nobody in particular, ends with the person's ID.
     """
 
-    KEEP = 60  # seconds
+    KEEP = 60  # seconds. PRIVACY.md gives this limit
     TIMEOUT = 5  # with the wait for a turn, and when discord.py waits because of Discord's limits
     MAX_PER_PERSON = 60  # requests in KEEP seconds
     MAX_AT_ONCE = 3  # for the whole website, as Discord's limits are shared with the rest of the bot

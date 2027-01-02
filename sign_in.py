@@ -25,6 +25,7 @@ DISCORD = "https://discord.com"
 HEADERS = {"User-Agent": "DiscordBot (https://github.com/b0gz1b/dove, 1)"}
 TIMEOUT = 10  # seconds for all the requests of a sign-in
 
+# PRIVACY.md gives these limits.
 MAX_AGE = 12 * 3600
 MAX_IDLE = 2 * 3600
 MAX_SESSIONS_EACH = 5  # per person, for several browsers
@@ -67,10 +68,13 @@ class Sessions:
         now = self._clock()
         return now - session.created >= MAX_AGE or now - session.used >= MAX_IDLE
 
-    def open(self, account: Account, language: str) -> str:
-        """Return the secret that the browser must send back."""
+    def drop_expired(self) -> None:
         for key in [key for key, session in self._sessions.items() if self._expired(session)]:
             del self._sessions[key]
+
+    def open(self, account: Account, language: str) -> str:
+        """Return the secret that the browser must send back."""
+        self.drop_expired()
         own = [k for k, s in self._sessions.items() if s.account.user_id == account.user_id]
         for key in own[:-(MAX_SESSIONS_EACH - 1)]:  # the oldest come first
             del self._sessions[key]
@@ -104,7 +108,9 @@ class Attempt:
     state: str
     verifier: str
     language: str  # "" if none was chosen
-    server: int | None = None  # the one whose page they opened before signing in
+    # The page that they opened before signing in
+    server: int | None = None
+    poll: int | None = None
 
 
 class Attempts:
@@ -121,10 +127,17 @@ class Attempts:
     def _signature(self, content: str) -> str:
         return hmac.new(self._key, content.encode(errors="replace"), hashlib.sha256).hexdigest()
 
-    def start(self, language: str, server: int | None = None) -> tuple[Attempt, str]:
-        """Return a new attempt and its cookie. `server` is the one whose page they asked for."""
-        attempt = Attempt(secrets.token_urlsafe(32), secrets.token_urlsafe(64), language, server)
-        content = f"{attempt.state}.{attempt.verifier}.{language}.{server or ''}.{int(self._clock())}"
+    def start(
+        self, language: str, server: int | None = None, poll: int | None = None
+    ) -> tuple[Attempt, str]:
+        """Return a new attempt and its cookie. `server` and `poll` tell the page they asked for."""
+        attempt = Attempt(
+            secrets.token_urlsafe(32), secrets.token_urlsafe(64), language, server, poll
+        )
+        content = ".".join((
+            attempt.state, attempt.verifier, language, str(server or ""), str(poll or ""),
+            str(int(self._clock())),
+        ))
         return attempt, f"{content}.{self._signature(content)}"
 
     def check(self, cookie: str, state: str) -> Attempt:
@@ -134,14 +147,17 @@ class Attempts:
             self._signature(content).encode(), signature.encode(errors="replace")
         ):
             raise Refused
-        own_state, verifier, language, server, started = content.split(".")
+        own_state, verifier, language, server, poll, started = content.split(".")
         if (
             not hmac.compare_digest(own_state.encode(), state.encode(errors="replace"))
             or self._clock() - int(started) >= ATTEMPT_AGE
             or own_state in self._used
         ):
             raise Refused
-        return Attempt(own_state, verifier, language, int(server) if server else None)
+        return Attempt(
+            own_state, verifier, language, int(server) if server else None,
+            int(poll) if poll else None,
+        )
 
     def use(self, attempt: Attempt) -> None:
         now = self._clock()

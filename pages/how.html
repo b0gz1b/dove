@@ -1,0 +1,67 @@
+{# How each method picks the winner, in plain words. True before the vote as well as after. #}
+{% macro how(e, k, points) %}
+{% set pairs = t("Each ballot ranks the options, so any two can be compared in a duel.") %}
+{% set ranks = t("Each ballot gives an option one point for every option ranked below it, and half a point for a tie.") %}
+{% set key = e.rule_key %}
+{% if key == "plurality" %}
+{{ t("Each ballot names one option. The one named most often wins.") }}
+{% elif key == "veto" %}
+{{ t("Each ballot is against one option. The option with the fewest ballots against it wins.") }}
+{% elif key == "approval" %}
+{{ t("Each ballot names every option that suits the person. The one named most often wins.") }}
+{% elif key == "range" %}
+{{ t("Each ballot grades every option. The best average wins.") }}
+{% elif key == "majority_judgment" %}
+{{ t("Each ballot grades every option. For each option, the grades are sorted from best to worst, and the one in the middle counts. The best middle grade wins.") }}
+{% elif key == "borda" %}
+{{ ranks }} {{ t("The most points win.") }}
+{% elif key == "kapproval" %}
+{% if k %}
+{{ tn(k, "The first option of each ballot gets a point.", "The first {count} options of each ballot get a point each.") }}
+{% else %}
+{{ t("The first options of each ballot get a point each.") }}
+{% endif %}
+{{ t("The most points win.") }}
+{% elif key == "positional" %}
+{% if points %}
+{{ t("Each ballot gives points by place, from first to last: {points}.", points=points | join(", ")) }}
+{% else %}
+{{ t("Each ballot gives points by place.") }}
+{% endif %}
+{{ t("The most points win.") }}
+{% elif key == "bucklin_instant" %}
+{{ ranks }} {{ t("For each option, these points are sorted, and the number in the middle counts. The highest wins.") }}
+{% elif key == "bucklin_rounds" %}
+{{ t("First choices are counted, then second choices are added, and so on, until an option is on more than half of the ballots.") }}
+{% elif key == "irv" %}
+{{ t("The option with the fewest first choices is removed, round after round. Its ballots move to their next choice.") }}
+{% elif key == "two_round" %}
+{{ t("The two options with the most first choices go to a second round. There, each ballot counts for the one it ranks higher.") }}
+{% elif key == "coombs" and e.rules_version >= 1 %}
+{{ t("The option that the most ballots rank last is removed, round after round, until one has more than half of the first choices.") }}
+{% elif key == "coombs" %}
+{{ t("The option that the most ballots rank last is removed, round after round, until one is left.") }}
+{% elif key == "baldwin" %}
+{{ ranks }} {{ t("The option with the fewest points is removed, then the points are counted again, until one is left.") }}
+{% elif key == "nanson" %}
+{{ ranks }} {{ t("Options that don't stand out from the average are removed, then the points are counted again.") }}
+{% elif key == "kim_roush" %}
+{{ t("Options ranked last more often than the average are removed, round after round.") }}
+{% elif key == "condorcet" %}
+{{ pairs }} {{ t("An option must win all its duels. If none does, they are all tied.") }}
+{% elif key == "copeland" %}
+{{ pairs }} {{ t("A duel won gives one point, and a draw half a point. The most points win.") }}
+{% elif key == "maximin" %}
+{{ pairs }} {{ t("For each option, only its worst duel counts. The best of these wins.") }}
+{% elif key == "schulze" %}
+{{ pairs }} {{ t("An option that wins all its duels wins the poll. If none does, chains of duels won decide, from the clearest.") }}
+{% elif key == "ranked_pairs" %}
+{{ pairs }} {{ t("The clearest duels count first. A duel that would contradict them is set aside.") }}
+{% elif key == "black" %}
+{{ pairs }} {{ t("An option that wins all its duels wins the poll. If none does, points decide: on each ballot, one for every option ranked below it, and half for a tie.") }}
+{% elif key == "dodgson" %}
+{{ pairs }} {{ t("The option that is the fewest votes behind in the duels it lost wins.") }}
+{% elif key == "phragmen" %}
+{{ t("Each ballot names every option that suits the person. Each seat goes to the option whose supporters have had the least so far, so that each group gets about its share.") }}
+{% endif %}
+{% endmacro %}

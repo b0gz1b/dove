@@ -2,7 +2,7 @@
 
 ## Français
 
-**Version :** 1.10 — **Date d'entrée en vigueur :** 26 décembre 2026
+**Version :** 1.11 — **Date d'entrée en vigueur :** 26 décembre 2026
 
 **Responsable(s) du traitement :** [identité et adresse du ou des responsables du traitement, y compris l'administrateur du serveur si applicable]
 
@@ -18,7 +18,7 @@ Pour faire fonctionner les élections, DOVE enregistre les données dans une bas
 - le titre de l'élection, les options, les descriptions facultatives, la règle et ses paramètres, les dates, l'état et les identifiants des messages du sondage et des propositions ;
 - les bulletins (choix, classement, approbations, notes ou vote blanc), les procurations, le nombre de fois où chaque votant a révoqué la sienne, les procurations refusées et les bulletins déposés par un mandataire pour chaque votant ;
 - le rôle autorisé à voter et le nombre de membres qui l'avaient à la clôture, le réglage du rappel et l'heure de clôture pour laquelle il a été publié, la graine aléatoire de départage (tirée à l'ouverture du vote) et l'ordre dans lequel les bulletins sont publiés, qui contient les identifiants des votants ;
-- les réglages du serveur : la langue, les limites de procuration, la durée de conservation et la date de son activation, ainsi que la date à laquelle le serveur a retiré le bot (effacée s'il est réinvité).
+- les réglages du serveur : la langue, les limites de procuration, la durée de conservation et la date de son activation, le choix d'afficher ou non ses sondages sur le site, ainsi que la date à laquelle le serveur a retiré le bot (effacée s'il est réinvité).
 
 Discord indique aussi à DOVE la langue choisie par chaque membre. DOVE l'utilise pour répondre dans cette langue et ne l'enregistre pas.
 
@@ -34,9 +34,21 @@ Tant qu'un sondage accepte des votes, le bouton **Retirer mon bulletin**, sous l
 
 Une fois le sondage clos, le bouton « Mon bulletin » reste sous son message : il montre en privé à chaque votant son bulletin et le numéro de celui-ci dans la liste publiée, et jamais celui d'une autre personne. Après `/privacy erase`, DOVE ne sait plus quel bulletin était le vôtre. Pour les sondages clos par une ancienne version sans ordre de publication enregistré, cet ordre est tiré et enregistré à la première demande.
 
+### Site web facultatif
+
+L'exploitant peut activer un site web, désactivé par défaut. **[Pour cette instance : site activé à l'adresse … / pas de site.]** S'il est activé, les personnes qui gèrent un serveur peuvent le désactiver pour ce serveur avec `/settings website`.
+
+**Connexion.** On s'y connecte avec Discord, qui transmet à DOVE votre identifiant, votre nom, votre langue et la liste de vos serveurs. DOVE en garde votre identifiant, votre nom, la langue du site et, parmi vos serveurs, seulement ceux où il est présent. Ces données restent dans la mémoire du bot et ne sont jamais écrites dans la base ; `/privacy export` ne les contient donc pas. Elles sont effacées quand vous vous déconnectez, 12 heures après la connexion, après 2 heures sans visite, au redémarrage du bot ou avec `/privacy erase`. L'accès que Discord donne à DOVE pour lire ces informations n'est pas conservé. DOVE ne peut ni lire vos messages ni en publier en votre nom.
+
+**Cookies.** Le site en utilise deux, nécessaires à la connexion : l'un, pendant 10 minutes au plus, vérifie que la connexion a commencé dans votre navigateur ; l'autre, pendant 12 heures au plus, vous garde connecté. Ils ne servent à rien d'autre. Le site ne charge rien depuis d'autres sites et n'a ni publicité ni mesure d'audience.
+
+**Ce que le site montre.** À chaque page, DOVE vérifie auprès de Discord que vous êtes toujours dans le serveur et quels salons et anciens messages vous pouvez voir. Il garde ces réponses, et le nombre de demandes faites pour vous, 60 secondes en mémoire. Un sondage ouvert montre le nombre de bulletins, jamais qui a voté ni de résultat partiel. Une fois le sondage clos, votre page montre votre bulletin, et ne le montre qu'à vous. Le créateur du sondage et les personnes ayant la permission **Gérer le serveur** peuvent y lire les bulletins sans les noms et télécharger les mêmes fichiers qu'avec `/election export`. Si `public_ballots` a été activé à la création du sondage, certains de ces fichiers associent l'identifiant de chaque votant à son bulletin. Les pages demandent au navigateur de ne pas en garder de copie, mais les fichiers téléchargés restent chez la personne qui les a téléchargés.
+
+**Adresses IP.** DOVE ne lit pas et n'enregistre pas l'adresse IP des visiteurs, ni les pages qu'ils consultent. Le serveur qui fournit le HTTPS devant DOVE et l'hébergeur la reçoivent forcément, et peuvent l'enregistrer : **[à compléter pour l'instance : ce qui est enregistré, par qui, pourquoi et pendant combien de temps]**.
+
 ### Finalités et base juridique
 
-Les données servent à créer les sondages, enregistrer, remplacer et retirer les bulletins avant clôture, empêcher les doublons, calculer et afficher les résultats, répondre aux demandes « Mon bulletin », appliquer les réglages du serveur et assurer la sécurité et le fonctionnement du bot.
+Les données servent à créer les sondages, enregistrer, remplacer et retirer les bulletins avant clôture, empêcher les doublons, calculer et afficher les résultats, répondre aux demandes « Mon bulletin », appliquer les réglages du serveur, permettre de consulter les sondages sur le site s'il est activé, et assurer la sécurité et le fonctionnement du bot.
 
 Le responsable du traitement doit documenter, pour son déploiement, la base juridique applicable au titre du RGPD et de la loi française « Informatique et Libertés » (par exemple l'intérêt légitime à organiser un sondage privé et à prévenir les doublons, après mise en balance des droits des participants). La base retenue, les intérêts poursuivis et les modalités d'information doivent être vérifiés par le responsable ; ce modèle ne présume pas qu'une même base convient à tous les serveurs.
 
@@ -70,7 +82,7 @@ Toute modification de cette politique doit être publiée et datée. Contact : *
 
 ## English
 
-**Version:** 1.10 — **Effective date:** 26 December 2026
+**Version:** 1.11 — **Effective date:** 26 December 2026
 
 **Controller(s):** [identity and address of the controller(s), including the server administrator if applicable]
 
@@ -86,7 +98,7 @@ To operate elections, DOVE stores data in a SQLite database at the path configur
 - election title, choices, optional descriptions, rule and parameters, timestamps, status, and identifiers of the poll and suggestion messages;
 - ballots (choices, rankings, approvals, grades, or a blank ballot), proxy assignments, how many times each voter revoked theirs, which proxies were declined, and ballots cast by a proxy holder for each voter;
 - the role allowed to vote and how many members had it at closing, the reminder setting and the closing time it was last posted for, the random tie-break seed (drawn when voting opens), and the order in which ballots are published, which contains voter identifiers;
-- server settings: language, proxy limits, the retention period and the date it was turned on, and the date when the server removed the bot (cleared if it is invited back).
+- server settings: language, proxy limits, the retention period and the date it was turned on, whether the website shows its polls, and the date when the server removed the bot (cleared if it is invited back).
 
 Discord also tells DOVE the language each member has chosen. DOVE uses it to answer in that language and doesn't store it.
 
@@ -102,9 +114,21 @@ While a poll accepts votes, the **Withdraw my ballot** button under the answer t
 
 Once a poll is closed, the “My ballot” button stays under its message: it privately shows each voter their ballot and its number in the published list, never anyone else's. After `/privacy erase`, DOVE no longer knows which ballot was yours. For polls closed by an older version without a saved publication order, that order is drawn and saved on the first request.
 
+### Optional website
+
+The operator can turn on a website, which is off by default. **[For this deployment: website at … / no website.]** If it is on, people who manage a server can turn it off for that server with `/settings website`.
+
+**Signing in.** You sign in with Discord, which gives DOVE your ID, your name, your language and the list of your servers. Of these, DOVE keeps your ID, your name, the language of the website and, among your servers, only those it is in. This stays in the bot's memory and is never written to the database, so `/privacy export` doesn't include it. It is erased when you sign out, 12 hours after signing in, after 2 hours without a visit, when the bot restarts, or with `/privacy erase`. The access that Discord gives DOVE to read this information isn't kept. DOVE can't read your messages or post as you.
+
+**Cookies.** The website uses two, needed for signing in: one, for 10 minutes at most, checks that the sign-in started in your browser; the other, for 12 hours at most, keeps you signed in. They are used for nothing else. The website loads nothing from other sites, and has no advertising or audience measurement.
+
+**What the website shows.** For each page, DOVE checks with Discord that you are still in the server and which channels and old messages you can see. It keeps these answers, and the number of requests made for you, in memory for 60 seconds. An open poll shows the number of ballots, never who voted or a partial result. Once the poll is closed, your page shows your ballot, and shows it only to you. The poll creator and people with **Manage Server** can read the ballots without names there, and download the same files as with `/election export`. If `public_ballots` was enabled when the poll was created, some of these files give each voter's ID with their ballot. Pages ask the browser not to keep a copy, but downloaded files stay with the person who downloaded them.
+
+**IP addresses.** DOVE doesn't read or record visitors' IP addresses, or which pages they open. The server that provides HTTPS in front of DOVE and the hosting provider necessarily receive the address, and may record it: **[complete for this deployment: what is recorded, by whom, why, and for how long]**.
+
 ### Purposes and legal basis
 
-Data is used to create polls, record, replace and withdraw ballots before closure, prevent duplicate votes, calculate and display results, answer “My ballot” requests, apply server settings, and operate and secure the bot.
+Data is used to create polls, record, replace and withdraw ballots before closure, prevent duplicate votes, calculate and display results, answer “My ballot” requests, apply server settings, let people read polls on the website if it is on, and operate and secure the bot.
 
 For each deployment, the controller must document the applicable GDPR and French Data Protection Act (*Loi Informatique et Libertés*) legal basis (for example, legitimate interests in running a private poll and preventing duplicate votes, after balancing participants' rights). The controller must verify the chosen basis, interests, and notices; this template does not assume one basis is appropriate for every server.
 
