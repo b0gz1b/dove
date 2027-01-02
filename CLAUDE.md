@@ -25,6 +25,9 @@ The owner asked for these:
 
 - `voting.py`: rule registry (`_SPECS`), ballot parsing and tallying. No Discord code.
 - `services.py`: election workflows on top of `Store`. No Discord code.
+- `counting.py`: which ballots count, their published order, the count in a thread and the export. No Discord code.
+- `result_facts.py`: what to tell about a result (notices, ranking, chart, turnout), for Discord and the website. No Discord code.
+- `access.py`: what a server member may see and do.
 - `store.py`: `Election` dataclass and SQLite persistence.
 - `bot.py`: Discord views, embeds and slash commands. Put new logic in the modules above so it can be tested without Discord.
 - `web.py` and `pages/`: the web dashboard (#231), in the bot's process and off unless `WEB_BASE_URL` is set. It must never stop the bot, nor log who visits. `sign_in.py`: Discord sign-in and sessions, kept in memory only.

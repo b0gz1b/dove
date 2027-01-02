@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 import aiohttp
 import discord
 
-from store import Election
+from store import FINISHED, Election
 
 log = logging.getLogger("ballotbot")
 
@@ -55,8 +55,27 @@ def can_see_channel(channel, member: discord.Member) -> bool | None:
     return True
 
 
-async def _ask_now(key: tuple, request: Callable[[], Awaitable]):
-    return await request()
+def can_find(
+    channel, member: discord.Member, e: Election, permissions: discord.Permissions | None
+) -> bool | None:
+    """Tell whether someone can see a poll through its channel. None: only Discord can tell.
+
+    `permissions` are the same as for `can_manage`.
+    """
+    return can_see_channel(channel, member) if reads_history(channel, member, e, permissions) else False
+
+
+def reads_history(
+    channel, member: discord.Member, e: Election, permissions: discord.Permissions | None
+) -> bool:
+    """Tell whether a poll is recent enough for someone: a finished one also takes the right to
+    read the old messages of its channel, except for those who manage it."""
+    if e.status not in FINISHED or can_manage(member, e, permissions) or channel is None:
+        return True  # without the channel, `can_see` asks Discord for it
+    try:
+        return channel.permissions_for(member).read_message_history
+    except discord.ClientException:  # a thread whose parent channel isn't cached
+        return False
 
 
 async def can_see(
@@ -64,24 +83,26 @@ async def can_see(
     member: discord.Member,
     e: Election,
     permissions: discord.Permissions | None,
-    ask=_ask_now,
+    *,
+    shown: bool = False,
 ) -> bool | None:
     """Tell whether someone can see a poll, asking Discord if needed. None: it couldn't say, so
     don't show the poll.
 
     Without the members intent, the roles of a cached member can be out of date. Pass the member
     of an interaction, or one just fetched. `permissions` are the same as for `can_manage`.
-    `ask` makes the requests to Discord: `Answers.ask` reuses recent answers.
+    `shown`: a message about this poll is on their screen, so only its channel matters.
     """
     try:
-        channel = guild.get_channel_or_thread(e.channel_id) or await ask(
-            ("channel", e.channel_id), lambda: guild.fetch_channel(e.channel_id)
+        channel = guild.get_channel_or_thread(e.channel_id) or await guild.fetch_channel(
+            e.channel_id
         )
-        known = can_see_channel(channel, member)
+        known = (
+            can_see_channel(channel, member) if shown
+            else can_find(channel, member, e, permissions)
+        )
         if known is None:
-            await ask(  # NotFound if not in the thread
-                ("thread", channel.id, member.id), lambda: channel.fetch_member(member.id)
-            )
+            await channel.fetch_member(member.id)  # NotFound if not in the thread
             known = True
         return known
     except (discord.NotFound, discord.Forbidden) as exc:

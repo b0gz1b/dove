@@ -12,7 +12,7 @@ English | [Français](README.fr.md)
 
 *Drawn from the bot's real messages, with made-up ballots. Discord's display may differ slightly.*
 
-DOVE is in use but still young: until version 1.0, an update may change how it works.
+DOVE is ready for everyday use. Updates don't change how existing polls are counted, and [version numbers](#upgrade) tell people who host it when an update may need action from them.
 
 - [Voting methods](#voting-methods)
 - [Usage](#usage)
@@ -73,7 +73,7 @@ Optional settings of `/election create`:
 
 ### Commands
 
-Commands marked with * are limited to the poll creator and members with **Manage Server**. All `/settings` commands require **Manage Server**. Commands only find polls in channels you can see.
+Commands marked with * are limited to the poll creator and members with **Manage Server**. All `/settings` commands require **Manage Server**. Commands only find polls in channels you can see. Finished polls also need the **Read Message History** permission in their channel, unless you manage them.
 
 | Purpose | Commands |
 |---|---|
@@ -106,7 +106,7 @@ Commands marked with * are limited to the poll creator and members with **Manage
 
 ### Hosted bot
 
-The [hosted bot](https://discord.com/oauth2/authorize?client_id=1582733083214483588) is open to everyone and is run by the maintainer, [@b0gz1b](https://github.com/b0gz1b). See its [privacy policy](https://paste.ononoki.org/?c3e77baf7e322d19#D6dpX15M9zkHFfWs87Z6jF4kSbKhTUojoY9F6Ew62ZmN) and [terms of service](https://paste.ononoki.org/?856c8e4e03583400#H2NfJzQcKqaTiUwJ1gsys8uBfUtcpNufjxZph82E255m). It always runs the latest code from `main`.
+The [hosted bot](https://discord.com/oauth2/authorize?client_id=1582733083214483588) is open to everyone and is run by the maintainer, [@b0gz1b](https://github.com/b0gz1b). See its [privacy policy](https://gist.github.com/b0gz1b/5b21652370eaa32cce50a67a6d4ca835) and [terms of service](https://gist.github.com/b0gz1b/d6002b162d1781a02014170b0cad4f7e). It always runs the latest code from `main`.
 
 To run your own instead, follow the steps below.
 
@@ -225,7 +225,7 @@ The log shows `Logged in as` with the number of active polls. After a restore:
 
 #### Upgrade
 
-The [releases](https://github.com/b0gz1b/dove/releases) list what changed. Until 1.0, a new middle number (0.**2**.0) may need action from you, and a new last number (0.1.**1**) only brings fixes.
+The [releases](https://github.com/b0gz1b/dove/releases) list what changed. From 1.0, a new first number (**2**.0.0) may need action from you, a new middle number (1.**1**.0) adds features without needing any, and a new last number (1.0.**1**) only brings fixes.
 
 With Docker, the [timer](#continuous-deployment) does all this by itself. Without it, change `DOVE_IMAGE` first if you set it, then run these commands. The copy is made before the new version opens the database:
 
@@ -316,6 +316,7 @@ make build   # build the container image as dove:local
 | `phragmen.py` | Counts Phragmén's method, with several winners |
 | `tie_search.py` | Looks for draws that would have changed a result |
 | `counting.py` | Which ballots count, their published order, the count in a thread, and the export |
+| `result_facts.py` | What to tell about a result: notices, ranking, chart and turnout |
 | `services.py` | Poll workflows, independent of Discord |
 | `store.py` | Data model and SQLite persistence |
 | `access.py` | Who can see, manage and vote in a poll |
